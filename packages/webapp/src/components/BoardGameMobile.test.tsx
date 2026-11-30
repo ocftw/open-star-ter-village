@@ -97,3 +97,22 @@ it('observers get no hand, an AP meter for the current player, and a disabled do
   expect(screen.getByTestId('projects-others')).toBeTruthy();
   expect((screen.getByTestId('dock-action') as HTMLButtonElement).disabled).toBe(true);
 });
+
+it('disables 行動 while START pins the sheet open and leaves dockOpen unchanged (ML-A4)', async () => {
+  await mount('0');
+  const sheet = screen.getByTestId('mobile-action-sheet');
+  const action = screen.getByTestId('dock-action') as HTMLButtonElement;
+  fireEvent.click(action);
+  expect(sheet.hasAttribute('hidden')).toBe(false);
+  fireEvent.click(screen.getByTestId('action-createProject'));
+  expect(sheet.hasAttribute('hidden')).toBe(false);
+  expect(action.disabled).toBe(true);
+  expect(action.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(action);
+  expect(sheet.hasAttribute('hidden')).toBe(false);
+  fireEvent.click(screen.getByTestId('ca-cancel'));
+  expect(action.disabled).toBe(false);
+  expect(sheet.hasAttribute('hidden')).toBe(false);
+  fireEvent.click(action);
+  expect(sheet.hasAttribute('hidden')).toBe(true);
+});

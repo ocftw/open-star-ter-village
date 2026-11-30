@@ -706,19 +706,24 @@ export default function ContextAction({
       </div>
       {contributionMount ? createPortal(contributionBar, contributionMount) : contributionBar}
       {startMountRef?.current ? createPortal(startFlow, startMountRef.current) : startFlow}
-      <Toast open={startRejected && snackbar.open} tone="alert" onClose={closeSnackbar} className="start-project__toast">
-        {startRejected && snackbar.open && <span data-testid="action-error-toast">{snackbar.message}</span>}
-      </Toast>
-      <Snackbar
-        open={!startRejected && snackbar.open}
-        autoHideDuration={6000}
-        onClose={closeSnackbar}
-        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
-      >
-        <Alert severity={snackbar.severity} onClose={closeSnackbar} data-testid="action-error-toast">
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
+      {createPortal(
+        <>
+          <Toast open={startRejected && snackbar.open} tone="alert" onClose={closeSnackbar} className="start-project__toast">
+            {startRejected && snackbar.open && <span data-testid="action-error-toast">{snackbar.message}</span>}
+          </Toast>
+          <Snackbar
+            open={!startRejected && snackbar.open}
+            autoHideDuration={6000}
+            onClose={closeSnackbar}
+            anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+          >
+            <Alert severity={snackbar.severity} onClose={closeSnackbar} data-testid="action-error-toast">
+              {snackbar.message}
+            </Alert>
+          </Snackbar>
+        </>,
+        document.body,
+      )}
     </section>
   );
 }

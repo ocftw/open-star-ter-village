@@ -13,6 +13,7 @@ export default function MobileActionDock({
   onEndTurn,
   onClose,
   disabled = false,
+  actionLocked = false,
   sheet,
   sheetId = 'mobile-action-sheet',
 }: {
@@ -23,6 +24,8 @@ export default function MobileActionDock({
   onClose?: () => void;
   /** True when the viewer cannot act (waiting, observing, discarding, game over). */
   disabled?: boolean;
+  /** True when START pins the sheet open; the 行動 toggle must not look enabled. */
+  actionLocked?: boolean;
   sheet?: ReactNode;
   sheetId?: string;
 }) {
@@ -57,7 +60,7 @@ export default function MobileActionDock({
           data-testid="dock-action"
           aria-expanded={expanded}
           aria-controls={sheetId}
-          disabled={disabled}
+          disabled={disabled || actionLocked}
           onClick={onToggleAction}
         >
           {expanded ? '收起行動' : '行動'}

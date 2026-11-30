@@ -299,7 +299,7 @@ for (const [width, height] of [[390, 844], [420, 1170]] as const) {
       await page.goto('/dev?seed=e2e-2');
       await dismissRoundStartOverlay(page);
       const meter = page.getByTestId('turn-ap');
-      await expect(meter).toHaveAttribute('aria-label', 'Alice 剩餘 4 AP');
+      await expect(meter.getByRole('img')).toHaveAttribute('aria-label', 'Alice 剩餘 4 AP');
       const boxes = {
         queue: (await page.getByTestId('turn-queue').boundingBox())!,
         ap: (await meter.boundingBox())!,
@@ -327,6 +327,8 @@ test.describe('short and landscape viewports', () => {
       const hand = (await page.getByTestId('hand-panel').boundingBox())!;
       const dock = (await page.getByTestId('mobile-dock').boundingBox())!;
       expect(hand.y + hand.height).toBeLessThanOrEqual(dock.y);
+      const pad = await page.locator('.m-scroll').evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
+      expect(pad).toBeGreaterThanOrEqual(90);
       const strip = (await page.getByTestId('turn-strip').boundingBox())!;
       expect(strip.y).toBeGreaterThanOrEqual(0);
       expect(await noPageOverflow(page)).toBeLessThanOrEqual(0);

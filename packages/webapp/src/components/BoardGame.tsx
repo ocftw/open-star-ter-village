@@ -278,7 +278,11 @@ const Board = ({ gameContext, completedProjects }: {
       <MobileActionDock
         open={sheetOpen}
         disabled={!canAct}
-        onToggleAction={() => setDockOpen((open) => !open)}
+        actionLocked={startActive}
+        onToggleAction={() => {
+          if (startActive) return;
+          setDockOpen((open) => !open);
+        }}
         // Escape during START is the existing cancel (ContextAction); fold only otherwise.
         onClose={() => { if (!startActive) setDockOpen(false); }}
         onEndTurn={endTurn}
