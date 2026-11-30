@@ -103,7 +103,7 @@ const isSeated = (player: PlayerMetadata | undefined) => Boolean(player?.name);
 
 export function createRematchRules(
   db: MatchStore & HostAwareStore,
-  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = Date.now, store }: {
+  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store }: {
     hostGraceMs?: number; now?: () => number; store?: MemberPostgresStore;
   } = {},
 ) {

@@ -7,7 +7,7 @@ import { REMATCH, REMATCH_DECLINED, REMATCH_HOST_CHANGE, type Rematch, type Rema
 import { currentHostUserId } from './hostToken';
 import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from './matchesSql';
 import { reportPersistenceFailure } from './report';
-import { SequelizeSeatsSql } from './seatsSql';
+import { SequelizeSeatsSql, type SeatsSql } from './seatsSql';
 
 /** A conditional write found a newer `state_id` in PostgreSQL. Never retried. */
 export class StaleStateError extends Error {
@@ -42,6 +42,8 @@ export interface MemberStoreOptions {
   sequelizeOptions?: Options;
   /** Test seam: replace the SQL layer. */
   sql?: MatchesSql;
+  /** Seat-link storage override (unit tests); defaults to the match_seats table. */
+  seats?: SeatsSql;
 }
 
 interface Entry {
@@ -95,11 +97,11 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
 export class MemberPostgresStore extends PostgresStore {
   private readonly sql: MatchesSql;
   /** Member seat links (#452). Only meaningful for member-hosted matches. */
-  readonly seats: SequelizeSeatsSql;
+  readonly seats: SeatsSql;
   private readonly entries = new Map<string, Entry>();
   private readonly restoring = new Map<string, Promise<Entry | undefined>>();
   private readonly guestRowRemovals = new Map<string, GuestRowRemoval>();
-  private readonly opts: Required<Omit<MemberStoreOptions, 'sql' | 'sequelizeOptions' | 'databaseUrl'>>;
+  private readonly opts: Required<Omit<MemberStoreOptions, 'sql' | 'seats' | 'sequelizeOptions' | 'databaseUrl'>>;
   private ready = false;
   private lastOperationFailed = false;
   private closed = false;
@@ -116,7 +118,7 @@ export class MemberPostgresStore extends PostgresStore {
       ...options.sequelizeOptions,
     });
     this.sql = options.sql ?? new SequelizeMatchesSql(this.sequelize);
-    this.seats = new SequelizeSeatsSql(this.sequelize);
+    this.seats = options.seats ?? new SequelizeSeatsSql(this.sequelize);
     this.opts = {
       resumeWindowHours: options.resumeWindowHours,
       endGameRetryDelaysMs: options.endGameRetryDelaysMs ?? [250, 1_000],

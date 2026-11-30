@@ -17,7 +17,13 @@ export class SeatConflictError extends Error {
   }
 }
 
-export class SequelizeSeatsSql {
+/** Seat-link storage; {@link SequelizeSeatsSql} in production, an in-memory fake in unit tests. */
+export interface SeatsSql {
+  find(matchID: string, userID: string): Promise<SeatLink[]>;
+  link(tx: Tx, matchID: string, playerID: string, userID: string, joinRequest?: string): Promise<void>;
+}
+
+export class SequelizeSeatsSql implements SeatsSql {
   constructor(private readonly sequelize: Sequelize) {}
 
   find(matchID: string, userID: string): Promise<SeatLink[]> {
