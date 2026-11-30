@@ -65,3 +65,10 @@ it('does not retain an animated exit with reduced motion', () => {
   expect(screen.queryByTestId('turn-queue-exit')).toBeNull();
   expect(screen.getByTestId('turn-queue-current').getAttribute('data-player-id')).toBe('0');
 });
+
+it('is keyboard-focusable and does not force a 260px min-height', () => {
+  render(<TurnQueue gameContext={context()} />);
+  const queue = screen.getByTestId('turn-queue');
+  expect(queue.getAttribute('tabindex')).toBe('0');
+  expect(queue.style.minHeight).toBe('');
+});
