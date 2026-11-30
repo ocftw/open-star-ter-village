@@ -40,7 +40,7 @@ export default function Field({ label, helper, error = false, id: inputId, ...in
           style={{
             marginTop: 4,
             fontSize: 12,
-            color: error ? 'var(--orange-deep)' : 'var(--ink-mute)',
+            color: error ? 'var(--orange-ink)' : 'var(--ink-mute)',
           }}
         >
           {helper}

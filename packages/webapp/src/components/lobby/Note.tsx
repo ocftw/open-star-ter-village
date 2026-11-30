@@ -5,7 +5,7 @@ type NoteTone = 'info' | 'success' | 'warning' | 'error';
 const TONES: Record<NoteTone, { bg: string; border: string; ink: string }> = {
   info: { bg: 'var(--teal-soft)', border: 'var(--teal-deep)', ink: 'var(--teal-deep)' },
   success: { bg: '#dcf3e3', border: '#1f7a3a', ink: '#1f7a3a' },
-  warning: { bg: 'var(--orange-soft)', border: 'var(--orange-deep)', ink: 'var(--orange-deep)' },
+  warning: { bg: 'var(--orange-soft)', border: 'var(--orange-deep)', ink: 'var(--orange-ink)' },
   error: { bg: '#f8dcd7', border: 'var(--proj-data)', ink: 'var(--proj-data)' },
 };
 
