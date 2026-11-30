@@ -65,3 +65,12 @@ it('does not retain an animated exit with reduced motion', () => {
   expect(screen.queryByTestId('turn-queue-exit')).toBeNull();
   expect(screen.getByTestId('turn-queue-current').getAttribute('data-player-id')).toBe('0');
 });
+
+it('is a keyboard-focusable scroller and does not force a 260px min-height', () => {
+  render(<TurnQueue gameContext={context()} />);
+  const queue = screen.getByTestId('turn-queue');
+  expect(queue.getAttribute('tabindex')).toBe('0');
+  expect(queue.style.minHeight).toBe('');
+  const content = Number.parseFloat(queue.style.getPropertyValue('--turn-queue-content-h'));
+  expect(content).toBeGreaterThan(0);
+});

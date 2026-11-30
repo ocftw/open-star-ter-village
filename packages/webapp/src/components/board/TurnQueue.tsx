@@ -59,12 +59,16 @@ export default function TurnQueue({ gameContext, horizontal = false }: {
   };
 
   const last = queue.length - 1;
+  const contentHeight = NAME_SPACE + dotOffset(last, false) + dotSize(last, false);
   return (
     <div
       className={`turn-queue${horizontal ? ' turn-queue-horizontal' : ''}`}
-      style={horizontal ? undefined : { minHeight: NAME_SPACE + dotOffset(last, false) + dotSize(last, false) }}
+      style={horizontal
+        ? undefined
+        : { ['--turn-queue-content-h' as string]: `${contentHeight}px` }}
       data-testid="turn-queue"
       role="group"
+      tabIndex={0}
       aria-label={`玩家順序：目前 ${name(current)}，接著 ${queue.slice(1).map(name).join('、')}`}
     >
       {queue.map((id, index) => dot(id, index))}

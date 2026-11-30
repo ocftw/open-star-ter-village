@@ -1481,6 +1481,17 @@ div.job-tile,
   align-self: stretch;
   min-height: 0;
 }
+.turn-queue:not(.turn-queue-horizontal) {
+  overflow-x: hidden;
+  overflow-y: auto;
+}
+.turn-queue:not(.turn-queue-horizontal)::before {
+  content: "";
+  display: block;
+  height: var(--turn-queue-content-h, 0px);
+  pointer-events: none;
+}
+.turn-queue:focus-visible { outline: 3px solid var(--teal-deep); outline-offset: 2px; }
 .turn-queue-dot {
   position: absolute;
   left: 50%;
@@ -2296,9 +2307,12 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 
 /* ===== issue 489: completed projects ===== */
 .board-upper > .turn-strip:has(> .completed-projects-btn) {
-  /* The queue's minimum accommodates its absolute dots. Let the strip grow with its contents. */
-  height: auto;
-  min-height: min(500px, calc(var(--board-upper-h, 100dvh) - 32px));
+  /* Keep the same height cap as the rest of the desktop strip so the bottom
+     row stays in the viewport. The queue scrolls if its dots need more room
+     than remains below EVENT and the completed-projects label. */
+  height: min(500px, calc(var(--board-upper-h, 100dvh) - 32px));
+  max-height: min(500px, calc(var(--board-upper-h, 100dvh) - 32px));
+  min-height: 0;
 }
 @media (max-height: 600px) {
   .board-upper > .turn-strip:has(> .completed-projects-btn) {
@@ -2324,7 +2338,7 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   align-items: center;
   cursor: pointer;
 }
-.completed-projects-btn small { font-family: var(--font-en); font-size: 8px; font-weight: 600; overflow-wrap: anywhere; text-align: center; }
+.completed-projects-btn small { font-family: var(--font-en); font-size: 11px; font-weight: 600; overflow-wrap: anywhere; text-align: center; }
 .completed-projects-btn:focus-visible { outline: 3px solid var(--teal-deep); outline-offset: 3px; }
 .modal:has(.completed-projects-head) { max-height: calc(100dvh - 48px); overflow: hidden; display: flex; flex-direction: column; }
 .modal:has(.completed-projects-head)[open] { display: flex; }
