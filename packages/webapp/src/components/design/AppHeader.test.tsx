@@ -109,6 +109,9 @@ describe('shared application header shell', () => {
     expect(compact.style.minHeight).toBe('52px');
     expect(compact.style.background).toBe('var(--paper)');
     expect(compact.style.borderBottom).toBe('1.5px solid var(--paper-3)');
+    const brand = compact.el.querySelector('a[aria-label="回首頁 Home"]') as HTMLElement;
+    expect(brand.style.minHeight).toBe('44px');
+    expect(brand.style.minWidth).toBe('44px');
   });
 
   it('desktop surfaces keep the full wordmark', () => {
