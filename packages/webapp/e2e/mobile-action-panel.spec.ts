@@ -34,7 +34,7 @@ for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
     await expect(toggle(page)).toHaveText('行動');
     await expect(endTurn).toHaveText('結束我的回合');
     await expect(sheet).toBeHidden();
-    await shot(page, `mobile-${width}-closed-dock`);
+    await shot(page, `mobile-${width}x${height}-closed-dock`);
 
     // MA-A1/A2: open idle sheet.
     await toggle(page).click();
@@ -55,7 +55,7 @@ for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
     expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(dockBox.y + 1);
     await sheet.getByTestId('ca-cancel').scrollIntoViewIfNeeded();
     await expect(sheet.getByTestId('ca-cancel')).toBeInViewport();
-    await shot(page, `mobile-${width}-open-idle`);
+    await shot(page, `mobile-${width}x${height}-open-idle`);
 
     // Escape folds presentation only and returns focus to the toggle.
     await page.keyboard.press('Escape');
