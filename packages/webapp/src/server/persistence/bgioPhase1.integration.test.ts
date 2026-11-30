@@ -167,6 +167,9 @@ describeDb('plans #14 Phase 1: wrapped bgio-postgres (real database)', () => {
     const store = storeFor();
     await store.connect();
     await store.flushAndClose();
+    // #452 v3: matches.host_user_id references users(id), so every member host needs a users row.
+    await admin.query(`insert into users (id, nickname) select unnest($1::text[]), 'Host'`,
+      [['member-p14', 'member-p2', 'member-p2-invalid', 'member-p3']]);
   });
 
   afterAll(async () => {
