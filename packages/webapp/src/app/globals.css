@@ -9,6 +9,9 @@
   --orange: #ef5826;
   --orange-deep: #d83d0a;
   --orange-soft: #fde6dc;
+  /* Text-only ink for orange alerts. Contrast of text on --orange-soft (#fde6dc) at 12-16px (WCAG AA 4.5:1):
+     --orange-deep #d83d0a = 3.82:1 (fails); --orange-ink #b4330a = 5.13:1. */
+  --orange-ink: #b4330a;
   --teal: #1ea6b9;
   --teal-deep: #168293;
   --teal-soft: #d6f0f3;
@@ -1719,7 +1722,7 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   border: 1.5px solid var(--orange-deep);
   border-radius: 10px;
   background: var(--orange-soft);
-  color: var(--orange-deep);
+  color: var(--orange-ink);
   font-weight: 600;
 }
 
