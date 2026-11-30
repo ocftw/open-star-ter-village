@@ -1,0 +1,128 @@
+/**
+ * #521 mobile action sheet + two-button dock, through real accepted moves on /dev?seed=e2e-2
+ * (local offline dev game, no injected state). 0 AP ends a turn on its own, so the AP=0
+ * blocked-action rule is covered in Jest (MobileActionSheet.test.tsx).
+ * Set ISSUE521_SHOTS=<dir> to also write the evidence screenshots.
+ */
+import { expect, test, type Page } from '@playwright/test';
+import { confirmButton, dismissRoundStartOverlay } from './devTools';
+
+const shotsDir = process.env.ISSUE521_SHOTS;
+const shot = async (page: Page, name: string) => {
+  if (shotsDir) await page.screenshot({ path: `${shotsDir}/${name}.png` });
+};
+const ap = (page: Page) => page.getByTestId('turn-ap');
+const toggle = (page: Page) => page.getByTestId('dock-action');
+
+async function boot(page: Page, width: number, height: number) {
+  await page.setViewportSize({ width, height });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/dev?seed=e2e-2');
+  await dismissRoundStartOverlay(page);
+  await expect(page.getByTestId('mobile-dock')).toBeVisible({ timeout: 20_000 });
+}
+
+for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
+  test(`dock + sheet flow at ${width}x${height}`, async ({ page }) => {
+    test.setTimeout(120_000);
+    await boot(page, width, height);
+    const sheet = page.getByTestId('mobile-action-sheet');
+    const endTurn = page.getByTestId('dock-end-turn');
+    const startAp = await ap(page).getAttribute('data-ap');
+
+    // MA-A1: closed dock.
+    await expect(toggle(page)).toHaveText('行動');
+    await expect(endTurn).toHaveText('結束我的回合');
+    await expect(sheet).toBeHidden();
+    await shot(page, `mobile-${width}-closed-dock`);
+
+    // MA-A1/A2: open idle sheet.
+    await toggle(page).click();
+    await expect(toggle(page)).toHaveText('收起行動');
+    await expect(toggle(page)).toHaveAttribute('aria-expanded', 'true');
+    await expect(endTurn).toHaveText('結束我的回合');
+    await expect(sheet).toBeVisible();
+    await expect(page.getByTestId('mobile-action-sheet-heading')).toBeFocused();
+    await expect(sheet.locator('[data-testid^="action-"]')).toHaveCount(4);
+    await expect(sheet.getByTestId('ca-cancel')).toBeDisabled();
+    await expect(sheet.getByRole('button', { name: '結束我的回合' })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: '結束我的回合' })).toHaveCount(1);
+    await expect(sheet.getByTestId('action-contributeOwnedProjects')).toContainText(/\+[45]/); // live rule value, never the prototype sample
+    // Sheet sits above the dock, inside the viewport, and scrolls to the cancel button.
+    const sheetBox = (await sheet.boundingBox())!;
+    const dockBox = (await endTurn.boundingBox())!;
+    expect(sheetBox.y).toBeGreaterThanOrEqual(0);
+    expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(dockBox.y + 1);
+    await sheet.getByTestId('ca-cancel').scrollIntoViewIfNeeded();
+    await expect(sheet.getByTestId('ca-cancel')).toBeInViewport();
+    await shot(page, `mobile-${width}-open-idle`);
+
+    // Escape folds presentation only and returns focus to the toggle.
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(toggle(page)).toBeFocused();
+    await expect(toggle(page)).toHaveText('行動');
+    await expect(ap(page)).toHaveAttribute('data-ap', startAp!);
+    await toggle(page).click();
+    await expect(sheet).toBeVisible();
+
+    // Choose a legal action; the picked card survives a fold attempt; cancel resets it with no AP spent.
+    await sheet.getByTestId('action-createProject').click();
+    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'createProject');
+    await page.locator('[data-testid^="hand-card-"]:not([aria-disabled="true"])').first().click();
+    await toggle(page).click();
+    await toggle(page).click();
+    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'createProject');
+    await expect(ap(page)).toHaveAttribute('data-ap', startAp!);
+    await sheet.getByTestId('ca-cancel').click();
+    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'idle');
+    await expect(ap(page)).toHaveAttribute('data-ap', startAp!);
+
+    // EVENT stays above the dock (top layer): the dialog opens and the dock does not cover it.
+    if (await sheet.isVisible()) await toggle(page).click(); // at short heights the open sheet covers the strip
+    await page.getByTestId('event-button').click();
+    const dialog = page.locator('dialog[open]');
+    await expect(dialog).toBeVisible();
+    expect(await page.evaluate(() => {
+      const d = document.querySelector('dialog[open]')!.getBoundingClientRect();
+      const hit = document.elementFromPoint(d.x + d.width / 2, Math.min(d.y + d.height - 4, innerHeight - 4));
+      return !!hit?.closest('dialog');
+    })).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+
+    // Right dock button: existing end-turn confirmation; the turn advances only once accepted.
+    const player = await ap(page).getAttribute('data-ap-player');
+    await endTurn.click();
+    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'endActionTurn');
+    await expect(ap(page)).toHaveAttribute('data-ap-player', player!);
+    await sheet.getByTestId('ca-cancel').click();
+    await expect(ap(page)).toHaveAttribute('data-ap-player', player!);
+    await endTurn.click();
+    await confirmButton(page).click();
+    await expect(ap(page)).not.toHaveAttribute('data-ap-player', player!);
+  });
+}
+
+test('waiting viewer keeps both dock slots, disabled, with the waiting note in the page', async ({ page }) => {
+  await boot(page, 390, 844);
+  await page.getByTestId('dock-end-turn').click();
+  await confirmButton(page).click();
+  await dismissRoundStartOverlay(page);
+  await expect(toggle(page)).toHaveText('行動');
+  await expect(toggle(page)).toBeDisabled();
+  await expect(page.getByTestId('dock-end-turn')).toBeDisabled();
+  await shot(page, 'mobile-390-waiting-dock');
+});
+
+test('desktop 1280 keeps the parallel 取消行動 / 結束我的回合 footer and has no dock', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/dev?seed=e2e-2');
+  await dismissRoundStartOverlay(page);
+  const panel = page.getByTestId('context-action');
+  await expect(panel.getByTestId('ca-cancel')).toBeVisible();
+  await expect(panel.getByTestId('end-turn')).toBeVisible();
+  await expect(panel.getByTestId('ap-dots')).toBeVisible();
+  await expect(page.getByTestId('mobile-dock')).toHaveCount(0);
+  await shot(page, 'desktop-1280-footer-unchanged');
+});

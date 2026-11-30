@@ -26,3 +26,14 @@ it('keeps the sheet mounted while closed and disables both slots when the viewer
   expect((screen.getByRole('button', { name: '行動' }) as HTMLButtonElement).disabled).toBe(true);
   expect((screen.getByRole('button', { name: '結束我的回合' }) as HTMLButtonElement).disabled).toBe(true);
 });
+
+it('keeps the right label 結束我的回合 and swaps only the left label to 收起行動', () => {
+  const end = jest.fn();
+  const { rerender } = render(<MobileActionDock open={false} onToggleAction={jest.fn()} onEndTurn={end} />);
+  expect(screen.getByTestId('dock-action').textContent).toBe('行動');
+  rerender(<MobileActionDock open onToggleAction={jest.fn()} onEndTurn={end} />);
+  expect(screen.getByTestId('dock-action').textContent).toBe('收起行動');
+  expect(screen.getByTestId('dock-end-turn').textContent).toBe('結束我的回合');
+  fireEvent.click(screen.getByTestId('dock-end-turn'));
+  expect(end).toHaveBeenCalledTimes(1);
+});

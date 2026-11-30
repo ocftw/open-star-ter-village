@@ -1,15 +1,17 @@
-import { ReactNode } from 'react';
+import { KeyboardEvent, ReactNode, useEffect, useRef } from 'react';
+import MobileActionSheet from './MobileActionSheet';
 
 /**
- * Two-slot mobile dock (prototype 82): 行動 on the left, 結束我的回合 on the
- * right, fixed to the bottom with safe-area padding. The caller owns the
- * state and callbacks; `sheet` is whatever container 行動 toggles. The final
- * sheet presentation (footer, focus, toggle styling) belongs to #521.
+ * Two-slot mobile dock (prototype 82/86). Both buttons stay mounted in a stable
+ * order: 行動 / 收起行動 on the left, and always 結束我的回合 on the right. The left
+ * button only toggles presentation. The caller owns state and callbacks;
+ * `sheet` is the action content rendered inside the sheet above the bar.
  */
 export default function MobileActionDock({
   open,
   onToggleAction,
   onEndTurn,
+  onClose,
   disabled = false,
   sheet,
   sheetId = 'mobile-action-sheet',
@@ -17,27 +19,48 @@ export default function MobileActionDock({
   open: boolean;
   onToggleAction: () => void;
   onEndTurn: () => void;
+  /** Escape inside the dock folds the sheet (presentation only). */
+  onClose?: () => void;
   /** True when the viewer cannot act (waiting, observing, discarding, game over). */
   disabled?: boolean;
   sheet?: ReactNode;
   sheetId?: string;
 }) {
+  const expanded = open && !disabled;
+  const toggleRef = useRef<HTMLButtonElement>(null);
+  const wasExpanded = useRef(false);
+
+  // Closing hands focus back to the toggle when it was inside the sheet or lost.
+  useEffect(() => {
+    if (wasExpanded.current && !expanded) {
+      const active = document.activeElement;
+      if (!active || active === document.body || active.closest(`#${sheetId}`) || active === toggleRef.current) {
+        toggleRef.current?.focus({ preventScroll: true });
+      }
+    }
+    wasExpanded.current = expanded;
+  }, [expanded, sheetId]);
+
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || !expanded) return;
+    onClose?.();
+  };
+
   return (
-    <div className="m-dock" data-testid="mobile-dock">
-      <div id={sheetId} className="m-dock__sheet" data-testid="mobile-action-sheet" hidden={!open || disabled}>
-        {sheet}
-      </div>
+    <div className="m-dock" data-testid="mobile-dock" onKeyDown={handleKeyDown}>
+      <MobileActionSheet id={sheetId} open={expanded}>{sheet}</MobileActionSheet>
       <div className="m-dock__bar">
         <button
+          ref={toggleRef}
           type="button"
           className="m-dock__btn m-dock__btn--primary"
           data-testid="dock-action"
-          aria-expanded={open && !disabled}
+          aria-expanded={expanded}
           aria-controls={sheetId}
           disabled={disabled}
           onClick={onToggleAction}
         >
-          行動
+          {expanded ? '收起行動' : '行動'}
         </button>
         <button
           type="button"

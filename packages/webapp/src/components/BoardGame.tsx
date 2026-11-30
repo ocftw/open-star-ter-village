@@ -186,8 +186,8 @@ const Board: React.FC<GameContext> = (gameContext) => {
   const hand = playerID !== null && <HandPanel gameContext={gameContext} layout={isMobile ? 'strip' : 'rail'} />;
   const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
   const [dockOpen, setDockOpen] = React.useState(false);
-  React.useEffect(() => setDockOpen(false), [ctx.turn, ctx.currentPlayer]);
-  // Choosing a board action hands the screen back to the cards; 行動 reopens the container (interim, #521 finalizes).
+  React.useEffect(() => setDockOpen(false), [gameContext.matchID, ctx.turn, ctx.currentPlayer, playerID]);
+  // Choosing a board action hands the screen back to the cards; 行動 reopens the container (#521).
   React.useEffect(() => {
     if (currentAction && currentAction !== UserActionMoves.CreateProject && currentAction !== UserActionMoves.EndActionTurn) {
       setDockOpen(false);
@@ -205,6 +205,7 @@ const Board: React.FC<GameContext> = (gameContext) => {
         startHand={isMobile ? hand : undefined}
         startMarket={isMobile ? jobMarket : undefined}
         contributionMount={contributionMount}
+        presentation={isMobile ? 'mobile-sheet' : 'desktop'}
         onContributionSubmit={recordContribution}
         onContributionCancel={closeCapNotice}
       />
@@ -273,6 +274,7 @@ const Board: React.FC<GameContext> = (gameContext) => {
         open={sheetOpen}
         disabled={!canAct}
         onToggleAction={() => setDockOpen((open) => !open)}
+        onClose={() => setDockOpen(false)}
         onEndTurn={endTurn}
         sheet={canAct ? actionArea : null}
       />

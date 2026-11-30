@@ -65,8 +65,14 @@ type ModeCopy = {
  */
 export default function ContextAction({
   gameContext, startMountRef, startHand, startMarket, contributionMount, onContributionSubmit, onContributionCancel,
+  presentation = 'desktop',
 }: {
   gameContext: GameContext;
+  /**
+   * 'mobile-sheet' (#521) renders the action list inside the dock sheet: AP stays in the
+   * turn strip and 結束我的回合 lives only in the dock. Behaviour is identical.
+   */
+  presentation?: 'desktop' | 'mobile-sheet';
   startMountRef?: React.RefObject<HTMLDivElement>;
   startHand?: React.ReactNode;
   startMarket?: React.ReactNode;
@@ -254,6 +260,7 @@ export default function ContextAction({
 
   if (playerID === null) return null;
 
+  const inSheet = presentation === 'mobile-sheet';
   const actionTokens = PlayersSelector.getNumActionTokens(G.players, playerID);
   const isMyTurn = playerID === ctx.currentPlayer;
   if (!isMyTurn) return null;
@@ -607,7 +614,7 @@ export default function ContextAction({
       data-overtime={overtime || undefined}
     >
       <div className="start-project-panel-main" hidden={startActive && !!startHand}>
-        <div className="gr-action-panel__ap">
+        {!inSheet && <div className="gr-action-panel__ap">
           <strong>AP</strong>
           <div
             className="gr-action-panel__dots"
@@ -620,9 +627,11 @@ export default function ContextAction({
               <span key={i} className="gr-action-panel__dot" data-remaining={i < actionTokens} aria-hidden="true" />
             ))}
           </div>
-        </div>
+        </div>}
         <div className="gr-action-panel__heading">
-          <h2>行動</h2>
+          {inSheet
+            ? <h2 id="mobile-action-sheet-heading" tabIndex={-1} data-testid="mobile-action-sheet-heading">行動</h2>
+            : <h2>行動</h2>}
           <span>本回合剩餘次數</span>
         </div>
         <div className="gr-action-panel__actions">
@@ -683,13 +692,15 @@ export default function ContextAction({
         {inMarket
           ? (marketActions ? createPortal(refillControls, marketActions) : refillControls)
           : confirmButton}
-        <div className="gr-action-panel__footer">
+        <div className={inSheet ? 'gr-action-panel__footer gr-action-panel__footer--sheet' : 'gr-action-panel__footer'}>
           <Button variant="sec" data-testid="ca-cancel" onClick={handleCancel} disabled={!currentAction}>
             取消行動
           </Button>
-          <Button data-testid="end-turn" onClick={() => dispatch(setCurrentAction(UserActionMoves.EndActionTurn))}>
-            結束我的回合
-          </Button>
+          {!inSheet && (
+            <Button data-testid="end-turn" onClick={() => dispatch(setCurrentAction(UserActionMoves.EndActionTurn))}>
+              結束我的回合
+            </Button>
+          )}
         </div>
         </>}
       </div>
