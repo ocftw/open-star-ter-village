@@ -133,11 +133,7 @@ button {
 }
 
 .lobby-member {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
+  position: relative;
 }
 
 .lobby-nickname {
@@ -1742,4 +1738,63 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   height: 24px;
   margin: 10px;
   accent-color: var(--orange-deep);
+}
+
+.lobby-member summary {
+  cursor: pointer;
+  max-width: min(45vw, 180px);
+}
+
+.lobby-member-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 3;
+  min-width: 136px;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: white;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.lobby-member-menu a {
+  padding: 4px 8px;
+}
+
+.lobby-join-actions {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+}
+
+.lobby-join-actions a {
+  font-size: 11px;
+  text-align: end;
+}
+
+.game-member-panel:not(:empty) {
+  padding: 8px 16px;
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.member-other-seats {
+  padding: 10px;
+  font-size: 14px;
+}
+
+.member-other-seats ul {
+  padding: 0;
+  list-style: none;
+}
+
+.member-other-seats li {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
 }

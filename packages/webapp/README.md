@@ -417,6 +417,30 @@ and timestamp. The database keeps the provider's contact email in
   the flag. The route creates an Auth.js-compatible database session.
 - `CONTACT_OPT_IN_DEFAULT=true` starts the contact-list box checked. The
   shipped default leaves it unchecked.
+- `PRIVACY_NOTICE_URL` is an optional public HTTP(S) URL for the onboarding
+  privacy notice. If it is unset, onboarding shows “Privacy notice pending”.
+
+### Member seat links
+
+A verified member joining a stored match gets a `match_seats` row. The join
+writes the game seat and account link in one transaction. On the game page, a
+guest can sign in and link the seat using its existing browser credential.
+Guest-hosted matches stay in memory. The game page reads host storage status
+from the game server and warns when a signed-in player has created a
+memory-only room.
+
+The compiled `0003_match_seats` migration adds `matches_host_user_fk` with
+`NOT VALID`. PostgreSQL checks new or changed host IDs. The migration only
+validates older rows when every host ID has a matching user. To list legacy
+orphans, run this on the game database:
+
+```sql
+select match_id, host_user_id from matches m
+where not exists (select 1 from users u where u.id = m.host_user_id);
+```
+
+Review ownership of each orphan and preserve its snapshot. Once the query
+returns no rows, run `alter table matches validate constraint matches_host_user_fk;`.
 
 The game server applies migrations at startup. Next.js also applies them when
 it first connects. Both processes use the same transaction-scoped PostgreSQL

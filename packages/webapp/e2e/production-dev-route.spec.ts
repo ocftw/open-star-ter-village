@@ -33,6 +33,15 @@ test('the production build excludes test login even with AUTH_TEST_LOGIN enabled
   await expect(page.getByRole('button', { name: /test sign in/i })).toHaveCount(0);
 });
 
+test('persistence off ignores an existing session cookie and keeps member endpoints disabled', async ({ page, baseURL }) => {
+  await page.context().addCookies([{ name: 'authjs.session-token', value: 'old-session-fixture', url: baseURL! }]);
+  expect((await page.request.get('/api/auth/session')).status()).toBe(503);
+  expect((await page.request.get('/api/game-token')).status()).toBe(503);
+  await page.goto('/account');
+  await expect(page.getByText(/member features are temporarily unavailable/i)).toBeVisible();
+  await expect(page.getByRole('button', { name: /save nickname|sign out/i })).toHaveCount(0);
+});
+
 test('the 390px lobby header keeps the member notice compact', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/lobby');

@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Alert, Snackbar } from '@mui/material';
 import { PaperCard, StickerButton } from '@/components/design';
@@ -12,18 +13,23 @@ import Segmented from '@/components/lobby/Segmented';
 import { loadCredentials, saveCredentials } from '@/lib/matchCredentials';
 import { useLobbyUpdates } from '@/lib/useLobbyUpdates';
 import { useSnackbar } from '@/lib/useSnackbar';
+import { memberEntry } from '@/lib/memberCallback';
 import { PLAYER_NAME_STORAGE_KEY, isValidPlayerName } from '@/lib/playerName';
 import GameIntentTracker from '@/components/GameIntentTracker';
 import type { MemberNotice } from '@/components/lobby/LobbyNav';
 import {
   createRoom,
+  CreatedRoomJoinError,
   getLobbyErrorMessage,
+  hasPendingJoin,
+  isMatchNotFoundError,
   joinPublicMatch,
   LobbyError,
   listPublicMatches,
   type VisibleMatch,
 } from './actions';
 
+const PENDING_CREATE = 'open-star-ter-village.create-intent';
 const PLAYER_COUNT_OPTIONS = [2, 3, 4] as const;
 
 function CardHeading({
@@ -66,12 +72,14 @@ function CardHeading({
 }
 
 export default function Lobby({
-  memberAvailable, memberNotice = 'unavailable', nickname, signOut,
+  memberAvailable, memberNotice = 'unavailable', nickname, signOut, destination = '/lobby', pendingRoom,
 }: {
   memberAvailable: boolean;
   memberNotice?: MemberNotice;
   nickname?: string;
   signOut: () => Promise<void>;
+  destination?: string;
+  pendingRoom?: string;
 }) {
   const router = useRouter();
   const [playerName, setPlayerName] = React.useState(nickname ?? '');
@@ -81,6 +89,10 @@ export default function Lobby({
   const [loadError, setLoadError] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(true);
   const [isCreating, setIsCreating] = React.useState(false);
+  const [createError, setCreateError] = React.useState('');
+  const [showNameError, setShowNameError] = React.useState(false);
+  const createdMatch = React.useRef<string>();
+  const createPending = React.useRef(false);
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [joiningMatchID, setJoiningMatchID] = React.useState<string | null>(null);
   const fetchSequence = React.useRef(0);
@@ -125,10 +137,19 @@ export default function Lobby({
 
   React.useEffect(() => {
     const storedPlayerName = localStorage.getItem(PLAYER_NAME_STORAGE_KEY);
-    if (!nickname && storedPlayerName) {
-      setPlayerName(storedPlayerName);
+    if (!nickname && storedPlayerName) setPlayerName(storedPlayerName);
+    if (destination === '/lobby?intent=create') {
+      const count = Number(sessionStorage.getItem(PENDING_CREATE));
+      if (count === 2 || count === 3 || count === 4) setNumPlayers(count);
+      const savedName = sessionStorage.getItem(`${PENDING_CREATE}.name`);
+      if (savedName) setPlayerName(savedName);
     }
-  }, [nickname]);
+  }, [destination, nickname]);
+
+  React.useEffect(() => {
+    if (!pendingRoom || isLoading) return;
+    document.getElementById(`join-${pendingRoom}`)?.focus();
+  }, [isLoading, pendingRoom]);
 
   React.useEffect(() => {
     void fetchMatches();
@@ -153,27 +174,35 @@ export default function Lobby({
   };
 
   const handleCreateMatch = async () => {
-    if (!playerNameIsValid) {
-      showSnackbar('Enter a player name between 1 and 20 characters.', 'error');
+    const retrying = nickname && createdMatch.current && hasPendingJoin(createdMatch.current, '0');
+    if (!retrying && !playerNameIsValid) {
+      setShowNameError(true);
       return;
     }
-
+    if (createPending.current) return;
+    createPending.current = true;
     setIsCreating(true);
+    setCreateError('');
 
     try {
-      const credentials = await createRoom(trimmedPlayerName, numPlayers, Boolean(nickname));
+      const credentials = await createRoom(trimmedPlayerName, numPlayers, Boolean(nickname), createdMatch.current);
       saveCredentials(credentials);
+      sessionStorage.removeItem(PENDING_CREATE);
+      sessionStorage.removeItem(`${PENDING_CREATE}.name`);
       router.push(`/game/${credentials.matchID}`);
     } catch (error) {
-      showSnackbar(getLobbyErrorMessage(error, 'Unable to create the match.'), 'error');
-    } finally {
+      if (error instanceof CreatedRoomJoinError) createdMatch.current = error.matchID;
+      else if (isMatchNotFoundError(error)) createdMatch.current = undefined;
+      setCreateError(getLobbyErrorMessage(error, '無法建立房間，請再試一次 · Could not create the room. Try again.'));
+      createPending.current = false;
       setIsCreating(false);
     }
   };
 
   const handleJoinMatch = async (matchID: string) => {
-    if (!playerNameIsValid) {
-      showSnackbar('Enter a player name between 1 and 20 characters before joining.', 'error');
+    if (!playerNameIsValid && !(nickname && hasPendingJoin(matchID))) {
+      setShowNameError(true);
+      document.getElementById('lobby-player-name')?.focus();
       return;
     }
 
@@ -186,7 +215,7 @@ export default function Lobby({
     setJoiningMatchID(matchID);
 
     try {
-      saveCredentials(await joinPublicMatch(matchID, trimmedPlayerName));
+      saveCredentials(await joinPublicMatch(matchID, trimmedPlayerName, Boolean(nickname)));
       router.push(`/game/${matchID}`);
     } catch (error) {
       if (error instanceof LobbyError && error.code === 'MATCH_FULL') {
@@ -205,7 +234,7 @@ export default function Lobby({
   return (
     <main style={{ minHeight: '100vh' }}>
       <GameIntentTracker />
-      <LobbyNav member={{ available: memberAvailable, notice: memberNotice, nickname, signOut }} />
+      <LobbyNav member={{ available: memberAvailable, notice: memberNotice, nickname, signOut, signInHref: memberEntry('/sign-in', destination) }} />
       <div className="page-pad">
         <h1 style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 22, fontWeight: 800, marginBottom: 28 }}>
           開始一場遊戲 <span className="en-cap">Start a session</span>
@@ -225,6 +254,13 @@ export default function Lobby({
               {memberAvailable && !nickname && (
                 <Note>
                   登入後，伺服器重啟也能接續這場遊戲。 Sign in to keep this game safe if the server restarts.
+                  {' '}<Link
+                    href={memberEntry('/sign-in', '/lobby?intent=create')}
+                    onClick={() => {
+                      sessionStorage.setItem(PENDING_CREATE, String(numPlayers));
+                      sessionStorage.setItem(`${PENDING_CREATE}.name`, playerName);
+                    }}
+                  >登入後開房 · Sign in to create</Link>
                 </Note>
               )}
               <Field
@@ -232,23 +268,28 @@ export default function Lobby({
                 placeholder="你的暱稱"
                 value={playerName}
                 onChange={handlePlayerNameChange}
-                error={playerName.length > 0 && !playerNameIsValid}
-                helper="1 到 20 個字 · Use 1 to 20 visible characters."
+                id="lobby-player-name"
+                disabled={isCreating}
+                error={(showNameError || playerName.length > 0) && !playerNameIsValid}
+                helper={(showNameError || playerName.length > 0) && !playerNameIsValid
+                  ? '請輸入 1 到 20 個字的玩家名稱 · Enter a player name between 1 and 20 characters.'
+                  : '1 到 20 個字 · Use 1 to 20 visible characters.'}
               />
               <Segmented
                 label="玩家人數 · Players"
                 options={PLAYER_COUNT_OPTIONS}
                 value={numPlayers as (typeof PLAYER_COUNT_OPTIONS)[number]}
                 onChange={(count) => setNumPlayers(count)}
-                disabled={isCreating}
+                disabled={isCreating || Boolean(createdMatch.current)}
               />
             </div>
+            {createError && <p role="alert" className="member-error">{createError}</p>}
             <StickerButton
               onClick={() => void handleCreateMatch()}
               disabled={isCreating}
               style={{ marginTop: 22, width: '100%' }}
             >
-              {isCreating ? '建立中… · Creating' : '建立房間 · Create'}
+              {isCreating ? '建立中… · Creating' : createError ? '重試建立房間 · Retry create' : '建立房間 · Create'}
             </StickerButton>
           </PaperCard>
 
@@ -273,6 +314,9 @@ export default function Lobby({
 
             <div className="dotted" style={{ margin: '18px 0' }} />
 
+            {pendingRoom && !isLoading && !matches.some(({ match }) => match.matchID === pendingRoom) && (
+              <Note tone="info">原本的房間已不在清單上 · The room you selected is no longer listed.</Note>
+            )}
             {isLoading ? (
               <div style={{ fontSize: 13, color: 'var(--ink-mute)' }}>載入中… Loading matches…</div>
             ) : loadError ? (
@@ -292,8 +336,12 @@ export default function Lobby({
                     totalSeats={totalSeats}
                     status={status}
                     hasSeat={Boolean(mySeatMatchIDs[match.matchID])}
+                    retrying={Boolean(nickname && hasPendingJoin(match.matchID))}
                     joining={joiningMatchID === match.matchID}
                     busy={joiningMatchID !== null || isCreating}
+                    signInHref={memberAvailable && !nickname
+                      ? memberEntry('/sign-in', `/lobby?intent=join&room=${encodeURIComponent(match.matchID)}`)
+                      : undefined}
                     onJoin={() => void handleJoinMatch(match.matchID)}
                     onOpen={() => router.push(`/game/${match.matchID}`)}
                   />

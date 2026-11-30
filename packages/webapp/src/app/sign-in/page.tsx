@@ -1,28 +1,54 @@
 import Link from 'next/link';
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { AuthError } from 'next-auth';
 import { AppHeader, PaperCard, StickerButton } from '@/components/design';
 import { MEMBER_NOTICE_COPY } from '@/components/lobby/LobbyNav';
-import { currentMember, signIn } from '@/server/members/auth';
-import { memberFeaturesEnabled } from '@/server/members/database';
+import { memberCallback, memberEntry } from '@/lib/memberCallback';
+import { currentMember, signIn, signOut } from '@/server/members/auth';
 import { memberSignInOptions } from '@/server/members/providers';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export default async function SignInPage({ searchParams }: { searchParams: { error?: string } }) {
-  const { authEnabled, providers, showTestLogin } = memberSignInOptions();
-  const member = await currentMember().catch(() => undefined);
-  if (member) redirect(member.nickname ? '/lobby' : '/onboarding');
+const RETURN_COOKIE = 'osv.sign-in-return';
 
-  const providerButtons = providers.map((provider) =>
-    typeof provider === 'function' ? provider() : provider,
-  );
+export default async function SignInPage({
+  searchParams,
+}: { searchParams: { error?: string; callbackUrl?: string; reauth?: string } }) {
+  const { authEnabled, providers, showTestLogin } = memberSignInOptions();
+  const destination = memberCallback(searchParams.callbackUrl ??
+    (searchParams.error ? cookies().get(RETURN_COOKIE)?.value : undefined));
+  const member = await currentMember().catch(() => undefined);
+  const reauthenticating = Boolean(member && searchParams.reauth === '1');
+  if (member && !reauthenticating) redirect(member.nickname ? destination : memberEntry('/onboarding', destination));
+
+  const providerButtons = providers.map((provider) => typeof provider === 'function' ? provider() : provider);
 
   async function signInWithProvider(formData: FormData) {
     'use server';
-    if (!memberFeaturesEnabled() || !process.env.AUTH_SECRET) redirect('/lobby');
     const provider = formData.get('provider');
-    if (typeof provider === 'string') await signIn(provider, { redirectTo: '/lobby' });
+    const available = memberSignInOptions().providers.map((option) => typeof option === 'function' ? option() : option);
+    if (typeof provider !== 'string' || !available.some(({ id }) => id === provider)) {
+      redirect(memberEntry('/sign-in', destination, 'retry'));
+    }
+    // Auth.js's error redirect carries only an error code. Keep the safe return
+    // path in a short-lived cookie for that redirect.
+    cookies().set(RETURN_COOKIE, destination, { path: '/sign-in', httpOnly: true, sameSite: 'lax', maxAge: 30 * 60 });
+    try {
+      await signIn(provider, { redirectTo: memberEntry('/onboarding', destination) });
+    } catch (error) {
+      if (error instanceof AuthError) redirect(memberEntry('/sign-in', destination, 'retry'));
+      throw error;
+    }
+  }
+
+  async function restartSignIn() {
+    'use server';
+    if (memberSignInOptions().authEnabled) {
+      await signOut({ redirectTo: memberEntry('/sign-in', destination) });
+    }
+    redirect(destination);
   }
 
   return (
@@ -30,26 +56,38 @@ export default async function SignInPage({ searchParams }: { searchParams: { err
       <AppHeader />
       <PaperCard className="member-card" padding={28}>
         <h1>會員登入 <span className="en-cap">Sign in</span></h1>
-        {searchParams.error && <p role="alert">登入失敗，請再試一次。 Sign-in failed. Try again.</p>}
+        {searchParams.error && (
+          <p className="member-error" role="alert">
+            登入未完成，請再試一次。 Sign-in did not complete. Try again.
+          </p>
+        )}
         {!authEnabled && <p>{MEMBER_NOTICE_COPY.unavailable.full}</p>}
         {authEnabled && providerButtons.length === 0 && !showTestLogin && (
           <p>{MEMBER_NOTICE_COPY['coming-soon'].full}</p>
         )}
-        {providerButtons.length > 0 && (
+        {reauthenticating && (
+          <form action={restartSignIn}>
+            <StickerButton type="submit">重新登入 · Sign in again</StickerButton>
+          </form>
+        )}
+        {!reauthenticating && providerButtons.length > 0 && (
           <form action={signInWithProvider} className="member-card-actions">
             {providerButtons.map(({ id, name }) => (
               <StickerButton key={id} type="submit" name="provider" value={id}>
-                使用 {name} 登入 · Sign in with {name}
+                {searchParams.error ? '重試' : '登入'} {name} · {searchParams.error ? 'Retry' : 'Sign in with'} {name}
               </StickerButton>
             ))}
           </form>
         )}
-        {showTestLogin && (
+        {!reauthenticating && showTestLogin && (
           <form action="/api/test-login" method="post">
-            <StickerButton type="submit">測試登入 · Test sign in</StickerButton>
+            <input type="hidden" name="callbackUrl" value={destination} />
+            <StickerButton type="submit">
+              {searchParams.error ? '重試測試登入 · Retry test sign in' : '測試登入 · Test sign in'}
+            </StickerButton>
           </form>
         )}
-        <Link href="/lobby">返回大廳 · Back to lobby</Link>
+        <Link href={destination}>以訪客身分繼續 · Continue as guest</Link>
       </PaperCard>
     </main>
   );
