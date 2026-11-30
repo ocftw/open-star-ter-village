@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import { Alert, Snackbar } from '@mui/material';
 import GameView from '@/components/GameView';
+import MemberSeatPanel from '@/components/members/MemberSeatPanel';
+import { useGameMember } from '@/components/members/GameMemberContext';
 import { Modal, StickerButton } from '@/components/design';
 import LobbyNav from '@/components/lobby/LobbyNav';
 import Note from '@/components/lobby/Note';
@@ -63,6 +65,7 @@ export default function GameRoomPage() {
   const params = useParams<{ matchID: string }>();
   const router = useRouter();
   const matchID = Array.isArray(params.matchID) ? params.matchID[0] : params.matchID;
+  const { nickname } = useGameMember();
   const hasLoaded = React.useRef(false);
   const [match, setMatch] = React.useState<LobbyMatch | null>(null);
   const [credentials, setCredentials] = React.useState<MatchCredentials | null>(null);
@@ -77,8 +80,8 @@ export default function GameRoomPage() {
   const [seatName, setSeatName] = React.useState('');
   const [sittingSeatID, setSittingSeatID] = React.useState<string | null>(null);
   React.useEffect(() => {
-    setSeatName(localStorage.getItem(PLAYER_NAME_STORAGE_KEY) ?? '');
-  }, []);
+    setSeatName(nickname ?? localStorage.getItem(PLAYER_NAME_STORAGE_KEY) ?? '');
+  }, [nickname]);
 
   const pollMatch = React.useCallback(async () => {
     try {
@@ -248,7 +251,9 @@ export default function GameRoomPage() {
         showSnackbar('That seat is no longer open.', 'error');
         return;
       }
-      const joined = await joinRoom(matchID, playerName, seatID);
+      const joined = await (nickname
+        ? joinRoom(matchID, playerName, seatID, undefined, true)
+        : joinRoom(matchID, playerName, seatID));
       saveCredentials(joined);
       setCredentials(joined);
     } catch (error) {
@@ -322,15 +327,21 @@ export default function GameRoomPage() {
     );
   }
 
+  const memberPanel = credentials && (
+    <MemberSeatPanel key={`${matchID}:${credentials.playerID}:${credentials.credential}`} seat={credentials} />
+  );
   if (match && shouldShowBoard) {
     return (
-      <GameView
-        isLocal={false}
-        matchID={matchID}
-        playerID={credentials?.playerID}
-        credentials={credentials?.credential}
-        numPlayers={match.players.length}
-      />
+      <>
+        <div className="game-member-panel">{memberPanel}</div>
+        <GameView
+          isLocal={false}
+          matchID={matchID}
+          playerID={credentials?.playerID}
+          credentials={credentials?.credential}
+          numPlayers={match.players.length}
+        />
+      </>
     );
   }
 
@@ -406,6 +417,7 @@ export default function GameRoomPage() {
             </div>
 
             <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {memberPanel}
               {credentials ? (
                 <Note tone="success">
                   你的座位是 Seat {credentials.playerID}，等其他人加入中。 Seat {credentials.playerID} is

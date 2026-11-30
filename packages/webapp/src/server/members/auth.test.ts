@@ -4,7 +4,6 @@ import { auth, currentMember } from './auth';
 
 jest.mock('next/headers', () => ({ cookies: jest.fn() }));
 jest.mock('next-auth', () => ({ __esModule: true, default: () => ({ auth: jest.fn() }) }));
-jest.mock('@auth/pg-adapter', () => ({ __esModule: true, default: jest.fn() }), { virtual: true });
 jest.mock('./providers', () => ({ memberProviders: jest.fn() }));
 
 const readSession = jest.mocked(auth as () => Promise<Session | null>);
@@ -29,6 +28,16 @@ test('resolves a guest without initializing Auth.js when no session cookie is pr
   await expect(currentMember()).resolves.toBeUndefined();
   expect(readSession).not.toHaveBeenCalled();
 });
+
+test.each(['authjs.session-token', '__Secure-authjs.session-token'])(
+  'ignores an existing %s cookie while persistence is off',
+  async (name) => {
+    requestWithCookie(name);
+    Object.assign(process.env, { MATCH_PERSISTENCE: 'off' });
+    await expect(currentMember()).resolves.toBeUndefined();
+    expect(readSession).not.toHaveBeenCalled();
+  },
+);
 
 test.each(['authjs.session-token', '__Secure-authjs.session-token'])(
   'looks up an Auth.js database session from the %s cookie',

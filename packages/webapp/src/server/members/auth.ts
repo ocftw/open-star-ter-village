@@ -1,28 +1,12 @@
 import { cookies } from 'next/headers';
 import NextAuth, { type Session } from 'next-auth';
-import PostgresAdapter from '@auth/pg-adapter';
-import type { Pool } from 'pg';
+import { memberAdapter } from './adapter';
 import { memberDatabase, memberFeaturesEnabled } from './database';
 import { memberProviders } from './providers';
 
 export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 export const SESSION_COOKIE_NAME = 'authjs.session-token';
 export const SECURE_SESSION_COOKIE_NAME = `__Secure-${SESSION_COOKIE_NAME}`;
-
-export function memberAdapter(db: Pool): ReturnType<typeof PostgresAdapter> {
-  const adapter = PostgresAdapter(db);
-  return {
-    ...adapter,
-    async createUser(user) {
-      const contactEmail = 'contactEmail' in user && typeof user.contactEmail === 'string' ? user.contactEmail : null;
-      const { rows } = await db.query(
-        `insert into users (contact_email) values ($1) returning id, name, email, "emailVerified", image`,
-        [contactEmail],
-      );
-      return rows[0];
-    },
-  };
-}
 
 export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
   const db = await memberDatabase();
@@ -63,4 +47,9 @@ export async function currentMember(): Promise<Session['user'] | undefined> {
     return undefined;
   }
   return (await auth())?.user;
+}
+
+export async function leaveMemberSession() {
+  'use server';
+  if (memberFeaturesEnabled() && process.env.AUTH_SECRET) await signOut({ redirectTo: '/lobby' });
 }

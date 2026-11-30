@@ -8,8 +8,9 @@ type FieldProps = InputHTMLAttributes<HTMLInputElement> & {
   error?: boolean;
 };
 
-export default function Field({ label, helper, error = false, ...inputProps }: FieldProps) {
-  const id = useId();
+export default function Field({ label, helper, error = false, id: inputId, ...inputProps }: FieldProps) {
+  const generatedId = useId();
+  const id = inputId ?? generatedId;
   return (
     <div>
       <label className="en-cap" htmlFor={id} style={{ display: 'block', marginBottom: 6 }}>
@@ -17,6 +18,8 @@ export default function Field({ label, helper, error = false, ...inputProps }: F
       </label>
       <input
         id={id}
+        aria-invalid={error || undefined}
+        aria-describedby={helper ? `${id}-help` : undefined}
         {...inputProps}
         style={{
           width: '100%',
@@ -33,6 +36,7 @@ export default function Field({ label, helper, error = false, ...inputProps }: F
       />
       {helper && (
         <div
+          id={`${id}-help`}
           style={{
             marginTop: 4,
             fontSize: 12,

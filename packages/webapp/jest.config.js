@@ -5,15 +5,17 @@ const config = {
   setupFilesAfterEnv: ['<rootDir>/jest.setup.ts'],
   moduleNameMapper: {
     '^@/(.*)$': '<rootDir>/src/$1',
+    '^@auth/pg-adapter$': '<rootDir>/node_modules/@auth/pg-adapter/index.js',
   },
   modulePathIgnorePatterns: ['<rootDir>/dist/', '<rootDir>/.next/'],
-  // jose 6 is ESM-only; compile it to CommonJS for these tests.
+  // Compile the ESM-only verifier and PostgreSQL adapter to CommonJS for Jest.
   transformIgnorePatterns: [
-    '/node_modules/.pnpm/(?!jose@)',
-    '/node_modules/(?!\\.pnpm/|jose/)',
+    '/node_modules/.pnpm/(?!jose@|@auth\\+pg-adapter@)',
+    '/node_modules/(?!\\.pnpm/|jose/|@auth/pg-adapter/)',
   ],
   transform: {
     '^.+/jose/dist/.+\\.js$': '<rootDir>/jest.esm-transform.js',
+    '^.+/@auth/pg-adapter/index\\.js$': '<rootDir>/jest.esm-transform.js',
     '^.+\\.tsx?$': ['ts-jest', {
       tsconfig: {
         module: 'commonjs',

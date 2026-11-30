@@ -15,7 +15,7 @@ export const MEMBER_NOTICE_COPY: Record<MemberNotice, { full: string; compact: s
 export default function LobbyNav({
   member,
 }: {
-  member?: { available: boolean; notice?: MemberNotice; nickname?: string; signOut: () => Promise<void> };
+  member?: { available: boolean; notice?: MemberNotice; nickname?: string; signInHref?: string; signOut: () => Promise<void> };
 }) {
   return (
     <AppHeader
@@ -50,12 +50,15 @@ export default function LobbyNav({
           </a>
           {member?.available && (
             member.nickname ? (
-              <form className="lobby-member" action={member.signOut}>
-                <strong className="lobby-nickname">{member.nickname}</strong>
-                <StickerButton type="submit" variant="ghost" size="sm">登出 · Sign out</StickerButton>
-              </form>
+              <details className="lobby-member">
+                <summary className="lobby-nickname">{member.nickname}</summary>
+                <form className="lobby-member-menu" action={member.signOut}>
+                  <Link href="/account">帳號 · Account</Link>
+                  <StickerButton type="submit" variant="ghost" size="sm">登出 · Sign out</StickerButton>
+                </form>
+              </details>
             ) : (
-              <Link className="btn-sticker sm" href="/sign-in">登入 · Sign in</Link>
+              <Link className="btn-sticker sm" href={member.signInHref ?? "/sign-in"}>登入 · Sign in</Link>
             )
           )}
           {member && !member.available && (

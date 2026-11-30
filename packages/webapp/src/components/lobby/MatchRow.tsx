@@ -1,3 +1,4 @@
+import Link from 'next/link';
 import { StickerButton } from '@/components/design';
 import type { LobbyStatus, VisibleMatch } from '@/app/lobby/actions';
 
@@ -23,6 +24,7 @@ export default function MatchRow({
   hasSeat,
   joining,
   busy,
+  signInHref,
   onJoin,
   onOpen,
 }: {
@@ -35,6 +37,7 @@ export default function MatchRow({
   joining: boolean;
   /** A join/create is in flight somewhere in the lobby. */
   busy: boolean;
+  signInHref?: string;
   onJoin: () => void;
   /** Open the room page — resumes your seat or spectates, decided there. */
   onOpen: () => void;
@@ -108,15 +111,19 @@ export default function MatchRow({
         </StickerButton>
       )}
       {action === 'join' && (
-        <StickerButton
-          variant="teal"
-          size="sm"
-          onClick={onJoin}
-          disabled={status !== 'Waiting' || busy}
-          data-testid="match-join"
-        >
-          {joining ? '加入中… · Joining' : '加入 · Join'}
-        </StickerButton>
+        <div className="lobby-join-actions">
+          <StickerButton
+            id={`join-${match.matchID}`}
+            variant="teal"
+            size="sm"
+            onClick={onJoin}
+            disabled={status !== 'Waiting' || busy}
+            data-testid="match-join"
+          >
+            {joining ? '加入中… · Joining' : '加入 · Join'}
+          </StickerButton>
+          {signInHref && status === 'Waiting' && !busy && <Link href={signInHref}>登入後加入 · Sign in to join</Link>}
+        </div>
       )}
     </div>
   );

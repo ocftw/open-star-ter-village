@@ -150,14 +150,26 @@ export async function getMatch(matchID: string): Promise<LobbyMatch> {
   return lobbyClient.getMatch(GAME_NAME, matchID);
 }
 
-export async function createRoom(playerName: string, numPlayers: number, signedIn = false): Promise<MatchCredentials> {
-  const { matchID } = await lobbyClient.createMatch(GAME_NAME, { numPlayers }, await hostTokenInit(signedIn));
+export class CreatedRoomJoinError extends Error {
+  constructor(readonly matchID: string, cause: unknown) {
+    super(getLobbyErrorMessage(cause, '無法入座，請再試一次 · Could not take your seat. Try again.'));
+  }
+}
+
+const MEMBER_JOIN_UNAVAILABLE = '暫時無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.';
+
+export async function createRoom(
+  playerName: string, numPlayers: number, signedIn = false, existingMatchID?: string,
+): Promise<MatchCredentials> {
+  const tokenInit = await hostTokenInit(signedIn);
+  const matchID = existingMatchID ?? (await lobbyClient.createMatch(GAME_NAME, { numPlayers }, tokenInit)).matchID;
   try {
-    return await joinRoom(matchID, playerName, '0');
+    if (existingMatchID && signedIn && !tokenInit) throw new Error(MEMBER_JOIN_UNAVAILABLE);
+    const seat = await joinWithToken(matchID, playerName, '0', undefined, tokenInit);
+    return signedIn ? { ...seat, memberCreate: true } : seat;
   } catch (error) {
-    throw new Error(
-      `Match created (${matchID}) but failed to join seat 0: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    if (isMatchNotFoundError(error)) throw error;
+    throw new CreatedRoomJoinError(matchID, error);
   }
 }
 
@@ -166,13 +178,29 @@ export async function joinRoom(
   playerName: string,
   preferredSeatID?: string,
   rematchCredentials?: string,
+  signedIn = false,
 ): Promise<MatchCredentials> {
-  const joinedMatch = await lobbyClient.joinMatch(GAME_NAME, matchID, {
+  const tokenInit = await hostTokenInit(signedIn);
+  if (signedIn && !tokenInit) throw new Error(MEMBER_JOIN_UNAVAILABLE);
+  return joinWithToken(matchID, playerName, preferredSeatID, rematchCredentials, tokenInit);
+}
+
+async function joinWithToken(
+  matchID: string, playerName: string, preferredSeatID?: string, rematchCredentials?: string,
+  tokenInit?: Awaited<ReturnType<typeof hostTokenInit>>,
+): Promise<MatchCredentials> {
+  const requestKey = `open-star-ter-village.join-request.${matchID}.${preferredSeatID ?? 'open'}`;
+  const joinRequestID = tokenInit ? sessionStorage.getItem(requestKey) ?? crypto.randomUUID() : undefined;
+  if (joinRequestID) sessionStorage.setItem(requestKey, joinRequestID);
+  const options = {
     playerID: preferredSeatID,
     playerName,
     data: { displayName: playerName },
     rematchCredentials,
-  });
+    joinRequestID,
+  };
+  const joinedMatch = await lobbyClient.joinMatch(GAME_NAME, matchID, options, tokenInit);
+  if (joinRequestID) sessionStorage.removeItem(requestKey);
 
   return {
     matchID,
@@ -185,12 +213,13 @@ export async function joinRoom(
 export async function joinPublicMatch(
   matchID: string,
   playerName: string,
+  signedIn = false,
 ): Promise<MatchCredentials> {
   const match = await getMatch(matchID);
-  if (!getOpenSeatID(match)) {
+  if (!getOpenSeatID(match) && !signedIn) {
     throw new LobbyError('MATCH_FULL');
   }
-  return joinRoom(matchID, playerName);
+  return joinRoom(matchID, playerName, undefined, undefined, signedIn);
 }
 
 export async function leaveRoom(matchID: string, playerID: string, credential: string): Promise<void> {
@@ -220,6 +249,8 @@ export function isMatchNotFoundError(error: unknown): boolean {
 
 export function getLobbyErrorMessage(error: unknown, defaultMessage: string): string {
   if (error instanceof LobbyClientError) {
+    if (typeof error.details === 'string' && error.details.includes('·')) return error.details;
+
     if (error.message.includes('409')) {
       return 'That seat was taken just now. Refresh the lobby and try again.';
     }
