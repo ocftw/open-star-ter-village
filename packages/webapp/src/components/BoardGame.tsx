@@ -274,7 +274,8 @@ const Board: React.FC<GameContext> = (gameContext) => {
         open={sheetOpen}
         disabled={!canAct}
         onToggleAction={() => setDockOpen((open) => !open)}
-        onClose={() => setDockOpen(false)}
+        // Escape during START is the existing cancel (ContextAction); fold only otherwise.
+        onClose={() => { if (!startActive) setDockOpen(false); }}
         onEndTurn={endTurn}
         sheet={canAct ? actionArea : null}
       />
