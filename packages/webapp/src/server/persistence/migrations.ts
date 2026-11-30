@@ -82,6 +82,69 @@ create table verification_token (
 );
 `,
   },
+  {
+    // #452 MEM-A6: member seat links, plus the planned matches.host_user_id
+    // foreign key. Older rows may carry synthetic host IDs without a users row
+    // (development/test data), so the key is added NOT VALID: new and changed
+    // host IDs are checked, no snapshot is deleted or rewritten. It is
+    // validated here only when no orphan exists; otherwise it stays NOT VALID
+    // and startup continues (README "Member seat links" has the manual step).
+    id: '0003_match_seats',
+    sql: `
+create table match_seats (
+  match_id  text not null references matches(match_id) on delete cascade,
+  player_id text not null,
+  user_id   text not null references users(id) on delete cascade,
+  linked_at timestamptz not null default now(),
+  join_request_hash text,
+  primary key (match_id, player_id),
+  unique (match_id, user_id)
+);
+create index match_seats_user_idx on match_seats (user_id);
+-- An unoccupied seat can be claimed again. A rematch promotion instead
+-- carries the same credential to seat 0, so move its binding with it.
+create function sync_match_seats() returns trigger language plpgsql as $$
+begin
+  delete from match_seats s where s.match_id = new.match_id
+    and (new.metadata->'players'->s.player_id->>'credentials')
+      is distinct from (old.metadata->'players'->s.player_id->>'credentials')
+    and not (
+      coalesce(new.metadata->'players'->'0'->'data'->>'promotedFromSeat' = s.player_id, false)
+      and (new.metadata->'players'->'0'->>'credentials')
+        is not distinct from (old.metadata->'players'->s.player_id->>'credentials')
+    );
+  update match_seats set player_id = '0'
+    where match_id = new.match_id
+      and player_id = new.metadata->'players'->'0'->'data'->>'promotedFromSeat'
+      and old.metadata->'players'->player_id->>'credentials' = new.metadata->'players'->'0'->>'credentials'
+      and new.metadata->'players'->player_id->>'credentials' is distinct from
+        old.metadata->'players'->player_id->>'credentials';
+  return null;
+end;
+$$;
+create trigger sync_match_seats after update of metadata on matches
+  for each row when (old.metadata->'players' is distinct from new.metadata->'players')
+  execute function sync_match_seats();
+
+lock table matches, users in share row exclusive mode;
+do $$
+declare
+  has_orphans boolean;
+begin
+  select exists (
+    select 1 from matches m where not exists (select 1 from users u where u.id = m.host_user_id)
+  ) into has_orphans;
+  alter table matches add constraint matches_host_user_fk
+    foreign key (host_user_id) references users(id) not valid;
+  if has_orphans then
+    raise warning 'matches_host_user_fk left NOT VALID: some host_user_id values have no users row';
+  else
+    alter table matches validate constraint matches_host_user_fk;
+  end if;
+end;
+$$;
+`,
+  },
 ];
 
 /** Run inside a transaction so concurrent web and game server starts share the same lock. */

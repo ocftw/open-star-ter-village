@@ -52,7 +52,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   // boardgame.io's playAgain read-check-create-write is not atomic. The
   // rematch rules serialize playAgain (so concurrent players receive the same
   // next match), joins into rematch rooms, and host declines.
-  createRematchRules(server.db, { hostGraceMs: options.rematchHostGraceMs })
+  createRematchRules(server.db, { hostGraceMs: options.rematchHostGraceMs, store: persistence.store })
     .register(server.router as unknown as Parameters<ReturnType<typeof createRematchRules>['register']>[0]);
   const closeLobbyUpdates = registerLobbyUpdates(server);
 

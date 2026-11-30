@@ -7,6 +7,7 @@ import { REMATCH, REMATCH_DECLINED, REMATCH_HOST_CHANGE, type Rematch, type Rema
 import { currentHostUserId } from './hostToken';
 import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from './matchesSql';
 import { reportPersistenceFailure } from './report';
+import { SequelizeSeatsSql } from './seatsSql';
 
 /** A conditional write found a newer `state_id` in PostgreSQL. Never retried. */
 export class StaleStateError extends Error {
@@ -52,6 +53,7 @@ interface Entry {
   log: LogEntry[];
   /** Memory is ahead of PostgreSQL: the latest-state slot still needs writing. */
   dirty: boolean;
+  hasSnapshot: boolean;
   writing?: Promise<void>;
   endGameUnsaved: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
@@ -92,6 +94,8 @@ const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve,
  */
 export class MemberPostgresStore extends PostgresStore {
   private readonly sql: MatchesSql;
+  /** Member seat links (#452). Only meaningful for member-hosted matches. */
+  readonly seats: SequelizeSeatsSql;
   private readonly entries = new Map<string, Entry>();
   private readonly restoring = new Map<string, Promise<Entry | undefined>>();
   private readonly guestRowRemovals = new Map<string, GuestRowRemoval>();
@@ -112,6 +116,7 @@ export class MemberPostgresStore extends PostgresStore {
       ...options.sequelizeOptions,
     });
     this.sql = options.sql ?? new SequelizeMatchesSql(this.sequelize);
+    this.seats = new SequelizeSeatsSql(this.sequelize);
     this.opts = {
       resumeWindowHours: options.resumeWindowHours,
       endGameRetryDelaysMs: options.endGameRetryDelaysMs ?? [250, 1_000],
@@ -171,6 +176,54 @@ export class MemberPostgresStore extends PostgresStore {
     return Boolean(this.entries.get(matchID)?.hostUserId);
   }
 
+  hasMemberSnapshot(matchID: string): boolean {
+    const entry = this.entries.get(matchID);
+    return Boolean(entry?.hostUserId && entry.hasSnapshot);
+  }
+
+  /**
+   * Persist the staged seat and link together. Ordinary writes queued while the
+   * transaction runs drain afterwards, so they cannot overwrite the joined seat.
+   */
+  async saveMemberSeat(
+    matchID: string, playerID: string, userID: string,
+    { metadata: staged, joinRequest }: { metadata?: RematchMetadata; joinRequest?: string } = {},
+  ): Promise<void> {
+    const entry = this.entries.get(matchID);
+    const hostChange = staged?.[REMATCH_HOST_CHANGE];
+    const hostUserId = hostChange ? hostChange.userId : entry?.hostUserId;
+    if (!entry || !hostUserId) throw new Error('Match is unavailable');
+    if (staged) delete staged[REMATCH_HOST_CHANGE];
+    while (entry.writing) await entry.writing;
+    if (this.entries.get(matchID) !== entry) throw new Error('Match is unavailable');
+    const joinedPlayer = staged?.players[Number(playerID)];
+    const row = this.toRow(matchID, staged && joinedPlayer ? {
+      ...entry,
+      hostUserId,
+      metadata: {
+        ...entry.metadata,
+        [REMATCH]: staged[REMATCH],
+        players: { ...entry.metadata.players, [playerID]: joinedPlayer },
+      },
+    } : entry);
+    const write = this.sql.transaction(async (tx) => {
+      await this.writeRow(tx, row);
+      await this.seats.link(tx, matchID, playerID, userID, joinRequest);
+    }).then(() => {
+      entry.hostUserId = hostUserId;
+      if (staged && joinedPlayer) {
+        // Keep any connection updates received on the other seats during SQL.
+        entry.metadata.players[Number(playerID)] = joinedPlayer;
+        entry.metadata[REMATCH] = staged[REMATCH];
+      }
+      entry.hasSnapshot = true;
+    });
+    entry.writing = write.catch(() => undefined).then(() => this.drain(matchID, entry, true)).finally(() => {
+      entry.writing = undefined;
+    });
+    await write;
+  }
+
   hostUserId(matchID: string): string | undefined {
     return this.entries.get(matchID)?.hostUserId;
   }
@@ -218,6 +271,7 @@ export class MemberPostgresStore extends PostgresStore {
       metadata,
       log: [],
       dirty: false,
+      hasSnapshot: false,
       endGameUnsaved: false,
       failures: 0,
     });
@@ -322,6 +376,7 @@ export class MemberPostgresStore extends PostgresStore {
       return;
     }
     entry.hostUserId = undefined;
+    entry.hasSnapshot = false;
     entry.dirty = false;
     entry.endGameUnsaved = false;
     this.guestRowRemovals.set(matchID, {});
@@ -382,6 +437,7 @@ export class MemberPostgresStore extends PostgresStore {
       const finalState = row.is_gameover;
       try {
         await this.writeWithRetry(row, finalState && endGameRetries ? this.opts.endGameRetryDelaysMs : []);
+        entry.hasSnapshot = true;
         this.lastOperationFailed = false;
         entry.failures = 0;
         if (finalState && entry.endGameUnsaved) {
@@ -526,6 +582,7 @@ export class MemberPostgresStore extends PostgresStore {
       metadata,
       log: [],
       dirty: false,
+      hasSnapshot: true,
       endGameUnsaved: false,
       failures: 0,
     };

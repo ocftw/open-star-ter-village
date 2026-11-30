@@ -3,7 +3,7 @@
  * at a disposable server (a superuser on a local/CI throwaway cluster); each
  * run creates and drops its own database and login role.
  */
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import type { Game, Server, State } from 'boardgame.io';
 import { Client as BgioClient, LobbyClient } from 'boardgame.io/client';
 import { SocketIO } from 'boardgame.io/multiplayer';
@@ -12,6 +12,7 @@ import { PostgresStore } from 'bgio-postgres';
 import { Client as PgClient } from 'pg';
 import { GAME_VERSION } from '@/game/gameVersion';
 import { startGameServer, type RunningGameServer } from '../gameServer';
+import { MIGRATIONS } from './migrations';
 import { hostIdentity } from './hostToken';
 import { MemberPostgresStore, StaleStateError } from './memberStore';
 import { issueTestHostToken } from './testHostToken';
@@ -39,7 +40,7 @@ let logs: string[] = [];
 const counter: Game<{ n: number }> = {
   name: 'counter',
   minPlayers: 2,
-  maxPlayers: 2,
+  maxPlayers: 4,
   setup: () => ({ n: 0 }),
   moves: { bump: ({ G }) => { G.n += 1; } },
 };
@@ -122,6 +123,24 @@ describeDb('PostgreSQL persistence (real database)', () => {
     admin = new PgClient({ connectionString: adminUrl });
     await admin.connect();
     await admin.query(`grant all on schema public to ${APP_ROLE}`);
+    const legacy = new PgClient({ connectionString: appUrl });
+    await legacy.connect();
+    try {
+      await legacy.query('create table osv_schema_migrations (id text primary key, applied_at timestamptz not null default now())');
+      for (const migration of MIGRATIONS.slice(0, 2)) {
+        await legacy.query(migration.sql);
+        await legacy.query('insert into osv_schema_migrations (id) values ($1)', [migration.id]);
+      }
+      await legacy.query(`insert into matches
+        (match_id, game_name, game_version, host_user_id, state, initial_state, metadata, state_id)
+        values ('legacy-orphan', 'counter', $1, 'no-user-row', $2, $2, $3, 0)`,
+      [GAME_VERSION, initial(), metadata()]);
+      await legacy.query(`insert into users (id, contact_email, nickname)
+        values ('member-1', 'private-contact@example.test', 'Alice'), ('member-2', null, 'Bob'),
+               ('member-3', null, 'Chris'), ('member-4', null, 'Dora')`);
+    } finally {
+      await legacy.end();
+    }
   });
 
   afterAll(async () => {
@@ -164,7 +183,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     await second.connect();
     await second.flushAndClose();
     expect(await q('select id from osv_schema_migrations order by id')).toEqual([
-      { id: '0001_matches' }, { id: '0002_member_accounts' },
+      { id: '0001_matches' }, { id: '0002_member_accounts' }, { id: '0003_match_seats' },
     ]);
 
     const columns = await q<{ column_name: string; data_type: string; is_nullable: string }>(
@@ -192,6 +211,167 @@ describeDb('PostgreSQL persistence (real database)', () => {
     expect(indexes.matches_active_idx).toMatch(/\(game_name\) WHERE \(is_gameover = false\)/);
     expect(indexes.matches_host_idx).toMatch(/\(host_user_id, created_at\)/);
     expect(await q(`select 1 from information_schema.tables where table_name = 'match_leases'`)).toEqual([]);
+  });
+
+  it('preserves legacy orphan snapshots and checks new host IDs and cascading seat links', async () => {
+    expect(await q("select convalidated from pg_constraint where conname = 'matches_host_user_fk'"))
+      .toEqual([{ convalidated: false }]);
+    expect(await q("select host_user_id, state_id from matches where match_id = 'legacy-orphan'"))
+      .toEqual([{ host_user_id: 'no-user-row', state_id: 0 }]);
+    await q("update matches set state_id = 1 where match_id = 'legacy-orphan'");
+    await expect(q("update matches set host_user_id = 'another-orphan' where match_id = 'legacy-orphan'"))
+      .rejects.toMatchObject({ code: '23503' });
+    const { lobby } = await start(memberEnv());
+    const { matchID } = await memberMatch(lobby);
+    await q("insert into match_seats (match_id, player_id, user_id) values ($1, '0', 'member-1')", [matchID]);
+    await expect(q("insert into match_seats (match_id, player_id, user_id) values ($1, '1', 'member-1')", [matchID]))
+      .rejects.toMatchObject({ code: '23505' });
+    await expect(q("insert into match_seats (match_id, player_id, user_id) values ($1, '1', 'no-user-row')", [matchID]))
+      .rejects.toMatchObject({ code: '23503' });
+    await q('delete from matches where match_id = $1', [matchID]);
+    expect(await q('select 1 from match_seats where match_id = $1', [matchID])).toEqual([]);
+  });
+
+  const bearer = async (sub: string, claims = {}) => ({
+    Authorization: `Bearer ${await issueTestHostToken(new TextEncoder().encode(SECRET), { sub, ...claims })}`,
+  });
+  const post = (url: string, body: object, headers = {}) => fetch(url, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body),
+  });
+  const links = (id: string) => q('select player_id, user_id from match_seats where match_id = $1 order by player_id', [id]);
+
+  it('atomically seats members, rejects concurrent second seats, and replays only the same join request', async () => {
+    const { lobby, url } = await start(memberEnv());
+    const headers = await bearer('member-1');
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 4 }, { headers });
+    const match = `${url}/games/counter/${matchID}`;
+    const hostBody = { playerID: '0', playerName: 'Alice', joinRequestID: randomUUID() };
+    const host = await post(`${match}/join`, hostBody, headers);
+    expect(host.status).toBe(200);
+    const hostSeat = await host.json();
+    const replay = await post(`${match}/join`, hostBody, headers);
+    expect(replay.status).toBe(200);
+    const replaySeat = await replay.json();
+    expect(replaySeat.playerID).toBe('0');
+    expect(replaySeat.playerCredentials === hostSeat.playerCredentials).toBe(true);
+    expect((await post(`${match}/join`, { ...hostBody, joinRequestID: randomUUID() }, headers)).status).toBe(409);
+    const expired = await bearer('member-2', { expiresInSeconds: -60 });
+    expect((await post(`${match}/join`, { playerID: '1', playerName: 'Bob' }, expired)).status).toBe(401);
+
+    const otherHeaders = await bearer('member-2');
+    const attempts = await Promise.all(['1', '2'].map((playerID) =>
+      post(`${match}/join`, { playerID, playerName: 'Bob', joinRequestID: randomUUID() }, otherHeaders)));
+    expect(attempts.map((res) => res.status).sort()).toEqual([200, 409]);
+    const otherSeat = await attempts.find((res) => res.ok)!.json();
+    expect(await attempts.find((res) => !res.ok)!.text()).toContain('already has a seat');
+    expect(await links(matchID)).toEqual([
+      { player_id: '0', user_id: 'member-1' }, { player_id: otherSeat.playerID, user_id: 'member-2' },
+    ]);
+    const losingSeat = otherSeat.playerID === '1' ? '2' : '1';
+    const candidate = { playerID: losingSeat, playerName: 'Chris', joinRequestID: randomUUID() };
+    const candidateHeaders = await bearer('member-3');
+    // Deny the real INSERT after the match snapshot UPDATE has succeeded.
+    await q(`revoke insert on match_seats from ${APP_ROLE}`);
+    try {
+      expect((await post(`${match}/join`, candidate, candidateHeaders)).status).toBe(503);
+      expect((await lobby.getMatch('counter', matchID)).players[Number(losingSeat)].name).toBeUndefined();
+      expect(await q("select metadata->'players'->$2->>'name' as name from matches where match_id = $1",
+        [matchID, losingSeat])).toEqual([{ name: null }]);
+      expect(await links(matchID)).toHaveLength(2);
+    } finally {
+      await q(`grant insert on match_seats to ${APP_ROLE}`);
+    }
+    const recovered = await post(`${match}/join`, candidate, candidateHeaders);
+    expect(recovered.status).toBe(200);
+    expect((await lobby.getMatch('counter', matchID)).players[Number(losingSeat)].name).toBe('Chris');
+    expect(await links(matchID)).toHaveLength(3);
+    const { playerCredentials } = await recovered.json();
+    await lobby.leaveMatch('counter', matchID, { playerID: losingSeat, credentials: playerCredentials });
+    expect(await links(matchID)).toHaveLength(2);
+    expect((await post(`${match}/join`, { playerID: losingSeat, playerName: 'Guest' })).status).toBe(200);
+    expect(await links(matchID)).toHaveLength(2);
+
+    const guest = await lobby.createMatch('counter', { numPlayers: 2 });
+    expect((await post(`${url}/games/counter/${guest.matchID}/join`, hostBody, headers)).status).toBe(200);
+    expect(await links(guest.matchID)).toEqual([]);
+    expect(await q('select 1 from matches where match_id = $1', [guest.matchID])).toEqual([]);
+  });
+
+  it('links a guest seat with the original credential, checks token and proof, and hides private data', async () => {
+    const { lobby, url } = await start(memberEnv());
+    const { matchID, credA, credB } = await memberMatch(lobby);
+    const match = `${url}/games/counter/${matchID}`;
+    const link = (id: string, proof: object, headers?: Record<string, string>) =>
+      post(`${match}/seats/${id}/link`, proof, headers);
+    const headers = await bearer('member-2');
+    const proof = { credentials: credB };
+    const expired = await bearer('member-2', { expiresInSeconds: -60 });
+    const wrongAudience = await bearer('member-2', { aud: 'fixture-wrong-audience' });
+    const tampered = { Authorization: headers.Authorization.replace(/\.[^.]+$/, '.invalid') };
+    for (const invalid of [undefined, expired, wrongAudience, tampered]) {
+      expect((await link('1', proof, invalid)).status).toBe(401);
+    }
+    expect((await link('1', {}, headers)).status).toBe(403);
+    expect((await link('1', { credentials: credA }, headers)).status).toBe(403);
+    expect(await links(matchID)).toEqual([]);
+    expect((await link('1', proof, headers)).status).toBe(200);
+    expect((await link('1', proof, headers)).status).toBe(200);
+    expect((await link('0', { credentials: credA }, headers)).status).toBe(409);
+    expect((await link('1', proof, await bearer('member-3'))).status).toBe(409);
+    expect(await links(matchID)).toEqual([{ player_id: '1', user_id: 'member-2' }]);
+    const [stored] = await q(
+      "select host_user_id, metadata->'players'->'1'->>'credentials' as credentials from matches where match_id = $1", [matchID],
+    );
+    expect(stored).toEqual({ host_user_id: 'member-1', credentials: credB });
+
+    const guest = await lobby.createMatch('counter', { numPlayers: 2 });
+    expect((await post(`${url}/games/counter/${guest.matchID}/seats/1/link`, proof, headers)).status).toBe(409);
+    expect(await links(guest.matchID)).toEqual([]);
+    const responses = await Promise.all([match, `${url}/games/counter`, `${match}/member-status`].map(async (path) =>
+      (await fetch(path)).json()));
+    expect(responses[2]).toEqual({ memberHosted: true, ongoing: true });
+    expect(JSON.stringify(responses[0])).toContain('Alice');
+    for (const privateValue of [credA, credB, headers.Authorization, 'private-contact@example.test', 'private profile name', 'member-1', 'member-2']) {
+      expect(JSON.stringify(responses)).not.toContain(privateValue);
+      expect(logs.join('\n')).not.toContain(privateValue);
+    }
+    expectNoSecrets();
+  });
+
+  it('rate limits links per verified member and per client IP', async () => {
+    const { lobby, url } = await start(memberEnv());
+    const { matchID } = await memberMatch(lobby);
+    const time = Date.now();
+    jest.spyOn(Date, 'now').mockReturnValue(Math.floor(time / 60_000) * 60_000 + 1_000);
+    const endpoint = `${url}/games/counter/${matchID}/seats/1/link`;
+    for (const sub of ['member-1', 'member-2', 'member-3']) {
+      const headers = await bearer(sub);
+      for (let attempt = 0; attempt < 10; attempt++) expect((await post(endpoint, {}, headers)).status).toBe(403);
+      const blocked = await post(endpoint, {}, headers);
+      expect(blocked.status).toBe(429);
+      expect(blocked.headers.get('retry-after')).toBe('59');
+    }
+    expect((await post(endpoint, {}, await bearer('member-4'))).status).toBe(429);
+    jest.mocked(Date.now).mockReturnValue(time + 60_000);
+    expect((await post(endpoint, {}, await bearer('member-1'))).status).toBe(403);
+  });
+
+  it('keeps a browser with older member authorization in guest play when persistence is off', async () => {
+    const { lobby, url } = await start(memberEnv({ MATCH_PERSISTENCE: 'off' }));
+    const headers = await bearer('member-1');
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers });
+    const match = `${url}/games/counter/${matchID}`;
+    const joined = await post(`${match}/join`, { playerName: 'Guest', playerID: '0' }, headers);
+    expect(joined.status).toBe(200);
+    const seat = await joined.json();
+    expect((await post(`${match}/seats/0/link`, { credentials: seat.playerCredentials }, headers)).status).toBe(503);
+    expect(await (await fetch(`${match}/member-status`)).json()).toEqual({ memberHosted: false, ongoing: true });
+    expect(await links(matchID)).toEqual([]);
+    expect(await q('select 1 from matches where match_id = $1', [matchID])).toEqual([]);
+    const player = connect(url, matchID, '0', seat.playerCredentials);
+    await until(() => Boolean(player.getState()?.isConnected));
+    player.moves.bump();
+    await until(() => player.getState()?.G.n === 1);
   });
 
   it('unwrapped bgio-postgres stores a guest match; the wrapper stores nothing anywhere (DB-C1)', async () => {

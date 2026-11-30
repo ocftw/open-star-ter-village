@@ -1,6 +1,9 @@
+import { createHash } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Server as BgioServer, StorageAPI } from 'boardgame.io';
 import { currentHostUserId, hostIdentity } from './persistence/hostToken';
+import type { MemberPostgresStore } from './persistence/memberStore';
+import { SeatConflictError } from './persistence/seatsSql';
 
 /**
  * Rematch host and seat rules (DB-P4), applied on top of boardgame.io's
@@ -65,7 +68,12 @@ interface Auth {
 }
 type Next = () => Promise<unknown>;
 
-type RouteCtx = Ctx & { params: Record<string, string> };
+type RouteCtx = Ctx & {
+  params: Record<string, string>;
+  ip: string;
+  get(field: string): string;
+  set(field: string, value: string): void;
+};
 interface Router {
   post(path: string, handler: (ctx: RouteCtx, next: Next) => Promise<unknown>): unknown;
   get(path: string, handler: (ctx: RouteCtx, next: Next) => Promise<unknown>): unknown;
@@ -82,7 +90,12 @@ async function readJson(req: NodeJS.ReadableStream, limit = 64 * 1024): Promise<
   }
   const text = Buffer.concat(chunks).toString('utf8');
   if (!text) return {};
-  const parsed: unknown = JSON.parse(text);
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    throw Object.assign(new Error('Invalid JSON'), { status: 400, expose: true });
+  }
   return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
 }
 
@@ -90,7 +103,9 @@ const isSeated = (player: PlayerMetadata | undefined) => Boolean(player?.name);
 
 export function createRematchRules(
   db: MatchStore & HostAwareStore,
-  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = Date.now } = {},
+  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = Date.now, store }: {
+    hostGraceMs?: number; now?: () => number; store?: MemberPostgresStore;
+  } = {},
 ) {
   const creatingRematch = new AsyncLocalStorage<Rematch>();
   const createMatch = db.createMatch.bind(db);
@@ -152,8 +167,13 @@ export function createRematchRules(
     }, next));
   }
 
-  async function join(ctx: Ctx, matchID: string, metadata: Metadata, rematch: Rematch) {
-    await expireGrace(matchID, metadata, rematch);
+  function seatError(ctx: Ctx, error: unknown): never {
+    if (error instanceof SeatConflictError) ctx.throw(409, error.message);
+    ctx.throw(503, '暫時無法儲存座位，請再試一次 · Could not save the seat. Try again.');
+  }
+
+  async function join(ctx: Ctx, matchID: string, metadata: Metadata, rematch?: Rematch) {
+    if (rematch) await expireGrace(matchID, metadata, rematch);
     const body = await readJson(ctx.req);
     const playerName = typeof body.playerName === 'string' ? body.playerName : '';
     if (!playerName) ctx.throw(403, 'playerName is required');
@@ -161,8 +181,33 @@ export function createRematchRules(
       metadata.players[Number(seat)] !== undefined && !isSeated(metadata.players[Number(seat)]);
     const requested = body.playerID === undefined || body.playerID === null ? undefined : String(body.playerID);
 
+    const member = currentHostUserId();
+    const joinRequest = typeof body.joinRequestID === 'string' && /^[0-9a-f-]{36}$/i.test(body.joinRequestID)
+      ? createHash('sha256').update(body.joinRequestID).digest('hex') : undefined;
+    if (store && member && db.hostUserId?.(matchID)) {
+      try {
+        const [link] = await store.seats.find(matchID, member);
+        if (link) {
+          const player = metadata.players[Number(link.player_id)];
+          if (joinRequest && joinRequest === link.join_request_hash &&
+              (requested === undefined || requested === link.player_id) &&
+              player?.name === playerName && player.credentials) {
+            ctx.body = { playerID: link.player_id, playerCredentials: player.credentials };
+            return;
+          }
+          throw new SeatConflictError('member-seated');
+        }
+      } catch (error) {
+        seatError(ctx, error);
+      }
+    }
+
     let seat: string | undefined;
-    if (rematch.hostDeclined && open(REMATCH_HOST_SEAT)) {
+    if (!rematch) {
+      if (requested !== undefined && !Object.prototype.hasOwnProperty.call(metadata.players, requested)) ctx.throw(404, 'Player not found');
+      seat = requested ?? Object.keys(metadata.players).find(open);
+      if (seat !== undefined && !open(seat)) ctx.throw(409, 'Player not available');
+    } else if (rematch.hostDeclined && open(REMATCH_HOST_SEAT)) {
       seat = REMATCH_HOST_SEAT; // first joiner after a decline becomes host
     } else if (requested !== undefined && open(requested)) {
       if (requested === REMATCH_HOST_SEAT) {
@@ -173,22 +218,26 @@ export function createRematchRules(
       }
       seat = requested;
     } else {
-      seat = Object.keys(metadata.players).find(
-        (id) => (rematch.hostDeclined || id !== REMATCH_HOST_SEAT) && open(id),
-      );
+      const mayTakeHostSeat = rematch.hostDeclined;
+      seat = Object.keys(metadata.players).find((id) => (mayTakeHostSeat || id !== REMATCH_HOST_SEAT) && open(id));
     }
     if (seat === undefined) ctx.throw(409, `Match ${matchID} has no seat available`);
 
-    const player = metadata.players[Number(seat)];
+    // Stage the join on a copy so failing SQL never exposes an occupied seat.
+    metadata = { ...metadata, players: { ...metadata.players } };
+    rematch = rematch && { ...rematch, joins: [...rematch.joins] };
+    if (rematch) metadata[REMATCH] = rematch;
+    const player = { ...metadata.players[Number(seat)] };
+    metadata.players[Number(seat)] = player;
     if (body.data !== undefined) player.data = body.data;
     player.name = playerName;
     const playerCredentials = await ctx.app.context.auth.generateCredentials(ctx);
     player.credentials = playerCredentials;
-    if (seat === REMATCH_HOST_SEAT && rematch.hostDeclined) {
+    if (seat === REMATCH_HOST_SEAT && rematch?.hostDeclined) {
       metadata[REMATCH_HOST_CHANGE] = { userId: currentHostUserId() };
     }
 
-    if (!rematch.hostResolved) {
+    if (rematch && !rematch.hostResolved) {
       if (seat === REMATCH_HOST_SEAT) {
         rematch.hostResolved = true;
         rematch.joins = [];
@@ -196,8 +245,66 @@ export function createRematchRules(
         rematch.joins.push({ seat, credential: playerCredentials, userId: currentHostUserId() });
       }
     }
-    await db.setMetadata(matchID, metadata);
+    const hostChange = metadata[REMATCH_HOST_CHANGE];
+    if (store && member && (hostChange ? hostChange.userId : db.hostUserId?.(matchID))) {
+      try {
+        await store.saveMemberSeat(matchID, seat, member, { metadata, joinRequest });
+      } catch (error) {
+        seatError(ctx, error);
+      }
+    } else {
+      await db.setMetadata(matchID, metadata);
+    }
     ctx.body = { playerID: seat, playerCredentials };
+  }
+
+  const memberAttempts = new Map<string, number>();
+  const ipAttempts = new Map<string, number>();
+  let attemptMinute = -1;
+
+  async function linkSeat(ctx: RouteCtx, gameName: string, matchID: string, playerID: string) {
+    ctx.set('Cache-Control', 'no-store');
+    const reject = (status: number, reason: string): never => {
+      console.info('Member seat link', { outcome: reason });
+      return ctx.throw(status, reason);
+    };
+    const member = currentHostUserId();
+    if (!member) return reject(401, 'Member sign-in required');
+    if (!store) return reject(503, 'Member features are unavailable');
+
+    const seconds = Math.floor(now() / 1000);
+    const minute = Math.floor(seconds / 60);
+    if (minute !== attemptMinute) {
+      attemptMinute = minute;
+      memberAttempts.clear();
+      ipAttempts.clear();
+    }
+    const memberCount = memberAttempts.get(member) ?? 0;
+    const ipCount = ipAttempts.get(ctx.ip) ?? 0;
+    if (memberCount >= 10 || ipCount >= 30) {
+      ctx.set('Retry-After', String(60 - seconds % 60));
+      return reject(429, 'Too many seat link requests');
+    }
+    memberAttempts.set(member, memberCount + 1);
+    ipAttempts.set(ctx.ip, ipCount + 1);
+
+    const { credentials } = await readJson(ctx.req);
+    return serialize(async () => {
+      const metadata = await fetchMetadata(matchID);
+      if (!metadata || metadata.gameName !== gameName) return reject(404, 'Match not found');
+      if (!db.hostUserId?.(matchID)) return reject(409, 'This match is hosted in memory only');
+      if (String(Number(playerID)) !== playerID || !await authentic(ctx, metadata, playerID, credentials)) {
+        return reject(403, 'Seat credential required');
+      }
+      try {
+        await store.saveMemberSeat(matchID, playerID, member);
+      } catch (error) {
+        if (error instanceof SeatConflictError) return reject(409, error.message);
+        return reject(503, 'Could not link the seat. Try again.');
+      }
+      console.info('Member seat link', { outcome: 'linked' });
+      ctx.body = { linked: true };
+    });
   }
 
   async function decline(ctx: Ctx, fromMatchID: string) {
@@ -245,8 +352,27 @@ export function createRematchRules(
       router.post('/games/:name/:id/rematchSeat', (ctx) => recoverPromotedSeat(ctx, ctx.params.id));
       router.post('/games/:name/:id/join', (ctx, next) => serialize(async () => {
         const metadata = await fetchMetadata(ctx.params.id);
-        return metadata?.[REMATCH] ? join(ctx, ctx.params.id, metadata, metadata[REMATCH]) : next();
+        if (!metadata) return next();
+        if (metadata.gameName !== ctx.params.name) return ctx.throw(404, 'Match not found');
+        const member = currentHostUserId();
+        const memberHosted = Boolean(store && db.hostUserId?.(ctx.params.id));
+        if (!member && memberHosted && ctx.get('authorization')) {
+          return ctx.throw(401, '無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.');
+        }
+        if (metadata[REMATCH] || (memberHosted && member)) {
+          return join(ctx, ctx.params.id, metadata, metadata[REMATCH]);
+        }
+        return next();
       }));
+      router.post('/games/:name/:id/leave', (_ctx, next) => serialize(next));
+      router.post('/games/:name/:id/seats/:playerID/link', (ctx) =>
+        linkSeat(ctx, ctx.params.name, ctx.params.id, ctx.params.playerID));
+      router.get('/games/:name/:id/member-status', async (ctx) => {
+        ctx.set('Cache-Control', 'no-store');
+        const metadata = await fetchMetadata(ctx.params.id);
+        if (!metadata || metadata.gameName !== ctx.params.name) return ctx.throw(404, 'Match not found');
+        ctx.body = { memberHosted: store?.hasMemberSnapshot(ctx.params.id) ?? false, ongoing: metadata.gameover === undefined };
+      });
       // Lobby polling of a rematch room settles an expired host grace period.
       router.get('/games/:name/:id', async (ctx, next) => {
         const metadata = await fetchMetadata(ctx.params.id);
@@ -256,7 +382,10 @@ export function createRematchRules(
         }
         const rematch = metadata[REMATCH];
         if (rematch && !rematch.hostResolved && !rematch.hostDeclined) {
-          await serialize(() => expireGrace(ctx.params.id, metadata, rematch));
+          await serialize(async () => {
+            const current = await fetchMetadata(ctx.params.id);
+            if (current?.[REMATCH]) await expireGrace(ctx.params.id, current, current[REMATCH]);
+          });
         }
         return next();
       });
