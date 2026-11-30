@@ -173,7 +173,6 @@ export function createRematchRules(
   }
 
   async function join(ctx: Ctx, matchID: string, metadata: Metadata, rematch?: Rematch) {
-    if (rematch) await expireGrace(matchID, metadata, rematch);
     const body = await readJson(ctx.req);
     const playerName = typeof body.playerName === 'string' ? body.playerName : '';
     if (!playerName) ctx.throw(403, 'playerName is required');
@@ -361,13 +360,16 @@ export function createRematchRules(
         const metadata = await fetchMetadata(ctx.params.id);
         if (!metadata) return next();
         if (metadata.gameName !== ctx.params.name) return ctx.throw(404, 'Match not found');
+        const rematch = metadata[REMATCH];
+        if (rematch) await expireGrace(ctx.params.id, metadata, rematch);
         const member = currentHostUserId();
         const memberHosted = Boolean(store && db.hostUserId?.(ctx.params.id));
-        if (!member && memberHosted && ctx.get('authorization')) {
+        // Check at join time, while seat and rematch ownership changes are serialized.
+        if (!member && memberHosted && (ctx.get('authorization') || ctx.get('X-OSV-Guest-Join') === '1')) {
           return ctx.throw(401, '無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.');
         }
-        if (metadata[REMATCH] || (memberHosted && member)) {
-          return join(ctx, ctx.params.id, metadata, metadata[REMATCH]);
+        if (rematch || (memberHosted && member)) {
+          return join(ctx, ctx.params.id, metadata, rematch);
         }
         return next();
       }));

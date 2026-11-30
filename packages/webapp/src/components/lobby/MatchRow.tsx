@@ -7,12 +7,13 @@ export type MatchRowAction = 'return' | 'spectate' | 'join';
 /**
  * Which primary action a lobby room offers this user (#421):
  * - a saved seat in the room → 回到桌子 (resume with existing credentials)
+ * - a pending member join → 重試加入 (recover the original seat)
  * - another in-progress room → 觀戰 (read-only observer)
- * - otherwise → 加入 (normal join; disabled unless the room is Waiting)
+ * - otherwise → 加入 (available while the room is Waiting)
  */
-export function getMatchRowAction(status: LobbyStatus, hasSeat: boolean): MatchRowAction {
+export function getMatchRowAction(status: LobbyStatus, hasSeat: boolean, retrying = false): MatchRowAction {
   if (hasSeat) return 'return';
-  if (status === 'In Progress') return 'spectate';
+  if (status === 'In Progress' && !retrying) return 'spectate';
   return 'join';
 }
 
@@ -22,6 +23,7 @@ export default function MatchRow({
   totalSeats,
   status,
   hasSeat,
+  retrying = false,
   joining,
   busy,
   signInHref,
@@ -34,6 +36,7 @@ export default function MatchRow({
   status: LobbyStatus;
   /** This browser holds saved credentials for a seat in the room. */
   hasSeat: boolean;
+  retrying?: boolean;
   joining: boolean;
   /** A join/create is in flight somewhere in the lobby. */
   busy: boolean;
@@ -42,7 +45,8 @@ export default function MatchRow({
   /** Open the room page — resumes your seat or spectates, decided there. */
   onOpen: () => void;
 }) {
-  const action = getMatchRowAction(status, hasSeat);
+  const action = getMatchRowAction(status, hasSeat, retrying);
+  const joinLabel = retrying ? '重試加入 · Retry join' : '加入 · Join';
   return (
     <div
       data-testid={`match-row-${match.matchID}`}
@@ -117,10 +121,10 @@ export default function MatchRow({
             variant="teal"
             size="sm"
             onClick={onJoin}
-            disabled={status !== 'Waiting' || busy}
+            disabled={busy || (status !== 'Waiting' && !retrying)}
             data-testid="match-join"
           >
-            {joining ? '加入中… · Joining' : '加入 · Join'}
+            {joining ? '加入中… · Joining' : joinLabel}
           </StickerButton>
           {signInHref && status === 'Waiting' && !busy && <Link href={signInHref}>登入後加入 · Sign in to join</Link>}
         </div>

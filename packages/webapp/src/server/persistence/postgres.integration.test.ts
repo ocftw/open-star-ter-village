@@ -302,6 +302,19 @@ describeDb('PostgreSQL persistence (real database)', () => {
     expect(await q('select 1 from matches where match_id = $1', [guest.matchID])).toEqual([]);
   });
 
+  it('allows the token-unavailable fallback only in a guest-hosted match', async () => {
+    const { lobby, url } = await start(memberEnv());
+    const headers = await bearer('member-1');
+    const member = await lobby.createMatch('counter', { numPlayers: 2 }, { headers });
+    const guest = await lobby.createMatch('counter', { numPlayers: 2 });
+    const guestJoin = { 'X-OSV-Guest-Join': '1' };
+    const body = { playerID: '1', playerName: 'Joining member' };
+    expect((await post(`${url}/games/counter/${member.matchID}/join`, body, guestJoin)).status).toBe(401);
+    expect((await lobby.getMatch('counter', member.matchID)).players[1].name).toBeUndefined();
+    expect((await post(`${url}/games/counter/${guest.matchID}/join`, body, guestJoin)).status).toBe(200);
+    expect(await links(guest.matchID)).toEqual([]);
+  });
+
   it('links a guest seat with the original credential, checks token and proof, and hides private data', async () => {
     const { lobby, url } = await start(memberEnv());
     const { matchID, credA, credB } = await memberMatch(lobby);

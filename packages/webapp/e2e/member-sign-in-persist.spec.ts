@@ -258,6 +258,13 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
   )).rows;
   const choosePlayers = (p: Page, count: string) =>
     p.getByRole('group', { name: /players/i }).getByRole('button', { name: count, exact: true });
+  const loseJoinResponse = (p: Page) => p.route(`${sharedGames}/*/join`, async (route) => {
+    const response = await route.fetch({
+      url: gameOrigin + route.request().url().slice(sharedGameOrigin.length),
+    });
+    expect(response.status()).toBe(200);
+    await route.abort();
+  }, { times: 1 });
   try {
     await server.ready();
     await Promise.all([page, joining, guest].map(useRestartableServer));
@@ -291,9 +298,10 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
     await page.getByRole('button', { name: /save nickname/i }).click();
     await expect(page.getByRole('status')).toContainText('Nickname saved');
     await expect(page.getByTestId('app-header')).toContainText(updated);
-    await noHorizontalOverflow(page, 390);
     await noHorizontalOverflow(page, 1280);
-    await evidence(page, 'v3/account-desktop.png');
+    await noHorizontalOverflow(page, 390);
+    await evidence(page, 'v3/account-mobile.png');
+    await page.setViewportSize({ width: 1280, height: 900 });
     await page.getByRole('link', { name: /back to lobby/i }).click();
     await expect(page.getByLabel(/player name/i)).toHaveValue(updated);
 
@@ -311,7 +319,7 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
       await expect(page.getByRole('button', { name: /creating/i })).toBeDisabled();
       await route.fallback();
     }, { times: 1 });
-    await page.route(`${sharedGames}/*/join`, (route) => route.abort(), { times: 1 });
+    await loseJoinResponse(page);
     const created = page.waitForResponse((response) =>
       response.request().method() === 'POST' && response.url().endsWith('/create') && response.ok());
     await create.click();
@@ -320,9 +328,12 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
     const retry = page.getByRole('button', { name: /retry create/i });
     await expect(retry).toBeEnabled();
     await expect(page.getByLabel(/player name/i)).toHaveValue(updated);
+    expect(await savedSeats(matchID)).toEqual([{ player_id: '0', user_id: hostId }]);
+    await page.getByLabel(/player name/i).fill('改過的村長名');
     await retry.click();
     await expect(page).toHaveURL(`/game/${matchID}`);
     await expect.poll(() => savedSeats(matchID)).toEqual([{ player_id: '0', user_id: hostId }]);
+    await expect(page.getByTestId('seat-grid').getByText(updated, { exact: true })).toBeVisible();
 
     await guest.goto('/lobby');
     await guest.getByLabel(/player name/i).fill(guestName);
@@ -343,6 +354,16 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
     await expect(joining.getByLabel(/player name/i)).toHaveValue('同行村民');
     const join = joining.getByTestId(`match-row-${matchID}`).getByTestId('match-join');
     await expect(join).toBeFocused();
+    await loseJoinResponse(joining);
+    await join.click();
+    const fullRoom = joining.getByTestId(`match-row-${matchID}`);
+    await expect(fullRoom).toContainText('Full');
+    expect(await savedSeats(matchID)).toEqual([
+      { player_id: '0', user_id: hostId }, { player_id: '2', user_id: joiningId },
+    ]);
+    await joining.reload();
+    await expect(fullRoom).toContainText('Full');
+    await expect(join).toHaveText(/retry join/i);
     await join.click();
     await expect(joining).toHaveURL(`/game/${matchID}`);
     await expect.poll(() => savedSeats(matchID)).toEqual([
@@ -391,9 +412,15 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
     await expect(page.getByText(/this room is memory-only/i)).toBeVisible();
     await expect(page.getByRole('link', { name: /retry sign-in/i })).toBeVisible();
     expect((await db.query('select 1 from matches where match_id = $1', [fallback])).rowCount).toBe(0);
-    await noHorizontalOverflow(page, 390);
     await noHorizontalOverflow(page, 1280);
-    await evidence(page, 'v3/memory-only-desktop.png');
+    await noHorizontalOverflow(page, 390);
+    await evidence(page, 'v3/memory-only-mobile.png');
+
+    await joining.goto('/lobby');
+    await joining.route('**/api/game-token', (route) => route.fulfill({ status: 503 }));
+    await joining.getByTestId(`match-row-${fallback}`).getByTestId('match-join').click();
+    await expect(joining).toHaveURL(`/game/${fallback}`);
+    expect(await savedSeats(fallback)).toEqual([]);
   } finally {
     try {
       await Promise.all([joiningContext.close(), guestContext.close(), page.close()]);
@@ -439,7 +466,6 @@ test('guest seat prompt with a member-hosted status fixture', async ({ page }) =
     expect(href.searchParams.get('callbackUrl')).toBe(`/game/${matchID}`);
     await noHorizontalOverflow(page, 1280);
     await noHorizontalOverflow(page, 390);
-    await evidence(page, 'v3/guest-seat-link-fixture-mobile.png');
   } finally {
     await page.getByRole('button', { name: /leave match/i }).click();
     await expect(page).toHaveURL('/lobby');

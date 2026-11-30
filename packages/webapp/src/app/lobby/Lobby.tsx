@@ -21,6 +21,7 @@ import {
   createRoom,
   CreatedRoomJoinError,
   getLobbyErrorMessage,
+  hasPendingJoin,
   isMatchNotFoundError,
   joinPublicMatch,
   LobbyError,
@@ -173,7 +174,8 @@ export default function Lobby({
   };
 
   const handleCreateMatch = async () => {
-    if (!playerNameIsValid) {
+    const retrying = nickname && createdMatch.current && hasPendingJoin(createdMatch.current, '0');
+    if (!retrying && !playerNameIsValid) {
       setShowNameError(true);
       return;
     }
@@ -198,7 +200,7 @@ export default function Lobby({
   };
 
   const handleJoinMatch = async (matchID: string) => {
-    if (!playerNameIsValid) {
+    if (!playerNameIsValid && !(nickname && hasPendingJoin(matchID))) {
       setShowNameError(true);
       document.getElementById('lobby-player-name')?.focus();
       return;
@@ -334,6 +336,7 @@ export default function Lobby({
                     totalSeats={totalSeats}
                     status={status}
                     hasSeat={Boolean(mySeatMatchIDs[match.matchID])}
+                    retrying={Boolean(nickname && hasPendingJoin(match.matchID))}
                     joining={joiningMatchID === match.matchID}
                     busy={joiningMatchID !== null || isCreating}
                     signInHref={memberAvailable && !nickname

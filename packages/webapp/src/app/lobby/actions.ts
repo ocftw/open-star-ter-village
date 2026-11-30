@@ -156,7 +156,7 @@ export class CreatedRoomJoinError extends Error {
   }
 }
 
-const MEMBER_JOIN_UNAVAILABLE = '暫時無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.';
+const guestJoinInit = { headers: { 'X-OSV-Guest-Join': '1' } };
 
 export async function createRoom(
   playerName: string, numPlayers: number, signedIn = false, existingMatchID?: string,
@@ -164,8 +164,7 @@ export async function createRoom(
   const tokenInit = await hostTokenInit(signedIn);
   const matchID = existingMatchID ?? (await lobbyClient.createMatch(GAME_NAME, { numPlayers }, tokenInit)).matchID;
   try {
-    if (existingMatchID && signedIn && !tokenInit) throw new Error(MEMBER_JOIN_UNAVAILABLE);
-    const seat = await joinWithToken(matchID, playerName, '0', undefined, tokenInit);
+    const seat = await joinWithToken(matchID, playerName, '0', undefined, tokenInit, signedIn);
     return signedIn ? { ...seat, memberCreate: true } : seat;
   } catch (error) {
     if (isMatchNotFoundError(error)) throw error;
@@ -181,17 +180,35 @@ export async function joinRoom(
   signedIn = false,
 ): Promise<MatchCredentials> {
   const tokenInit = await hostTokenInit(signedIn);
-  if (signedIn && !tokenInit) throw new Error(MEMBER_JOIN_UNAVAILABLE);
-  return joinWithToken(matchID, playerName, preferredSeatID, rematchCredentials, tokenInit);
+  return joinWithToken(matchID, playerName, preferredSeatID, rematchCredentials, tokenInit, signedIn);
+}
+
+function joinRequestKey(matchID: string, preferredSeatID?: string): string {
+  return `open-star-ter-village.join-request.${matchID}.${preferredSeatID ?? 'open'}`;
+}
+
+export function hasPendingJoin(matchID: string, preferredSeatID?: string): boolean {
+  return sessionStorage.getItem(joinRequestKey(matchID, preferredSeatID)) !== null;
 }
 
 async function joinWithToken(
   matchID: string, playerName: string, preferredSeatID?: string, rematchCredentials?: string,
   tokenInit?: Awaited<ReturnType<typeof hostTokenInit>>,
+  signedIn = false,
 ): Promise<MatchCredentials> {
-  const requestKey = `open-star-ter-village.join-request.${matchID}.${preferredSeatID ?? 'open'}`;
+  const requestKey = joinRequestKey(matchID, preferredSeatID);
+  const nameKey = `${requestKey}.name`;
   const joinRequestID = tokenInit ? sessionStorage.getItem(requestKey) ?? crypto.randomUUID() : undefined;
-  if (joinRequestID) sessionStorage.setItem(requestKey, joinRequestID);
+  if (signedIn) playerName = sessionStorage.getItem(nameKey) ?? playerName;
+  if (joinRequestID) {
+    sessionStorage.setItem(requestKey, joinRequestID);
+    sessionStorage.setItem(nameKey, playerName);
+  }
+  const clearRequest = () => {
+    if (!signedIn) return;
+    sessionStorage.removeItem(requestKey);
+    sessionStorage.removeItem(nameKey);
+  };
   const options = {
     playerID: preferredSeatID,
     playerName,
@@ -199,8 +216,14 @@ async function joinWithToken(
     rematchCredentials,
     joinRequestID,
   };
-  const joinedMatch = await lobbyClient.joinMatch(GAME_NAME, matchID, options, tokenInit);
-  if (joinRequestID) sessionStorage.removeItem(requestKey);
+  const joinedMatch = await lobbyClient.joinMatch(
+    GAME_NAME, matchID, options, tokenInit ?? (signedIn ? guestJoinInit : undefined),
+  ).catch((error: unknown) => {
+    // Keep the replay payload if the request may have committed.
+    if (error instanceof LobbyClientError && /\b(403|404|409)\b/.test(error.message)) clearRequest();
+    throw error;
+  });
+  clearRequest();
 
   return {
     matchID,
