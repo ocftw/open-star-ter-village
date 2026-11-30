@@ -2294,3 +2294,45 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   .contribution-row-gain { animation: none; }
 }
 /* ===== end issue 499 ===== */
+
+/* ===== issue 489: completed projects ===== */
+.completed-projects-btn {
+  flex-shrink: 0;
+  position: relative;
+  z-index: 60; /* above the queue dots, which stack upward from the strip bottom */
+  width: 64px;
+  margin-top: -6px;
+  padding: 2px;
+  border: 1.5px dashed var(--ink);
+  border-radius: 10px;
+  background: var(--paper-2);
+  color: var(--ink);
+  font-family: var(--font-zh);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+}
+.completed-projects-btn small { font-family: var(--font-en); font-size: 8px; font-weight: 600; overflow-wrap: anywhere; text-align: center; }
+.completed-projects-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.modal:has(.completed-projects-head) { max-height: calc(100dvh - 48px); overflow: hidden; display: flex; flex-direction: column; }
+.modal:has(.completed-projects-head)[open] { display: flex; }
+.completed-projects-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }
+.completed-projects-head h2 { margin: 0; font-size: 20px; }
+.completed-projects-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0 4px 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.completed-projects-list li { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+.completed-projects-owner { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; }
+.completed-projects-owner i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--ink); display: inline-block; }
+/* ===== end issue 489 ===== */

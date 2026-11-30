@@ -44,9 +44,18 @@ beforeEach(() => {
 
 afterEach(() => { jest.restoreAllMocks(); disconnect.mockClear(); });
 
+it('mounts the completed-projects entry under EVENT on desktop only', () => {
+  const ctx = { ...gameContext, G: { ...gameContext.G, table: { eventSlot: { id: 'e', name: 'E', description: '', type: 'x' }, projectBoard: [] } }, matchID: 'm' } as unknown as GameContext;
+  const { container, rerender } = render(<main data-game-board><header data-testid="app-header" /><TurnStrip gameContext={ctx} projectsRef={{ current: null }} /></main>);
+  const kids = Array.from(screen.getByTestId('turn-strip').children).map((e) => e.getAttribute('data-testid') ?? e.className);
+  expect(kids.slice(0, 3)).toEqual(['event-button', 'completed-projects-button', 'turn-queue']);
+  rerender(<main data-game-board><header data-testid="app-header" /><TurnStrip gameContext={ctx} projectsRef={{ current: null }} horizontal /></main>);
+  expect(container.querySelector('[data-testid="completed-projects-button"]')).toBeNull();
+});
+
 it('hides the button without overflow and sets the strip offset', () => {
   render(<Harness />);
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.queryByRole('button', { name: /專案區/ })).toBeNull();
   expect(screen.getByTestId('turn-strip').style.getPropertyValue('--turn-strip-top')).toBe('88px');
   expect(screen.getByTestId('projects').style.getPropertyValue('--turn-strip-top')).toBe('88px');
   expect(screen.getByTestId('projects').style.getPropertyValue('--project-area-above')).toBe('0px');
@@ -80,10 +89,10 @@ it('tolerates 2px of rounding before showing the button', () => {
   const projects = screen.getByTestId('projects');
   const g = setGeometry(projects, { scrollHeight: 402, clientHeight: 400 });
   act(() => resize([], {} as ResizeObserver));
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.queryByRole('button', { name: /專案區/ })).toBeNull();
   g.scrollHeight = 403;
   act(() => resize([], {} as ResizeObserver));
-  expect(screen.getByRole('button')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /專案區/ })).toBeTruthy();
 });
 
 it('uses instant scroll under reduced motion', () => {
@@ -99,6 +108,6 @@ it('uses instant scroll under reduced motion', () => {
 it('keeps the scroll button out of the mobile strip', () => {
   render(<Harness horizontal />);
   setGeometry(screen.getByTestId('projects'), { scrollHeight: 1000, clientHeight: 400 });
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.queryByRole('button', { name: /專案區/ })).toBeNull();
   expect(screen.getByTestId('turn-strip').classList.contains('turn-strip-horizontal')).toBe(true);
 });
