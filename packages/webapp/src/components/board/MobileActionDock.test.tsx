@@ -38,18 +38,15 @@ it('keeps the right label 結束我的回合 and swaps only the left label to �
   expect(end).toHaveBeenCalledTimes(1);
 });
 
-it('disables 收起行動 while the START flow pins the sheet open and leaves 結束我的回合 enabled', () => {
+it('keeps 收起行動 enabled during START and folds through onToggleAction', () => {
   const toggle = jest.fn();
-  render(
-    <MobileActionDock open actionLocked onToggleAction={toggle} onEndTurn={jest.fn()} sheet={<p>panel</p>} />,
-  );
+  render(<MobileActionDock open onToggleAction={toggle} onEndTurn={jest.fn()} sheet={<p>panel</p>} />);
   const action = screen.getByTestId('dock-action') as HTMLButtonElement;
   expect(action.textContent).toBe('收起行動');
-  expect(action.disabled).toBe(true);
+  expect(action.disabled).toBe(false);
   expect(action.getAttribute('aria-expanded')).toBe('true');
-  expect(screen.getByTestId('mobile-action-sheet').hasAttribute('hidden')).toBe(false);
   fireEvent.click(action);
-  expect(toggle).not.toHaveBeenCalled();
+  expect(toggle).toHaveBeenCalledTimes(1);
   expect((screen.getByRole('button', { name: '結束我的回合' }) as HTMLButtonElement).disabled).toBe(false);
 });
 

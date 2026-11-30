@@ -266,7 +266,7 @@ const Board = ({ gameContext, completedProjects }: {
   );
 
   const canAct = actionAreaView === 'context';
-  const sheetOpen = canAct && (dockOpen || startActive);
+  const sheetOpen = canAct && dockOpen;
   const endTurn = () => {
     dispatch(setCurrentAction(UserActionMoves.EndActionTurn));
     setDockOpen(true);
@@ -291,13 +291,11 @@ const Board = ({ gameContext, completedProjects }: {
       <MobileActionDock
         open={sheetOpen}
         disabled={!canAct}
-        actionLocked={startActive}
         onToggleAction={() => {
-          if (startActive) return;
           setDockOpen((open) => !open);
         }}
-        // Escape during START is the existing cancel (ContextAction); fold only otherwise.
-        onClose={() => { if (!startActive) setDockOpen(false); }}
+        // Folding (toggle or Escape) is presentation only; START picks survive.
+        onClose={() => setDockOpen(false)}
         onEndTurn={endTurn}
         sheet={canAct ? actionArea : null}
       />

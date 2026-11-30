@@ -71,15 +71,29 @@ for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
     await toggle(page).click();
     await expect(sheet).toBeVisible();
 
-    // START pins the sheet: 收起行動 is disabled and the picked card stays; cancel resets with no AP spent.
+    // MA-A3: during START the left toggle only folds; selections survive, cancel resets.
     await sheet.getByTestId('action-createProject').click();
     await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'createProject');
     const picked = page.locator('[data-testid^="hand-card-"]:not([aria-disabled="true"])').first();
+    const pickedId = (await picked.getAttribute('data-testid'))!;
     await picked.click();
-    await expect(toggle(page)).toBeDisabled();
+    await expect(toggle(page)).toBeEnabled();
     await expect(toggle(page)).toHaveText('收起行動');
-    await expect(picked).toBeVisible();
     await expect(ap(page)).toHaveAttribute('data-ap', startAp!);
+    for (const how of ['click', 'Escape'] as const) {
+      if (how === 'click') await toggle(page).click();
+      else await page.keyboard.press('Escape');
+      await expect(sheet).toBeHidden();
+      await expect(toggle(page)).toHaveText('行動');
+      await expect(toggle(page)).toBeEnabled();
+      if (how === 'Escape') await expect(toggle(page)).toBeFocused();
+      await expect(ap(page)).toHaveAttribute('data-ap', startAp!);
+      await toggle(page).click();
+      await expect(sheet).toBeVisible();
+      await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'createProject');
+      await expect(page.getByTestId(pickedId)).toBeVisible();
+      await expect(sheet.getByTestId('start-clear-project')).toBeVisible();
+    }
     await sheet.getByTestId('ca-cancel').click();
     await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'idle');
     await expect(ap(page)).toHaveAttribute('data-ap', startAp!);

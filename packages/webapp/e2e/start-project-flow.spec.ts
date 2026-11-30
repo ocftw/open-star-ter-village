@@ -124,7 +124,17 @@ for (const width of [1280, 390]) {
       await checkRows(baseHand, baseMarket);
 
       await page.getByTestId(job.id).click();
-      await page.keyboard.press('Escape');
+      if (width === 390) {
+        // MA-A3: Escape folds the sheet and keeps START picks; cancel is explicit.
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('mobile-action-sheet')).toBeHidden();
+        await expect(page.getByTestId('dock-action')).toBeFocused();
+        await page.getByTestId('dock-action').click();
+        await expect(host.getByTestId('start-clear-job')).toBeVisible();
+        await page.getByTestId('ca-cancel').click();
+      } else {
+        await page.keyboard.press('Escape');
+      }
       await expect(host).toHaveCount(0);
       await expect(start).toBeFocused();
       await checkRows(baseHand, baseMarket);

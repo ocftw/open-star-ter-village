@@ -98,21 +98,26 @@ it('observers get no hand, an AP meter for the current player, and a disabled do
   expect((screen.getByTestId('dock-action') as HTMLButtonElement).disabled).toBe(true);
 });
 
-it('disables 行動 while START pins the sheet open and leaves dockOpen unchanged (ML-A4)', async () => {
+it('folds the sheet during START without cancelling picks; 取消行動 resets (MA-A3)', async () => {
   await mount('0');
   const sheet = screen.getByTestId('mobile-action-sheet');
   const action = screen.getByTestId('dock-action') as HTMLButtonElement;
   fireEvent.click(action);
-  expect(sheet.hasAttribute('hidden')).toBe(false);
   fireEvent.click(screen.getByTestId('action-createProject'));
   expect(sheet.hasAttribute('hidden')).toBe(false);
-  expect(action.disabled).toBe(true);
-  expect(action.getAttribute('aria-expanded')).toBe('true');
-  fireEvent.click(action);
-  expect(sheet.hasAttribute('hidden')).toBe(false);
-  fireEvent.click(screen.getByTestId('ca-cancel'));
   expect(action.disabled).toBe(false);
-  expect(sheet.hasAttribute('hidden')).toBe(false);
   fireEvent.click(action);
   expect(sheet.hasAttribute('hidden')).toBe(true);
+  expect(action.disabled).toBe(false);
+  fireEvent.click(action);
+  expect(sheet.hasAttribute('hidden')).toBe(false);
+  expect(screen.getByTestId('context-action').getAttribute('data-mode')).toBe('createProject');
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(sheet.hasAttribute('hidden')).toBe(true);
+  fireEvent.click(action);
+  expect(screen.getByTestId('context-action').getAttribute('data-mode')).toBe('createProject');
+  fireEvent.click(screen.getByTestId('ca-cancel'));
+  expect(screen.getByTestId('context-action').getAttribute('data-mode')).toBe('idle');
+  expect(action.disabled).toBe(false);
+  expect(sheet.hasAttribute('hidden')).toBe(false);
 });

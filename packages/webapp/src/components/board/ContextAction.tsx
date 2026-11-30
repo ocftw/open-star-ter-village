@@ -153,7 +153,8 @@ export default function ContextAction({
   }, [hasPendingContribution, contributionActive]);
 
   useEffect(() => {
-    if (!startActive) return;
+    // On the mobile sheet Escape only folds the dock; selections are kept.
+    if (!startActive || presentation === 'mobile-sheet') return;
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
       event.preventDefault();
@@ -161,7 +162,7 @@ export default function ContextAction({
     };
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, [startActive, dispatch]);
+  }, [startActive, dispatch, presentation]);
 
   const selectionState = {
     selectedHandProjectCards: start ? (start.picks.projectId ? [start.picks.projectId] : []) : Object.keys(handSelection).filter((id) => handSelection[id]),

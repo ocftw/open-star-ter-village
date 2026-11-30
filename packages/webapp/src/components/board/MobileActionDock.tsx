@@ -13,7 +13,6 @@ export default function MobileActionDock({
   onEndTurn,
   onClose,
   disabled = false,
-  actionLocked = false,
   sheet,
   sheetId = 'mobile-action-sheet',
 }: {
@@ -24,8 +23,6 @@ export default function MobileActionDock({
   onClose?: () => void;
   /** True when the viewer cannot act (waiting, observing, discarding, game over). */
   disabled?: boolean;
-  /** True when START pins the sheet open; the 行動 toggle must not look enabled. */
-  actionLocked?: boolean;
   sheet?: ReactNode;
   sheetId?: string;
 }) {
@@ -52,7 +49,8 @@ export default function MobileActionDock({
   }, [expanded, sheetId]);
 
   // Escape folds the nonmodal sheet wherever focus is on the board, but yields
-  // to open dialogs and handlers that already consumed it (START cancel).
+  // to open dialogs and handlers that already consumed it. During START it only
+  // folds; selections are kept and cancelling is explicit (取消行動).
   useEffect(() => {
     if (!expanded || !onClose) return;
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -84,7 +82,7 @@ export default function MobileActionDock({
           data-testid="dock-action"
           aria-expanded={expanded}
           aria-controls={sheetId}
-          disabled={disabled || actionLocked}
+          disabled={disabled}
           onClick={onToggleAction}
         >
           {expanded ? '收起行動' : '行動'}
