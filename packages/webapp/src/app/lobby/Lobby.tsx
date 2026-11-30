@@ -269,7 +269,9 @@ export default function Lobby({
                 id="lobby-player-name"
                 disabled={isCreating}
                 error={(showNameError || playerName.length > 0) && !playerNameIsValid}
-                helper="1 到 20 個字 · Use 1 to 20 visible characters."
+                helper={(showNameError || playerName.length > 0) && !playerNameIsValid
+                  ? '請輸入 1 到 20 個字的玩家名稱 · Enter a player name between 1 and 20 characters.'
+                  : '1 到 20 個字 · Use 1 to 20 visible characters.'}
               />
               <Segmented
                 label="玩家人數 · Players"

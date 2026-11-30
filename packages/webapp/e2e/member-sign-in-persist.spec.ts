@@ -415,7 +415,7 @@ test('sign-in failure shows retry and keeps the original guest task', async ({ p
     name: 'osv.sign-in-return', value: '%2Flobby%3Fintent%3Dcreate', url: `${baseURL}/sign-in`,
   }]);
   await page.goto('/sign-in?error=AccessDenied');
-  await expect(page.getByRole('alert')).toContainText('Sign-in did not complete');
+  await expect(page.getByRole('alert').filter({ hasText: 'Sign-in did not complete' })).toBeVisible();
   await expect(page.getByRole('button', { name: /retry test sign in/i })).toBeVisible();
   await noHorizontalOverflow(page, 1280);
   await noHorizontalOverflow(page, 390);
