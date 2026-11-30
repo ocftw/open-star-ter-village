@@ -1,4 +1,4 @@
-import { KeyboardEvent, ReactNode, useEffect, useRef } from 'react';
+import { ReactNode, useEffect, useRef } from 'react';
 import MobileActionSheet from './MobileActionSheet';
 
 /**
@@ -20,7 +20,7 @@ export default function MobileActionDock({
   open: boolean;
   onToggleAction: () => void;
   onEndTurn: () => void;
-  /** Escape inside the dock folds the sheet (presentation only). */
+  /** Escape on the board folds the sheet (presentation only). */
   onClose?: () => void;
   /** True when the viewer cannot act (waiting, observing, discarding, game over). */
   disabled?: boolean;
@@ -33,24 +33,48 @@ export default function MobileActionDock({
   const toggleRef = useRef<HTMLButtonElement>(null);
   const wasExpanded = useRef(false);
 
-  // Closing hands focus back to the toggle when it was inside the sheet or lost.
+  const escapeClosed = useRef(false);
+
+  // Closing hands focus back to the toggle when it was inside the dock, lost, or
+  // the sheet was folded with Escape from anywhere on the board.
   useEffect(() => {
     if (wasExpanded.current && !expanded) {
       const active = document.activeElement;
-      if (!active || active === document.body || active.closest(`#${sheetId}`) || active === toggleRef.current) {
+      if (
+        escapeClosed.current || !active || active === document.body
+        || active.closest('[data-testid="mobile-dock"]')
+      ) {
         toggleRef.current?.focus({ preventScroll: true });
       }
+      escapeClosed.current = false;
     }
     wasExpanded.current = expanded;
   }, [expanded, sheetId]);
 
-  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== 'Escape' || event.defaultPrevented || !expanded) return;
-    onClose?.();
+  // Escape folds the nonmodal sheet wherever focus is on the board, but yields
+  // to open dialogs and handlers that already consumed it (START cancel).
+  useEffect(() => {
+    if (!expanded || !onClose) return;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return;
+      if (document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+      escapeClosed.current = true;
+      onClose();
+    };
+    document.addEventListener('keydown', onKey);
+    return () => document.removeEventListener('keydown', onKey);
+  }, [expanded, onClose]);
+
+  // The end-turn prompt renders earlier in DOM order; move focus onto it.
+  const handleEndTurn = () => {
+    onEndTurn();
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>(`#${sheetId} [data-testid="ca-confirm"]`)?.focus({ preventScroll: true });
+    }, 0);
   };
 
   return (
-    <div className="m-dock" data-testid="mobile-dock" onKeyDown={handleKeyDown}>
+    <div className="m-dock" data-testid="mobile-dock">
       <MobileActionSheet id={sheetId} open={expanded}>{sheet}</MobileActionSheet>
       <div className="m-dock__bar">
         <button
@@ -70,7 +94,7 @@ export default function MobileActionDock({
           className="m-dock__btn m-dock__btn--secondary"
           data-testid="dock-end-turn"
           disabled={disabled}
-          onClick={onEndTurn}
+          onClick={handleEndTurn}
         >
           結束我的回合
         </button>

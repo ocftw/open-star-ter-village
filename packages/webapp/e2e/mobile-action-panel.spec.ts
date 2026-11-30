@@ -66,17 +66,55 @@ for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
     await toggle(page).click();
     await expect(sheet).toBeVisible();
 
-    // Choose a legal action; the picked card survives a fold attempt; cancel resets it with no AP spent.
+    // START pins the sheet: 收起行動 is disabled and the picked card stays; cancel resets with no AP spent.
     await sheet.getByTestId('action-createProject').click();
     await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'createProject');
-    await page.locator('[data-testid^="hand-card-"]:not([aria-disabled="true"])').first().click();
-    await toggle(page).click();
-    await toggle(page).click();
-    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'createProject');
+    const picked = page.locator('[data-testid^="hand-card-"]:not([aria-disabled="true"])').first();
+    await picked.click();
+    await expect(toggle(page)).toBeDisabled();
+    await expect(toggle(page)).toHaveText('收起行動');
+    await expect(picked).toBeVisible();
     await expect(ap(page)).toHaveAttribute('data-ap', startAp!);
     await sheet.getByTestId('ca-cancel').click();
     await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'idle');
     await expect(ap(page)).toHaveAttribute('data-ap', startAp!);
+    await expect(toggle(page)).toBeEnabled();
+
+    // Start a real project so 貢獻自己的專案 is legal, then stage a contribution.
+    if (!(await sheet.isVisible())) await toggle(page).click();
+    await sheet.getByTestId('action-createProject').click();
+    await page.getByTestId('hand-card-37hg6q').click();
+    await page.getByTestId('job-card-6tgd3p').click();
+    await confirmButton(page).click();
+    await expect(page.getByTestId('project-slot-0')).toBeVisible();
+    const afterStartAp = await ap(page).getAttribute('data-ap');
+    if (!(await sheet.isVisible())) await toggle(page).click();
+    await expect(toggle(page)).toBeEnabled();
+    await sheet.getByTestId('action-contributeOwnedProjects').click();
+    await expect(page.getByTestId('context-action')).toHaveAttribute('data-mode', 'contributeOwnedProjects');
+    const plus = page.getByTestId('projects-yours').getByTestId('contribution-increment').first();
+    await plus.scrollIntoViewIfNeeded();
+    await plus.click();
+    await expect(page.getByTestId('contribution-confirm-bar')).toBeVisible();
+
+    // #522 auto-folds non-START actions; if the sheet is still open, fold it explicitly.
+    if (await sheet.isVisible()) await toggle(page).click();
+    await expect(sheet).toBeHidden();
+    await toggle(page).click();
+    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'contributeOwnedProjects');
+    await expect(page.getByTestId('contribution-confirm-bar')).toBeVisible();
+    await page.getByTestId('event-button').focus();
+    await page.keyboard.press('Escape');
+    await expect(sheet).toBeHidden();
+    await expect(toggle(page)).toBeFocused();
+    await toggle(page).click();
+    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'contributeOwnedProjects');
+    await expect(page.getByTestId('contribution-confirm-bar')).toBeVisible();
+    await expect(ap(page)).toHaveAttribute('data-ap', afterStartAp!);
+    await sheet.getByTestId('ca-cancel').click();
+    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'idle');
+    await expect(page.getByTestId('contribution-confirm-bar')).toHaveCount(0);
+    await expect(ap(page)).toHaveAttribute('data-ap', afterStartAp!);
 
     // EVENT stays above the dock (top layer): the dialog opens and the dock does not cover it.
     if (await sheet.isVisible()) await toggle(page).click(); // at short heights the open sheet covers the strip
@@ -95,6 +133,7 @@ for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
     const player = await ap(page).getAttribute('data-ap-player');
     await endTurn.click();
     await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'endActionTurn');
+    await expect(confirmButton(page)).toBeFocused();
     await expect(ap(page)).toHaveAttribute('data-ap-player', player!);
     await sheet.getByTestId('ca-cancel').click();
     await expect(ap(page)).toHaveAttribute('data-ap-player', player!);
