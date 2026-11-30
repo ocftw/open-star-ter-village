@@ -186,6 +186,18 @@ test.describe('desktop 1280', () => {
     await shot(page, 'desktop-1280-archive-after-settlement.png');
     await closeWithKeyboard(page);
 
+    await openArchive(page);
+    await page.setViewportSize({ width: 899, height: 832 });
+    await expect(button(page)).toHaveCount(0);
+    await expect(dialog(page)).toHaveCount(0);
+    await expect(page.getByTestId('completed-projects-list')).toHaveCount(0);
+    await expect(page.locator('[data-completed-flight]')).toHaveCount(0);
+    await page.setViewportSize({ width: 1280, height: 832 });
+    await openArchive(page);
+    await expect(entries(page)).toHaveCount(1);
+    await expect(entries(page).first()).toContainText('Notepad++');
+    await closeWithKeyboard(page);
+
     // A late-joining observer mounts a fresh board: no earlier completion can be rebuilt, and no hand shows.
     await selectDevPerspective(page, 'observer');
     await dismissRoundStartOverlay(page);
@@ -228,24 +240,62 @@ test.describe('desktop 1280', () => {
     await closeWithKeyboard(page);
   });
 
-  test('the list is bounded and scrolls inside the dialog at short heights', async ({ page }) => {
+  test('the short strip fits the stack and the archive scrolls by keyboard at 1280×560', async ({ page }) => {
     await prepareBoard(page);
     await carryIntoRoundFour(page, 4);
     await contributeNotepad(page, 3);
     await endTurn(page);
     await expect(notepad(page)).toHaveCount(0);
     await page.setViewportSize({ width: 1280, height: 560 });
+    const projects = page.getByTestId('projects-section');
+    const chevron = page.getByRole('button', { name: '專案區往下捲' });
+    const nextDots = page.getByTestId('turn-queue-next');
+    await expect(chevron).toBeInViewport({ ratio: 1 });
+    await expect(nextDots).toHaveCount(6);
+    const upcoming = await nextDots.all();
+    const [event, label, badge, scrollButton, ...dots] = await Promise.all([
+      page.getByTestId('event-button').boundingBox(),
+      button(page).boundingBox(),
+      page.getByTestId('turn-queue-current').boundingBox(),
+      chevron.boundingBox(),
+      ...upcoming.map((dot) => dot.boundingBox()),
+    ]);
+    expect(event!.y + event!.height).toBeLessThanOrEqual(label!.y);
+    for (const dot of dots) {
+      expect(label!.y + label!.height).toBeLessThanOrEqual(dot!.y);
+      expect(dot!.y + dot!.height).toBeLessThanOrEqual(badge!.y);
+    }
+    expect(badge!.y + badge!.height).toBeLessThanOrEqual(scrollButton!.y);
+    expect(scrollButton!.y + scrollButton!.height).toBeLessThanOrEqual(560);
+    await shot(page, 'desktop-1280x560-project-overflow.png');
+    const pageY = await page.evaluate(() => window.scrollY);
+    const projectY = await projects.evaluate((el) => el.scrollTop);
+    await chevron.click();
+    await expect.poll(() => projects.evaluate((el) => el.scrollTop)).toBeGreaterThan(projectY);
+    expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+
     await openArchive(page);
     const box = await dialog(page).boundingBox();
     expect(box!.y).toBeGreaterThanOrEqual(0);
     expect(box!.y + box!.height).toBeLessThanOrEqual(560);
-    const list = dialog(page).getByTestId('completed-projects-list');
-    await expect(list).toHaveCSS('overflow-y', 'auto');
+    await expect(entries(page)).toHaveCount(1);
     await shot(page, 'desktop-1280x560-archive-bounded.png');
-    await page.setViewportSize({ width: 1280, height: 200 });
-    const metrics = await list.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
-    expect(metrics.scroll).toBeGreaterThan(metrics.client);
-    expect((await dialog(page).boundingBox())!.height).toBeLessThanOrEqual(200);
+    const list = dialog(page).getByRole('list', { name: '完成專案' });
+    // Geometry fixture: repeat the rendered public card to overflow the list.
+    await list.evaluate((el) => {
+      const item = el.firstElementChild!;
+      el.append(...Array.from({ length: 11 }, () => item.cloneNode(true)));
+    });
+    const last = entries(page).last();
+    await expect(last).not.toBeInViewport();
+    await expect(dialog(page).getByRole('button', { name: '關閉' })).toBeFocused();
+    await page.keyboard.press('Tab');
+    await expect(list).toBeFocused();
+    await expect(list).toHaveCSS('outline-style', 'solid');
+    await page.keyboard.press('End');
+    await expect.poll(() => list.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect(last).toBeInViewport({ ratio: 1 });
+    await closeWithKeyboard(page);
   });
 });
 

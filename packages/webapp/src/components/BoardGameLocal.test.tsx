@@ -197,3 +197,45 @@ it('clears action and interaction flags when the board swaps from desktop to mob
     joinedContribution: false,
   });
 });
+
+it('keeps a completed project when the same board crosses the mobile breakpoint', async () => {
+  const settledCard = { ...card, id: 'breakpoint-project', name: '已完成的公開專案', requirements: { 工程師: 1 } };
+  const archiveGame: typeof game = {
+    ...actionFirstGame,
+    setup: (context) => {
+      const G = actionFirstGame.setup!(context);
+      const project = G.table.projectBoard.find((slot) => slot.card?.id === 'action-first-board')!;
+      project.card = settledCard;
+      return G;
+    },
+  };
+  render(
+    <StoreProvider>
+      <Boardgame isLocal matchID="archive-breakpoint" playerID="0" numPlayers={2} gameConfig={archiveGame} />
+    </StoreProvider>,
+  );
+  await screen.findByTestId('end-turn');
+  const event = screen.queryByTestId('round-start-overlay');
+  if (event) fireEvent.click(within(event).getByRole('button', { name: '知道了' }));
+  expect(screen.getByTestId('project-slot-0').textContent).toContain(settledCard.name);
+  fireEvent.click(screen.getByTestId('end-turn'));
+  fireEvent.click(screen.getByTestId('ca-confirm'));
+  const openArchive = () => fireEvent.click(screen.getByTestId('completed-projects-button'));
+  const setMobile = (matches: boolean) => act(() => {
+    Object.assign(mobileMediaQuery, { matches });
+    mobileMediaQuery.dispatchEvent(Object.assign(new Event('change'), { matches, media: mobileMediaQuery.media }));
+  });
+
+  await waitFor(() => expect(screen.queryByTestId('project-slot-0')).toBeNull());
+  openArchive();
+  expect(screen.getByTestId('completed-project').textContent).toContain(settledCard.name);
+  setMobile(true);
+  expect(screen.getByTestId('mobile-scroll')).toBeTruthy();
+  expect(screen.queryByTestId('completed-projects-button')).toBeNull();
+  expect(screen.queryByTestId('completed-projects-dialog')).toBeNull();
+  expect(screen.queryByTestId('completed-projects-list')).toBeNull();
+  expect(document.querySelector('[data-completed-flight]')).toBeNull();
+  setMobile(false);
+  openArchive();
+  expect(screen.getByTestId('completed-project').getAttribute('data-card-id')).toBe(settledCard.id);
+});

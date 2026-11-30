@@ -7,6 +7,7 @@ import CompletedProjects from './CompletedProjects';
 import { PlayersSelector } from '@/game/store/slice/players';
 import { RuleSelector } from '@/game/store/slice/rule';
 import { getPlayerName } from '@/components/playerNameMap';
+import type { CompletedProject } from './completedProjects';
 
 // Scroll offsets and layout bounds can round to different CSS pixels.
 const SCROLL_TOLERANCE = 2;
@@ -56,9 +57,10 @@ function ActionPointMeter({ gameContext }: { gameContext: GameContext }) {
   );
 }
 
-export default function TurnStrip({ gameContext, projectsRef, horizontal = false }: {
+export default function TurnStrip({ gameContext, projectsRef, completedProjects = [], horizontal = false }: {
   gameContext: GameContext;
   projectsRef: React.RefObject<HTMLDivElement>;
+  completedProjects?: CompletedProject[];
   horizontal?: boolean;
 }) {
   const stripRef = React.useRef<HTMLDivElement>(null);
@@ -124,7 +126,7 @@ export default function TurnStrip({ gameContext, projectsRef, horizontal = false
       ) : (
         <>
           <EventButton event={gameContext.G.table.eventSlot} />
-          <CompletedProjects gameContext={gameContext} />
+          <CompletedProjects entries={completedProjects} matchData={gameContext.matchData} />
           <TurnQueue gameContext={gameContext} />
         </>
       )}

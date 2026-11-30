@@ -4,6 +4,14 @@ import { PLAYER_COLORS } from '@/components/design';
 import { getPlayerName } from '@/components/playerNameMap';
 import { buildTurnQueue } from './turnQueue';
 
+const NAME_SPACE = 22;
+const dotSize = (index: number, horizontal: boolean) =>
+  index === 0 ? (horizontal ? 34 : 64) : (horizontal ? 24 : 34);
+const dotOffset = (index: number, horizontal: boolean) => {
+  if (index === 0) return 0;
+  return horizontal ? 42 + (index - 1) * 18 : 74 + (index - 1) * 26;
+};
+
 export default function TurnQueue({ gameContext, horizontal = false }: {
   gameContext: GameContext;
   horizontal?: boolean;
@@ -27,8 +35,8 @@ export default function TurnQueue({ gameContext, horizontal = false }: {
   if (!current) return null;
   const name = (id: string) => getPlayerName(matchData, id);
   const dot = (id: string, index: number, exiting = false) => {
-    const size = horizontal ? (index === 0 ? 34 : 24) : (index === 0 ? 64 : 34);
-    const offset = index === 0 ? 0 : horizontal ? 42 + (index - 1) * 18 : 74 + (index - 1) * 26;
+    const size = dotSize(index, horizontal);
+    const offset = dotOffset(index, horizontal);
     return (
       <span
         key={exiting ? 'exit' : ctx.turn + index}
@@ -39,6 +47,7 @@ export default function TurnQueue({ gameContext, horizontal = false }: {
         aria-hidden="true"
         style={{
           width: size, height: size, fontSize: size * 0.45,
+          bottom: horizontal ? undefined : NAME_SPACE,
           transform: horizontal ? `translate(${offset}px, -50%)` : `translate(-50%, -${offset}px)`,
           background: PLAYER_COLORS[Number(id) % PLAYER_COLORS.length],
           zIndex: exiting ? 51 : 50 - index,
@@ -51,10 +60,13 @@ export default function TurnQueue({ gameContext, horizontal = false }: {
 
   // Horizontal chips are absolutely placed, so the group needs an explicit width to shrink/scroll on its own.
   const horizontalWidth = queue.length > 1 ? 42 + (queue.length - 2) * 18 + 24 : 34;
+  const last = queue.length - 1;
   return (
     <div
       className={`turn-queue${horizontal ? ' turn-queue-horizontal' : ''}`}
-      style={horizontal ? { width: horizontalWidth } : undefined}
+      style={horizontal
+        ? { width: horizontalWidth }
+        : { minHeight: NAME_SPACE + dotOffset(last, false) + dotSize(last, false) }}
       data-testid="turn-queue"
       role="group"
       aria-label={`玩家順序：目前 ${name(current)}，接著 ${queue.slice(1).map(name).join('、')}`}
