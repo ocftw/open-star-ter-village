@@ -1484,7 +1484,6 @@ div.job-tile,
 .turn-queue-dot {
   position: absolute;
   left: 50%;
-  bottom: 22px;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -2296,10 +2295,19 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 /* ===== end issue 499 ===== */
 
 /* ===== issue 489: completed projects ===== */
+.board-upper > .turn-strip:has(> .completed-projects-btn) {
+  /* The queue's minimum accommodates its absolute dots. Let the strip grow with its contents. */
+  height: auto;
+  min-height: min(500px, calc(var(--board-upper-h, 100dvh) - 32px));
+}
+@media (max-height: 600px) {
+  .board-upper > .turn-strip:has(> .completed-projects-btn) {
+    gap: 8px;
+    padding-block: 8px;
+  }
+}
 .completed-projects-btn {
   flex-shrink: 0;
-  position: relative;
-  z-index: 60; /* above the queue dots, which stack upward from the strip bottom */
   width: 64px;
   margin-top: -6px;
   padding: 2px;
@@ -2317,7 +2325,7 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   cursor: pointer;
 }
 .completed-projects-btn small { font-family: var(--font-en); font-size: 8px; font-weight: 600; overflow-wrap: anywhere; text-align: center; }
-.completed-projects-btn:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.completed-projects-btn:focus-visible { outline: 3px solid var(--teal-deep); outline-offset: 3px; }
 .modal:has(.completed-projects-head) { max-height: calc(100dvh - 48px); overflow: hidden; display: flex; flex-direction: column; }
 .modal:has(.completed-projects-head)[open] { display: flex; }
 .completed-projects-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }
@@ -2332,6 +2340,7 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   min-height: 0;
   overflow-y: auto;
 }
+.completed-projects-list:focus-visible { outline: 3px solid var(--teal-deep); outline-offset: 2px; }
 .completed-projects-list li { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
 .completed-projects-owner { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; }
 .completed-projects-owner i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--ink); display: inline-block; }

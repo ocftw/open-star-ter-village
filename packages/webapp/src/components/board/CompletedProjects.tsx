@@ -1,9 +1,9 @@
 import React from 'react';
-import { GameContext } from '@/components/GameContextHelpers';
+import type { GameContext } from '@/components/GameContextHelpers';
 import { Modal, PLAYER_COLORS, StickerButton } from '@/components/design';
 import { getPlayerName } from '@/components/playerNameMap';
 import ProjectCardFace from './ProjectCardFace';
-import { CompletedProject, CompletedProjectsSession, observeSnapshot } from './completedProjects';
+import type { CompletedProject } from './completedProjects';
 
 const LABEL = '完成專案 / Project completed';
 
@@ -13,24 +13,12 @@ const LABEL = '完成專案 / Project completed';
  * mounted. Session only: there is no public history to replay, and nothing
  * here reads hands or decks.
  */
-export default function CompletedProjects({ gameContext }: { gameContext: GameContext }) {
-  const { G, ctx, matchID, matchData, isConnected } = gameContext;
-  const board = G.table.projectBoard;
-  const gameover = ctx.gameover !== undefined;
-  const session = React.useRef<CompletedProjectsSession | null>(null);
-  const [entries, setEntries] = React.useState<CompletedProject[]>([]);
+export default function CompletedProjects({ entries, matchData }: {
+  entries: CompletedProject[];
+  matchData: GameContext['matchData'];
+}) {
   const [open, setOpen] = React.useState(false);
   const titleId = React.useId();
-
-  // Observe in render order, before paint, so a settled card shows the moment its slot disappears.
-  React.useLayoutEffect(() => {
-    const next = observeSnapshot(session.current, {
-      matchID, turn: ctx.turn, gameover, board, connected: isConnected !== false,
-    });
-    session.current = next;
-    const list = next?.entries ?? [];
-    setEntries((current) => (current.length === list.length && current.every((e, i) => e === list[i]) ? current : list));
-  }, [matchID, ctx.turn, gameover, board, isConnected]);
 
   return (
     <>
@@ -59,7 +47,12 @@ export default function CompletedProjects({ gameContext }: { gameContext: GameCo
           </StickerButton>
         </div>
         {entries.length > 0 && (
-          <ul className="completed-projects-list" data-testid="completed-projects-list">
+          <ul
+            className="completed-projects-list"
+            data-testid="completed-projects-list"
+            tabIndex={0}
+            aria-labelledby={titleId}
+          >
             {entries.map((entry) => (
               <li key={entry.key} data-testid="completed-project" data-card-id={entry.card.id}>
                 <ProjectCardFace card={entry.card} />
