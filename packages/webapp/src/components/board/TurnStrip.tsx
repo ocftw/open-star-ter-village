@@ -4,9 +4,57 @@ import { DoubleChevron, IconButton } from '@/components/design';
 import TurnQueue from './TurnQueue';
 import EventButton from './EventButton';
 import CompletedProjects from './CompletedProjects';
+import { PlayersSelector } from '@/game/store/slice/players';
+import { RuleSelector } from '@/game/store/slice/rule';
+import { getPlayerName } from '@/components/playerNameMap';
 
 // Scroll offsets and layout bounds can round to different CSS pixels.
 const SCROLL_TOLERANCE = 2;
+
+/**
+ * Mobile AP meter: always the current turn player's public balance (seated
+ * waiting viewers and observers included). Dots are decorative; the exact
+ * balance lives in the accessible label.
+ */
+function ActionPointMeter({ gameContext }: { gameContext: GameContext }) {
+  const { G, ctx, matchData } = gameContext;
+  const apPlayerID = ctx?.currentPlayer;
+  const known = apPlayerID !== undefined && !!G.players?.[apPlayerID]?.token;
+  const actionTokens = known ? PlayersSelector.getNumActionTokens(G.players, apPlayerID) : 0;
+  const name = known ? getPlayerName(matchData, apPlayerID) : '';
+  const [announcement, setAnnouncement] = React.useState('');
+  const previous = React.useRef<{ player?: string; tokens: number }>({ player: apPlayerID, tokens: actionTokens });
+  React.useEffect(() => {
+    const before = previous.current;
+    previous.current = { player: apPlayerID, tokens: actionTokens };
+    // Only accepted changes for the same player are announced, never a turn handoff.
+    if (before.player === apPlayerID && before.tokens !== actionTokens) {
+      setAnnouncement(`${name} 剩餘 ${actionTokens} AP`);
+    } else if (before.player !== apPlayerID) {
+      setAnnouncement('');
+    }
+  }, [apPlayerID, actionTokens, name]);
+  if (!known) return null;
+  const total = Math.max(actionTokens, RuleSelector.getPlayerMaxActionTokens(G.rules));
+  return (
+    <div
+      className="turn-ap"
+      data-testid="turn-ap"
+      data-ap={actionTokens}
+      data-ap-player={apPlayerID}
+      role="img"
+      aria-label={`${name} 剩餘 ${actionTokens} AP`}
+    >
+      <span className="turn-ap__label" aria-hidden="true">AP</span>
+      <span className="turn-ap__dots" aria-hidden="true">
+        {Array.from({ length: total }, (_, i) => (
+          <span key={i} className="turn-ap__dot" data-remaining={i < actionTokens} />
+        ))}
+      </span>
+      <span className="turn-ap__sr" role="status" data-testid="turn-ap-status">{announcement}</span>
+    </div>
+  );
+}
 
 export default function TurnStrip({ gameContext, projectsRef, horizontal = false }: {
   gameContext: GameContext;
@@ -65,9 +113,21 @@ export default function TurnStrip({ gameContext, projectsRef, horizontal = false
 
   return (
     <div ref={stripRef} className={`turn-strip${horizontal ? ' turn-strip-horizontal' : ''}`} data-testid="turn-strip">
-      <EventButton event={gameContext.G.table.eventSlot} />
-      {!horizontal && <CompletedProjects gameContext={gameContext} />}
-      <TurnQueue gameContext={gameContext} horizontal={horizontal} />
+      {horizontal ? (
+        <>
+          <TurnQueue gameContext={gameContext} horizontal />
+          <div className="turn-strip__trailing">
+            <ActionPointMeter gameContext={gameContext} />
+            <EventButton event={gameContext.G.table.eventSlot} />
+          </div>
+        </>
+      ) : (
+        <>
+          <EventButton event={gameContext.G.table.eventSlot} />
+          <CompletedProjects gameContext={gameContext} />
+          <TurnQueue gameContext={gameContext} />
+        </>
+      )}
       {!horizontal && overflow && (
         <IconButton
           label={atEnd ? '專案區回到頂端' : '專案區往下捲'}

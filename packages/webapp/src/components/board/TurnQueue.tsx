@@ -49,9 +49,12 @@ export default function TurnQueue({ gameContext, horizontal = false }: {
     );
   };
 
+  // Horizontal chips are absolutely placed, so the group needs an explicit width to shrink/scroll on its own.
+  const horizontalWidth = queue.length > 1 ? 42 + (queue.length - 2) * 18 + 24 : 34;
   return (
     <div
       className={`turn-queue${horizontal ? ' turn-queue-horizontal' : ''}`}
+      style={horizontal ? { width: horizontalWidth } : undefined}
       data-testid="turn-queue"
       role="group"
       aria-label={`玩家順序：目前 ${name(current)}，接著 ${queue.slice(1).map(name).join('、')}`}

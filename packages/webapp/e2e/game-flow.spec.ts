@@ -453,27 +453,11 @@ test.describe('Simplified Mode — Action Flow', () => {
     expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
   });
 
-  test('history uses a paper card after the ranking on mobile with internal scroll', async ({ page }) => {
+  test('mobile default page renders no history or ranking (#522 supersedes the paper-card stack)', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const history = page.getByTestId('game-history');
-    const ranking = page.getByTestId('influence-ranking');
-    const list = history.getByRole('list');
-    await history.scrollIntoViewIfNeeded();
-    await expect(history).toBeVisible();
-    await expect(list).toHaveCSS('max-height', '180px');
-    await expect(list).toHaveCSS('overflow-y', 'auto');
-    expect(await history.evaluate((element) => getComputedStyle(element).backgroundColor))
-      .toBe(await history.evaluate((element) => {
-        const probe = document.createElement('span');
-        probe.style.background = 'var(--paper-2)';
-        element.append(probe);
-        const color = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return color;
-      }));
-    const rankingBox = await ranking.boundingBox();
-    const historyBox = await history.boundingBox();
-    expect(historyBox!.y).toBeGreaterThanOrEqual(rankingBox!.y + rankingBox!.height);
+    await expect(page.getByTestId('mobile-dock')).toBeVisible();
+    await expect(page.getByTestId('game-history')).toHaveCount(0);
+    await expect(page.getByTestId('influence-ranking')).toHaveCount(0);
   });
 
   // ── Scenario 3: Recruit Talents ───────────────────────────────────────────

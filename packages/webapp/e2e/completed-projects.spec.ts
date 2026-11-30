@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { confirmButton, dismissRoundStartOverlay, selectDevPerspective, type DevPerspective } from './devTools';
+import { confirmButton, dismissRoundStartOverlay, selectDevPerspective, type DevPerspective, openActionPanel } from './devTools';
 
 // Same seeded openings as contribute-flow: Alice owns 國民法官 (slot 0, needs 法務 3 / 公務 3 / 工程 2).
 const setups = [
@@ -27,10 +27,12 @@ async function prepareBoard(page: Page) {
     await selectDevPerspective(page, perspective);
     await dismissRoundStartOverlay(page);
     await expect(panel(page)).toHaveAttribute('data-mode', 'idle');
+    await openActionPanel(page);
     await page.getByTestId('action-createProject').click();
     await page.getByTestId(`hand-card-${handId}`).click();
     await page.getByTestId(`job-card-${jobId}`).click();
     await confirmButton(page).click();
+    await openActionPanel(page);
     await page.getByTestId('end-turn').click();
     await confirmButton(page).click();
     await expect(panel(page)).toHaveCount(0);
@@ -50,6 +52,7 @@ const notepad = (page: Page) => page.getByTestId(/^project-slot-/).filter({ hasT
 
 /** Round 3, Alice: start Notepad++ (2 AP), leaving two contribute actions. */
 async function startNotepad(page: Page) {
+  await openActionPanel(page);
   await page.getByTestId('action-createProject').click();
   await page.getByTestId(`hand-card-${NOTEPAD}`).click();
   await page.getByTestId(`job-card-${ENGINEER}`).click();
@@ -60,6 +63,7 @@ async function startNotepad(page: Page) {
 
 /** One accepted contributeOwnedProjects move: raise Notepad++'s 工程師 row `clicks` times. */
 async function contributeNotepad(page: Page, clicks: number) {
+  await openActionPanel(page);
   await page.getByTestId('action-contributeOwnedProjects').click();
   const plus = notepad(page).getByRole('button', { name: '增加 工程師 貢獻' });
   for (let i = 0; i < clicks; i++) await plus.click();
@@ -68,6 +72,7 @@ async function contributeNotepad(page: Page, clicks: number) {
 
 /** Ends the turn; the round's last player owes a forced 2-card discard under 四大自由. */
 async function endTurn(page: Page) {
+  await openActionPanel(page);
   await page.getByTestId('end-turn').click();
   await confirmButton(page).click();
   const discard = page.getByTestId('discard-job-cards-panel');
@@ -197,11 +202,13 @@ test.describe('desktop 1280', () => {
     await carryIntoRoundFour(page, 4);
     // Each action runs once a turn: spend 3 AP on START + recruit so the single contribute is the final AP.
     const engineer = () => page.locator('[data-testid^="job-card-"]').filter({ hasText: '工程師' }).first();
+    await openActionPanel(page);
     await page.getByTestId('action-createProject').click();
     await page.getByTestId('hand-card-ekm2hvo').click();
     await engineer().click();
     await confirmButton(page).click();
     await expect(ap(page)).toHaveAttribute('data-ap', '2');
+    await openActionPanel(page);
     await page.getByTestId('action-recruit').click();
     await engineer().click();
     await page.getByTestId(/^project-slot-/).filter({ hasText: '資料申請小幫手' }).getByRole('button', { name: /選擇專案/ }).click();

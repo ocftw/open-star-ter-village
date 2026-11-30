@@ -79,12 +79,12 @@ describe('shared application header shell', () => {
     expect(screen.getByTestId('app-header').querySelector('[data-testid^="player-status-"]')).toBeNull();
   });
 
-  it.each([false, true])('shows just the round when no event is on the table (compact=%s)', (compact) => {
+  it('shows just the round when no event is on the table', () => {
     const withoutEvent = {
       ...gameContext,
       G: { ...gameContext.G, table: { ...gameContext.G.table, eventSlot: null } },
     };
-    render(<GameHeader gameContext={withoutEvent} compact={compact} />);
+    render(<GameHeader gameContext={withoutEvent} />);
     expect(screen.getByTestId('header-round').textContent).toBe('第 2 輪');
   });
 
@@ -97,13 +97,15 @@ describe('shared application header shell', () => {
     expect(screen.getByTestId('header-round').textContent).toBe('第 3 輪 · 四大自由');
   });
 
-  it('compact mobile variant keeps the star tile and round without the wordmark or event', () => {
+  it('compact mobile variant is brand-only: full wordmark, no round, menu, rules or leave (#522)', () => {
     const compact = shellOf(<GameHeader gameContext={gameContext} compact />);
     expect(compact.hasLogoLink).toBe(true);
-    expect(compact.el.textContent).not.toContain('開源星手村');
-    expect(screen.getByTestId('header-round').textContent).toBe('第 2 輪');
+    expect(compact.el.textContent).toContain('開源星手村');
+    expect(screen.queryByTestId('header-round')).toBeNull();
     expect(screen.queryByTestId('header-leave')).toBeNull();
+    expect(screen.queryByTestId('header-menu')).toBeNull();
     expect(screen.queryByRole('menu')).toBeNull();
+    expect(screen.queryByRole('link', { name: /RULES|規則/ })).toBeNull();
     expect(compact.style.minHeight).toBe('52px');
     expect(compact.style.background).toBe('var(--paper)');
     expect(compact.style.borderBottom).toBe('1.5px solid var(--paper-3)');
@@ -114,21 +116,12 @@ describe('shared application header shell', () => {
     expect(desktop.el.textContent).toContain('開源星手村');
   });
 
-  it.each([false, true])('Leave opens the existing exit dialog and cancel stays in the game (compact=%s)', (compact) => {
+  it('Leave opens the existing exit dialog and cancel stays in the game', () => {
     pushMock.mockClear();
-    render(<GameHeader gameContext={gameContext} compact={compact} />);
+    render(<GameHeader gameContext={gameContext} />);
     expect(screen.queryByTestId('exit-dialog')).toBeNull();
-    if (compact) {
-      const menu = screen.getByTestId('header-menu');
-      fireEvent.click(menu);
-      expect(menu.getAttribute('aria-expanded')).toBe('true');
-      const rules = screen.getByRole('menuitem', { name: /遊戲規則/ });
-      expect(rules.getAttribute('href')).toBe('/rules');
-      expect(rules.getAttribute('target')).toBe('_blank');
-    }
-    fireEvent.click(screen.getByTestId(compact ? 'menu-leave' : 'header-leave'));
+    fireEvent.click(screen.getByTestId('header-leave'));
     expect(screen.getByRole('dialog', { name: '要離開嗎？' })).toBeTruthy();
-    expect(screen.queryByRole('menu')).toBeNull();
     fireEvent.click(screen.getByTestId('exit-cancel'));
     expect(screen.queryByTestId('exit-dialog')).toBeNull();
     expect(pushMock).not.toHaveBeenCalled();

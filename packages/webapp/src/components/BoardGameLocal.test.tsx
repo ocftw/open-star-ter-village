@@ -170,7 +170,7 @@ it('clears action and interaction flags when the board swaps from desktop to mob
     </Provider>,
   );
   const desktopPanel = await screen.findByTestId('context-action');
-  expect(screen.queryByTestId('mobile-sheet')).toBeNull();
+  expect(screen.queryByTestId('mobile-dock')).toBeNull();
   fireEvent.click(within(desktopPanel).getByTestId('action-createProject'));
   expect(store.getState().actionSteps.currentAction).toBe(UserActionMoves.CreateProject);
   expect(store.getState().actionSteps.interactiveState.handProjectCards).toBe(true);
@@ -184,7 +184,7 @@ it('clears action and interaction flags when the board swaps from desktop to mob
     }));
   });
 
-  const mobileSheet = await screen.findByTestId('mobile-sheet');
+  const mobileSheet = await screen.findByTestId('mobile-action-sheet');
   const mobilePanel = within(mobileSheet).getByTestId('context-action');
   expect(mobilePanel).not.toBe(desktopPanel);
   expect(mobilePanel.getAttribute('data-mode')).toBe('idle');

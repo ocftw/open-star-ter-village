@@ -32,8 +32,7 @@ export default function AppHeader({
       }}
     >
       <Link href="/" aria-label="回首頁 Home" style={{ flexShrink: 0 }}>
-        {/* Compact bars keep only the star tile so player chips get the width. */}
-        <Logo size={compact ? 'sm' : 'md'} iconOnly={compact} />
+        <Logo size={compact ? 'sm' : 'md'} />
       </Link>
       <div
         style={{
