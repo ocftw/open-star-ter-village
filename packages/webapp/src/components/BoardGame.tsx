@@ -277,7 +277,11 @@ const Board = ({ gameContext, completedProjects }: {
       <MobileActionDock
         open={sheetOpen}
         disabled={!canAct}
-        onToggleAction={() => setDockOpen((open) => !open)}
+        actionLocked={startActive}
+        onToggleAction={() => {
+          if (startActive) return;
+          setDockOpen((open) => !open);
+        }}
         onEndTurn={endTurn}
         sheet={canAct ? actionArea : null}
       />

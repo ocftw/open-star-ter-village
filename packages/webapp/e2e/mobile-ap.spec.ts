@@ -11,7 +11,7 @@ const NAMES = { player1: 'Alice', player2: 'Bob', player3: 'Charlie' } as const;
 
 async function expectAp(page: Page, name: string, ap: number, width: number) {
   const meter = page.getByTestId('turn-ap');
-  await expect(meter).toHaveAttribute('aria-label', `${name} 剩餘 ${ap} AP`);
+  await expect(meter.getByRole('img')).toHaveAttribute('aria-label', `${name} 剩餘 ${ap} AP`);
   await expect(meter).toHaveAttribute('data-ap', String(ap));
   await expect(page.locator('.turn-ap__dot')).toHaveCount(Math.max(ap, 4));
   await expect(page.locator('.turn-ap__dot[data-remaining="true"]')).toHaveCount(ap);

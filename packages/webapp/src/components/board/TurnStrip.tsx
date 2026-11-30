@@ -28,13 +28,13 @@ function ActionPointMeter({ gameContext }: { gameContext: GameContext }) {
   React.useEffect(() => {
     const before = previous.current;
     previous.current = { player: apPlayerID, tokens: actionTokens };
-    // Only accepted changes for the same player are announced, never a turn handoff.
-    if (before.player === apPlayerID && before.tokens !== actionTokens) {
-      setAnnouncement(`${name} 剩餘 ${actionTokens} AP`);
-    } else if (before.player !== apPlayerID) {
-      setAnnouncement('');
+    // Announce every accepted change shown in the strip, including a turn handoff
+    // that lands on a new player's public balance. The live region sits beside
+    // the labelled meter so it is not flattened into role="img".
+    if (before.player !== apPlayerID || before.tokens !== actionTokens) {
+      setAnnouncement(known ? `${name} 剩餘 ${actionTokens} AP` : '');
     }
-  }, [apPlayerID, actionTokens, name]);
+  }, [apPlayerID, actionTokens, name, known]);
   if (!known) return null;
   const total = Math.max(actionTokens, RuleSelector.getPlayerMaxActionTokens(G.rules));
   return (
@@ -43,14 +43,14 @@ function ActionPointMeter({ gameContext }: { gameContext: GameContext }) {
       data-testid="turn-ap"
       data-ap={actionTokens}
       data-ap-player={apPlayerID}
-      role="img"
-      aria-label={`${name} 剩餘 ${actionTokens} AP`}
     >
-      <span className="turn-ap__label" aria-hidden="true">AP</span>
-      <span className="turn-ap__dots" aria-hidden="true">
-        {Array.from({ length: total }, (_, i) => (
-          <span key={i} className="turn-ap__dot" data-remaining={i < actionTokens} />
-        ))}
+      <span className="turn-ap__meter" role="img" aria-label={`${name} 剩餘 ${actionTokens} AP`}>
+        <span className="turn-ap__label" aria-hidden="true">AP</span>
+        <span className="turn-ap__dots" aria-hidden="true">
+          {Array.from({ length: total }, (_, i) => (
+            <span key={i} className="turn-ap__dot" data-remaining={i < actionTokens} />
+          ))}
+        </span>
       </span>
       <span className="turn-ap__sr" role="status" data-testid="turn-ap-status">{announcement}</span>
     </div>

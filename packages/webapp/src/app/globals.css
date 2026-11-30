@@ -2373,9 +2373,6 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   padding: 12px 16px calc(var(--m-dock-h) + 20px + env(safe-area-inset-bottom, 0px));
   box-sizing: border-box;
 }
-@media (max-height: 560px) {
-  .m-board { --m-dock-h: 64px; }
-}
 
 /* strip: chips left; AP + EVENT right */
 .m-board .turn-strip-horizontal {
@@ -2402,6 +2399,7 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   gap: 10px;
 }
 .turn-ap { display: flex; align-items: center; gap: 8px; }
+.turn-ap__meter { display: flex; align-items: center; gap: 8px; }
 .turn-ap__label { font-family: var(--font-en); font-size: 18px; font-weight: 900; line-height: 1; }
 .turn-ap__dots { display: flex; gap: 5px; }
 .turn-ap__dot {
@@ -2463,6 +2461,12 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   scrollbar-width: none;
 }
 .m-board .hand-row::-webkit-scrollbar { display: none; }
+.m-board .project-area-grid:focus-visible,
+.m-board .hand-row:focus-visible,
+.m-board .market-carousel__row:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
 .m-board .hand-row__item,
 .m-board .hand-panel--strip .hand-row__item { flex: 0 0 232px; width: 232px; }
 /* Empty refill slots must match the tile width or survivors get pushed sideways. */

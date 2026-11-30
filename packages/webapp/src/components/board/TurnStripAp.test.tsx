@@ -21,6 +21,7 @@ const strip = (gc: GameContext) => (
 );
 const dots = () => Array.from(document.querySelectorAll('.turn-ap__dot'));
 const filled = () => dots().filter((dot) => dot.getAttribute('data-remaining') === 'true').length;
+const apLabel = (root?: HTMLElement) => (root ?? screen.getByTestId('turn-ap')).querySelector('[role="img"]')?.getAttribute('aria-label');
 
 beforeEach(() => {
   jest.spyOn(RuleSelector, 'getPlayerMaxActionTokens').mockReturnValue(4);
@@ -36,7 +37,7 @@ it.each([
   render(strip(context({ '0': 2, '1': 4 }, '1', viewer)));
   const meter = screen.getByTestId('turn-ap');
   expect(meter.getAttribute('data-ap-player')).toBe('1');
-  expect(meter.getAttribute('aria-label')).toBe('Bob 剩餘 4 AP');
+  expect(apLabel(meter)).toBe('Bob 剩餘 4 AP');
   expect(dots()).toHaveLength(4);
   expect(filled()).toBe(4);
 });
@@ -49,7 +50,7 @@ it('tracks 4→3→0→reset, with an empty meter at 0 and four dots after reset
   expect(dots()).toHaveLength(4);
   rerender(strip(context({ '0': 1, '1': 0 }, '1', '0')));
   expect(filled()).toBe(0);
-  expect(screen.getByTestId('turn-ap').getAttribute('aria-label')).toBe('Bob 剩餘 0 AP');
+  expect(apLabel()).toBe('Bob 剩餘 0 AP');
   rerender(strip(context({ '0': 4, '1': 4 }, '1', '0')));
   expect(filled()).toBe(4);
 });
@@ -58,7 +59,7 @@ it('青年補助 5 shows five filled dots and 5→4 returns to four, announced o
   const { rerender } = render(strip(context({ '0': 2, '1': 5 }, '1', null)));
   expect(dots()).toHaveLength(5);
   expect(filled()).toBe(5);
-  expect(screen.getByTestId('turn-ap').getAttribute('aria-label')).toBe('Bob 剩餘 5 AP');
+  expect(apLabel()).toBe('Bob 剩餘 5 AP');
   expect(screen.getByTestId('turn-ap-status').textContent).toBe('');
   rerender(strip(context({ '0': 2, '1': 4 }, '1', null)));
   expect(dots()).toHaveLength(4);
@@ -66,17 +67,19 @@ it('青年補助 5 shows five filled dots and 5→4 returns to four, announced o
   expect(screen.getByTestId('turn-ap-status').textContent).toBe('Bob 剩餘 4 AP');
 });
 
-it('turn handoff switches to the new active player balance without announcing it', () => {
+it('turn handoff switches to the new active player balance and announces it', () => {
   const { rerender } = render(strip(context({ '0': 3, '1': 1 }, '1', '0')));
-  expect(screen.getByTestId('turn-ap').getAttribute('aria-label')).toBe('Bob 剩餘 1 AP');
+  expect(apLabel()).toBe('Bob 剩餘 1 AP');
   act(() => {
     rerender(strip(context({ '0': 3, '1': 1 }, '0', '0')));
   });
   const meter = screen.getByTestId('turn-ap');
   expect(meter.getAttribute('data-ap-player')).toBe('0');
-  expect(meter.getAttribute('aria-label')).toBe('Alice 剩餘 3 AP');
+  expect(apLabel(meter)).toBe('Alice 剩餘 3 AP');
   expect(filled()).toBe(3);
-  expect(screen.getByTestId('turn-ap-status').textContent).toBe('');
+  expect(screen.getByTestId('turn-ap-status').textContent).toBe('Alice 剩餘 3 AP');
+  expect(screen.getByTestId('turn-ap-status').parentElement).toBe(meter);
+  expect(meter.querySelector('[role="img"]')?.contains(screen.getByTestId('turn-ap-status'))).toBe(false);
 });
 
 it('renders no fabricated zero when the active balance is not in the view', () => {

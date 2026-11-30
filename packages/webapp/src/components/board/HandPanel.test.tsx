@@ -52,6 +52,14 @@ test('strip layout keeps the same cards in the panel', () => {
   setup({ layout: 'strip' });
   expect(screen.getByTestId('hand-panel').classList.contains('hand-panel--strip')).toBe(true);
   expect(screen.getAllByTestId(/^hand-card-/)).toHaveLength(3);
+  const row = screen.getByTestId('hand-row');
+  expect(row.getAttribute('tabindex')).toBe('0');
+  expect(row.getAttribute('aria-label')).toBe('你的手牌');
+});
+
+test('rail layout does not make the row a keyboard scroll target', () => {
+  setup();
+  expect(screen.getByTestId('hand-row').hasAttribute('tabindex')).toBe(false);
 });
 
 test('shows the empty copy when there are no cards', () => {
