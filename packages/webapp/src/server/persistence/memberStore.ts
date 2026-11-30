@@ -67,6 +67,8 @@ interface Entry {
 }
 
 interface GuestRowRemoval {
+  /** `_stateID` of the state the guest took over; a newer row is never deleted. */
+  expectedStateID: number;
   deleting?: Promise<void>;
   retryScheduled?: boolean;
 }
@@ -262,8 +264,8 @@ export class MemberPostgresStore extends PostgresStore {
     await Promise.all([
       ...pending.map(([id]) => this.persist(id, { endGameRetries: false }).catch(() => undefined)),
       ...Array.from(this.guestRowRemovals, async ([id, removal]) => {
-        await removal.deleting;
-        if (this.guestRowRemovals.has(id)) await this.removeGuestRow(id);
+        await removal.deleting?.catch(() => undefined);
+        if (this.guestRowRemovals.has(id)) await this.removeGuestRow(id).catch(() => undefined);
       }),
     ]);
     const clean = this.unsavedMatchIDs().length === 0 && this.guestRowRemovals.size === 0;
@@ -294,6 +296,11 @@ export class MemberPostgresStore extends PostgresStore {
     const entry = this.entries.get(matchID) ?? (await this.restore(matchID));
     if (!entry) return;
     if (state._stateID < entry.state._stateID) throw new StaleStateError(matchID);
+    // boardgame.io's Master re-sends the current `_stateID` for an invalid,
+    // disallowed or post-game-over move. Like bgio-postgres (which writes only
+    // when the ID increases), an equal ID changes nothing: no state, no log,
+    // no write. Metadata at the same ID goes through setMetadata instead.
+    if (state._stateID === entry.state._stateID) return;
     entry.state = state;
     if (deltalog?.length) entry.log = [...entry.log, ...deltalog];
     await this.persist(matchID);
@@ -379,8 +386,10 @@ export class MemberPostgresStore extends PostgresStore {
     if (hostUserId) {
       const removal = this.guestRowRemovals.get(matchID);
       if (removal) {
-        await removal.deleting;
+        await removal.deleting?.catch(() => undefined);
         this.guestRowRemovals.delete(matchID);
+        // The pending delete met a newer row and dropped this copy from memory.
+        if (this.entries.get(matchID) !== entry) throw new StaleStateError(matchID);
       }
       entry.hostUserId = hostUserId;
       await this.persist(matchID);
@@ -390,7 +399,7 @@ export class MemberPostgresStore extends PostgresStore {
     entry.hasSnapshot = false;
     entry.dirty = false;
     entry.endGameUnsaved = false;
-    this.guestRowRemovals.set(matchID, {});
+    this.guestRowRemovals.set(matchID, { expectedStateID: entry.state._stateID });
     await this.removeGuestRow(matchID, entry.writing);
   }
 
@@ -400,16 +409,26 @@ export class MemberPostgresStore extends PostgresStore {
     removal.deleting ??= (async () => {
       await previousWrite?.catch(() => undefined);
       try {
-        await this.sql.deleteRow(matchID);
+        await this.sql.transaction((tx) => this.deleteGuestRow(tx, matchID, removal.expectedStateID));
         this.guestRowRemovals.delete(matchID);
         this.lastOperationFailed = false;
       } catch (error) {
+        if (error instanceof StaleStateError) {
+          // PostgreSQL holds a newer state than the one the guest took over:
+          // keep that row, drop the diverged copy (and its host change) from
+          // memory, and reject like a stale state or metadata write.
+          this.guestRowRemovals.delete(matchID);
+          const entry = this.entries.get(matchID);
+          if (entry?.retryTimer) clearTimeout(entry.retryTimer);
+          this.entries.delete(matchID);
+          throw error;
+        }
         this.failed('set-host', matchID, error);
         if (!removal.retryScheduled && !this.closed) {
           removal.retryScheduled = true;
           this.schedule(() => {
             removal.retryScheduled = false;
-            if (this.guestRowRemovals.get(matchID) === removal) void this.removeGuestRow(matchID);
+            if (this.guestRowRemovals.get(matchID) === removal) void this.removeGuestRow(matchID).catch(() => undefined);
           }, this.opts.reconnectMs);
         }
       }
@@ -499,10 +518,24 @@ export class MemberPostgresStore extends PostgresStore {
   }
 
   /**
-   * The write guard, run inside the write transaction after the row lock.
-   * Phase 1: reject a state older than the stored one; equal (metadata-only
-   * write) and newer, including skipped versions, are accepted. Phase 2 adds
-   * its owner check here, in the same transaction.
+   * Guest succession delete, under the same guard as {@link writeRow}: lock
+   * the row, run {@link assertWritable} against the state the guest took over,
+   * then delete only a row that is not newer (`state_id <= expected`, a second
+   * check in the statement itself). A missing row is already gone.
+   */
+  private async deleteGuestRow(tx: Tx, matchID: string, expectedStateID: number): Promise<void> {
+    const storedStateID = await this.sql.lockStateId(tx, matchID);
+    if (storedStateID === undefined) return;
+    this.assertWritable(matchID, storedStateID, expectedStateID);
+    if ((await this.sql.deleteRow(tx, matchID, expectedStateID)) === 0) throw new StaleStateError(matchID);
+  }
+
+  /**
+   * The write guard, run inside every row-changing transaction (state and
+   * metadata writes, guest succession deletes) after the row lock. Phase 1:
+   * reject a state older than the stored one; equal (metadata-only write) and
+   * newer, including skipped versions, are accepted. Phase 2 adds its owner
+   * check here, in the same transaction.
    */
   protected assertWritable(matchID: string, storedStateID: number, nextStateID: number): void {
     if (storedStateID > nextStateID) throw new StaleStateError(matchID);
