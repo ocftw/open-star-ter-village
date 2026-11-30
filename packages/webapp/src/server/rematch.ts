@@ -264,9 +264,10 @@ export function createRematchRules(
 
   async function linkSeat(ctx: RouteCtx, gameName: string, matchID: string, playerID: string) {
     ctx.set('Cache-Control', 'no-store');
-    const reject = (status: number, reason: string): never => {
+    const reject = (status: number, reason: string) => {
       console.info('Member seat link', { outcome: reason });
-      return ctx.throw(status, reason);
+      ctx.status = status;
+      ctx.body = reason;
     };
     const member = currentHostUserId();
     if (!member) return reject(401, 'Member sign-in required');
@@ -288,7 +289,13 @@ export function createRematchRules(
     memberAttempts.set(member, memberCount + 1);
     ipAttempts.set(ctx.ip, ipCount + 1);
 
-    const { credentials } = await readJson(ctx.req);
+    let credentials: unknown;
+    try {
+      ({ credentials } = await readJson(ctx.req));
+    } catch (error) {
+      if ((error as { status?: number }).status === 413) return reject(413, 'Request body too large');
+      return reject(400, 'Invalid seat proof request');
+    }
     return serialize(async () => {
       const metadata = await fetchMetadata(matchID);
       if (!metadata || metadata.gameName !== gameName) return reject(404, 'Match not found');
