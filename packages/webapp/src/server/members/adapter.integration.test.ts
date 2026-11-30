@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { AdapterUser } from 'next-auth/adapters';
+import { Client } from 'pg';
 import { memberAdapter } from './adapter';
 import { memberDatabase } from './database';
 import { memberProviders } from './providers';
@@ -14,8 +15,31 @@ jest.mock('next-auth/providers/github', () => ({
 const databaseURL = process.env.TEST_DATABASE_URL;
 const testDb = databaseURL ? test : test.skip;
 
+/**
+ * A database of its own: database.test.ts holds the migration advisory lock
+ * (scoped per database) on purpose, which would otherwise block this
+ * suite's migration when Jest runs them in parallel workers.
+ */
+async function isolatedDatabaseURL(base: string): Promise<string> {
+  const url = new URL(base);
+  const name = `${url.pathname.slice(1)}_adapter`;
+  const admin = new Client({ connectionString: base });
+  await admin.connect();
+  try {
+    const { rowCount } = await admin.query('select 1 from pg_database where datname = $1', [name]);
+    if (!rowCount) await admin.query(`create database "${name.replaceAll('"', '""')}"`).catch((error: { code?: string }) => {
+      if (error.code !== '42P04') throw error;
+    });
+  } finally {
+    await admin.end();
+  }
+  url.pathname = `/${name}`;
+  return url.toString();
+}
+
 testDb('signs in first and returning Google and GitHub accounts separately with an equal email', async () => {
-  jest.replaceProperty(process, 'env', { ...process.env, DATABASE_URL: databaseURL, MATCH_PERSISTENCE: 'member' });
+  const isolatedURL = await isolatedDatabaseURL(databaseURL!);
+  jest.replaceProperty(process, 'env', { ...process.env, DATABASE_URL: isolatedURL, MATCH_PERSISTENCE: 'member' });
   const db = await memberDatabase();
   const adapter = memberAdapter(db);
   const userIds: string[] = [];
