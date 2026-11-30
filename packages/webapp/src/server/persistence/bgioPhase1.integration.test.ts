@@ -5,12 +5,14 @@
  * database and login role.
  */
 import { randomBytes } from 'node:crypto';
-import type { Game, Server, State } from 'boardgame.io';
+import type { Game, LogEntry, Server, State } from 'boardgame.io';
+import { INVALID_MOVE } from 'boardgame.io/core';
 import { Client as BgioClient, LobbyClient } from 'boardgame.io/client';
 import { Async } from 'boardgame.io/internal';
 import { SocketIO } from 'boardgame.io/multiplayer';
 import { Client as PgClient } from 'pg';
 import { startGameServer, type RunningGameServer } from '../gameServer';
+import { REMATCH_HOST_CHANGE, type RematchMetadata } from '../rematch';
 import { hostIdentity } from './hostToken';
 import { MemberPostgresStore, StaleStateError } from './memberStore';
 import { issueTestHostToken } from './testHostToken';
@@ -39,8 +41,22 @@ const counter: Game<{ n: number }> = {
   minPlayers: 2,
   maxPlayers: 2,
   setup: () => ({ n: 0 }),
-  moves: { bump: ({ G }) => { G.n += 1; } },
+  moves: {
+    bump: ({ G }) => { G.n += 1; },
+    // Server-only, so the client sends it instead of rejecting it locally.
+    nope: { move: () => INVALID_MOVE, client: false },
+  },
 };
+
+/** One SQL statement as Sequelize logs it, with its bind parameters. */
+interface Statement { sql: string; bind?: unknown[] }
+const isDataChange = ({ sql }: Statement) => /^Executing \([^)]*\):\s*(insert|update|delete|merge)\b/i.test(sql);
+const isMatchesUpdate = ({ sql }: Statement) => /^Executing \([^)]*\):\s*update matches set host_user_id/i.test(sql);
+/** `state_id` bound by the store's `update matches` statement (6th parameter). */
+const boundStateID = ({ bind }: Statement) => Number(bind?.[5]);
+const logInto = (statements: Statement[]) =>
+  // Sequelize passes the query options (including `bind`) as the second argument.
+  ((sql: string, options?: { bind?: unknown[] }) => { statements.push({ sql, bind: options?.bind }); }) as (sql: string) => void;
 
 function withDatabase(url: string, database: string, user?: { name: string; password: string }) {
   const parsed = new URL(url);
@@ -75,7 +91,7 @@ async function tableCounts(): Promise<Record<string, number>> {
   return counts;
 }
 
-async function start(statements?: string[]) {
+async function start(statements?: Statement[]) {
   const running = await startGameServer({
     games: [counter],
     port: 0,
@@ -83,13 +99,20 @@ async function start(statements?: string[]) {
     env: { MATCH_PERSISTENCE: 'member', DATABASE_URL: appUrl, GAME_SERVER_AUTH_SECRET: SECRET },
     storeOverrides: {
       endGameRetryDelaysMs: [10],
-      ...(statements ? { sequelizeOptions: { logging: (sql: string) => { statements.push(sql); } } } : {}),
+      ...(statements ? { sequelizeOptions: { logging: logInto(statements) } } : {}),
     },
   });
   servers.push(running);
   const url = `http://localhost:${running.port}`;
   await until(async () => ((await (await fetch(`${url}/health`)).json()) as { persistence: string }).persistence === 'on');
-  return { url, lobby: new LobbyClient({ server: url }) };
+  return { running, url, lobby: new LobbyClient({ server: url }) };
+}
+
+/** Stop a server and wait for its in-flight work and final writes (explicit drain). */
+async function drain(running: RunningGameServer) {
+  servers.splice(servers.indexOf(running), 1);
+  clients.splice(0).forEach((client) => client.stop());
+  await running.stop(4_000);
 }
 
 function connect(url: string, matchID: string, playerID: string, credentials: string) {
@@ -99,18 +122,35 @@ function connect(url: string, matchID: string, playerID: string, credentials: st
   return client;
 }
 
-const storeFor = (logging?: (sql: string) => void) =>
+const storeFor = (statements?: Statement[]) =>
   new MemberPostgresStore({
     databaseUrl: appUrl,
     resumeWindowHours: 24,
     endGameRetryDelaysMs: [10],
-    sequelizeOptions: logging ? { logging } : {},
+    sequelizeOptions: statements ? { logging: logInto(statements) } : {},
   });
 
 const asMember = <T>(fn: () => Promise<T>) => hostIdentity.run({ userId: 'member-p14' }, fn);
 const rowOf = async (matchID: string) =>
-  (await q<{ state_id: number; state: { G: { n: number } }; metadata: unknown; updated_at: Date }>(
-    'select state_id, state, metadata, updated_at from matches where match_id = $1', [matchID]))[0];
+  (await q<{ state_id: number; state: { G: { n: number } }; metadata: unknown; host_user_id: string; updated_at: Date }>(
+    'select state_id, state, metadata, host_user_id, updated_at from matches where match_id = $1', [matchID]))[0];
+const memberToken = (sub: string) => issueTestHostToken(new TextEncoder().encode(SECRET), { sub });
+const deltalog = (type: string) => [{ action: { type: 'MAKE_MOVE', payload: { type, args: [] } }, _stateID: 0, turn: 1, phase: '' }] as unknown as LogEntry[];
+
+/** A member match with both seats joined and connected; resolves once the row records both connections. */
+async function memberMatch(url: string, lobby: LobbyClient, sub: string) {
+  const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${await memberToken(sub)}` } });
+  const a = await lobby.joinMatch('counter', matchID, { playerID: '0', playerName: 'Alice' });
+  const b = await lobby.joinMatch('counter', matchID, { playerID: '1', playerName: 'Bob' });
+  const alice = connect(url, matchID, '0', a.playerCredentials);
+  const bob = connect(url, matchID, '1', b.playerCredentials);
+  await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+  await until(async () => {
+    const players = ((await rowOf(matchID))?.metadata as Server.MatchData | undefined)?.players;
+    return Boolean(players?.[0]?.isConnected && players?.[1]?.isConnected);
+  });
+  return { matchID, alice, bob };
+}
 
 describeDb('plans #14 Phase 1: wrapped bgio-postgres (real database)', () => {
   beforeAll(async () => {
@@ -195,38 +235,127 @@ describeDb('plans #14 Phase 1: wrapped bgio-postgres (real database)', () => {
     await store.flushAndClose();
   });
 
-  it('BGIO-P2: N moves over HTTP and socket apply once each, with no lease or owner query and no match_leases table', async () => {
+  it('BGIO-P2: an equal-_stateID setState with a different payload and a deltalog leaves state, log and row unchanged', async () => {
+    const statements: Statement[] = [];
+    const store = storeFor(statements);
+    await store.connect();
+    await asMember(() => store.createMatch('p2-equal', { initialState: initial(), metadata: metadata() }));
+    await store.setState('p2-equal', { ...initial(G(1)), _stateID: 1 }, deltalog('bump'));
+    const before = await rowOf('p2-equal');
+    statements.length = 0;
+
+    // What boardgame.io's Master sends for an invalid move: same _stateID, error-only state.
+    await store.setState('p2-equal', { ...initial(G(99)), _stateID: 1 }, deltalog('nope'));
+
+    expect(statements).toEqual([]);
+    expect(await rowOf('p2-equal')).toEqual(before);
+    const { state, log } = await store.fetch('p2-equal', { state: true, log: true });
+    expect(state.G).toEqual(G(1));
+    expect(log.map((entry) => entry.action.payload.type)).toEqual(['bump']);
+    await store.flushAndClose();
+  });
+
+  it('BGIO-P2: a rematch guest-host change does not delete a newer row and is rejected as stale', async () => {
+    const statements: Statement[] = [];
+    const store = storeFor(statements);
+    await store.connect();
+    await asMember(() => store.createMatch('p2-host', { initialState: initial(), metadata: metadata() }));
+    await store.setState('p2-host', { ...initial(G(1)), _stateID: 1 });
+    await q(`update matches set state_id = 3, state = jsonb_set(state, '{_stateID}', '3') where match_id = 'p2-host'`);
+    const before = await rowOf('p2-host');
+    statements.length = 0;
+
+    const promote = { ...metadata(), [REMATCH_HOST_CHANGE]: { userId: undefined } } as RematchMetadata;
+    await expect(store.setMetadata('p2-host', promote)).rejects.toBeInstanceOf(StaleStateError);
+
+    expect(await rowOf('p2-host')).toEqual(before);
+    expect(statements.some((s) => /delete from matches where match_id = \$1 and state_id <= \$2/i.test(s.sql))).toBe(false);
+    // The diverged copy (and its host change) left memory: the next lookup reloads the newer row.
+    expect(store.hostUserId('p2-host')).toBeUndefined();
+    expect((await store.fetch('p2-host', { state: true })).state._stateID).toBe(3);
+    expect(store.hostUserId('p2-host')).toBe('member-p14');
+    await store.flushAndClose();
+  });
+
+  it('BGIO-P2: a rematch guest-host change deletes the row when it is not newer', async () => {
+    const statements: Statement[] = [];
+    const store = storeFor(statements);
+    await store.connect();
+    await asMember(() => store.createMatch('p2-host-ok', { initialState: initial(), metadata: metadata() }));
+    await store.setState('p2-host-ok', { ...initial(G(1)), _stateID: 1 });
+
+    await store.setMetadata('p2-host-ok', { ...metadata(), [REMATCH_HOST_CHANGE]: { userId: undefined } } as RematchMetadata);
+
+    expect(await rowOf('p2-host-ok')).toBeUndefined();
+    expect(statements.filter(isDataChange).map((s) => s.sql.replace(/^Executing \([^)]*\):\s*/, '')))
+      .toContainEqual(expect.stringMatching(/^delete from matches where match_id = \$1 and state_id <= \$2/));
+    expect(store.hostUserId('p2-host-ok')).toBeUndefined();
+    await store.flushAndClose();
+  });
+
+  it('BGIO-P2: N moves over HTTP and socket commit versions 1..N once each, with no lease, owner or advisory lock and no match_leases table', async () => {
     const N = 5;
-    const statements: string[] = [];
-    const { url, lobby } = await start(statements);
-    const token = await issueTestHostToken(new TextEncoder().encode(SECRET), { sub: 'member-p2' });
-    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
-    const { playerCredentials } = await lobby.joinMatch('counter', matchID, { playerID: '0', playerName: 'Alice' });
-    await lobby.joinMatch('counter', matchID, { playerID: '1', playerName: 'Bob' });
-    const alice = connect(url, matchID, '0', playerCredentials);
-    await until(() => Boolean(alice.getState()?.isConnected));
+    const statements: Statement[] = [];
+    const { running, url, lobby } = await start(statements);
+    const { matchID, alice, bob } = await memberMatch(url, lobby, 'member-p2');
+    // Gameplay window only: startup (migrations take an advisory lock), create, joins and connects are excluded.
+    statements.length = 0;
 
     for (let move = 1; move <= N; move += 1) {
       alice.moves.bump();
-      await until(() => alice.getState()?.G.n === move);
+      // Bob is not optimistic for Alice's move: he sees version `move` only after the server saved and broadcast it.
+      await until(() => bob.getState()?._stateID === move && bob.getState()?.G.n === move);
+      expect((await rowOf(matchID)).state_id).toBe(move);
     }
-    await until(async () => (await rowOf(matchID))?.state_id === N);
-    // Let any duplicate write land before asserting it did not happen.
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const gameplay = statements.splice(0);
+
+    const committed = gameplay.filter(isMatchesUpdate).map(boundStateID);
+    expect(committed).toEqual(Array.from({ length: N }, (_, i) => i + 1));
+    expect(gameplay.some((s) => /for update/i.test(s.sql))).toBe(true);
+    const gameplaySql = gameplay.map((s) => s.sql).join('\n');
+    expect(gameplaySql).not.toMatch(/pg_advisory|advisory/i);
+    expect(gameplaySql).not.toMatch(/lease|owner/i);
+
+    // Drain: stop the server, then check nothing wrote another version (disconnects may rewrite metadata at N).
+    await drain(running);
+    expect(statements.filter(isMatchesUpdate).map(boundStateID).filter((id) => id !== N)).toEqual([]);
     const row = await rowOf(matchID);
     expect(row.state_id).toBe(N);
     expect(row.state.G.n).toBe(N);
-    expect(alice.getState()!.G.n).toBe(N);
-
-    expect(statements.length).toBeGreaterThan(0);
-    expect(statements.some((sql) => /for update/i.test(sql))).toBe(true);
-    expect(statements.join('\n')).not.toMatch(/lease|owner/i);
     expect(await q(`select 1 from information_schema.tables where table_name = 'match_leases'`)).toEqual([]);
   });
 
+  it('BGIO-P2: an invalid move over the socket leaves the stored row unchanged', async () => {
+    const statements: Statement[] = [];
+    const { running, url, lobby } = await start(statements);
+    const { matchID, alice, bob } = await memberMatch(url, lobby, 'member-p2-invalid');
+    alice.moves.bump();
+    await until(() => bob.getState()?._stateID === 1);
+    await until(async () => (await rowOf(matchID))?.state_id === 1);
+    const before = await rowOf(matchID);
+    const setState = jest.spyOn(MemberPostgresStore.prototype, 'setState');
+    statements.length = 0;
+
+    alice.moves.nope();
+    // Master re-sends the current _stateID for the rejected move.
+    await until(() => setState.mock.calls.some(([id, state]) => id === matchID && state._stateID === 1));
+    await Promise.all(setState.mock.results.map((result) => result.value));
+
+    // Master still writes metadata (updatedAt) for the rejected move; that is a
+    // metadata-only write at the same version, so only state_id and state are checked.
+    expect(statements.filter(isDataChange).filter((s) => !isMatchesUpdate(s) || boundStateID(s) !== 1)).toEqual([]);
+    const after = await rowOf(matchID);
+    expect(after.state_id).toBe(before.state_id);
+    expect(after.state).toEqual(before.state);
+    await drain(running);
+    expect(await rowOf(matchID)).toMatchObject({ state_id: before.state_id, state: before.state });
+  });
+
   it('BGIO-P3: a guest createMatch, joins and moves over the HTTP lobby change no table in the public schema', async () => {
-    const { url, lobby } = await start();
+    const statements: Statement[] = [];
+    const { running, url, lobby } = await start(statements);
     const before = await tableCounts();
+    statements.length = 0;
     expect(Object.keys(before)).toEqual(expect.arrayContaining(['matches', 'users', 'accounts', 'sessions', 'verification_token']));
 
     const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 });
@@ -240,8 +369,10 @@ describeDb('plans #14 Phase 1: wrapped bgio-postgres (real database)', () => {
     await until(() => guestB.getState()?.ctx.currentPlayer === '1');
     guestB.moves.bump();
     await until(() => guestA.getState()?.G.n === 2);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    // Drain: stop the server so any deferred write (including disconnects) has happened.
+    await drain(running);
 
+    expect(statements.filter(isDataChange).map((s) => s.sql)).toEqual([]);
     expect(await tableCounts()).toEqual(before);
     expect(await q('select 1 from matches where match_id = $1', [matchID])).toEqual([]);
   });
@@ -249,7 +380,7 @@ describeDb('plans #14 Phase 1: wrapped bgio-postgres (real database)', () => {
   it('BGIO-P3: a member createMatch over the HTTP lobby creates exactly one matches row and changes no other table', async () => {
     const { lobby } = await start();
     const before = await tableCounts();
-    const token = await issueTestHostToken(new TextEncoder().encode(SECRET), { sub: 'member-p3' });
+    const token = await memberToken('member-p3');
 
     const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
 
