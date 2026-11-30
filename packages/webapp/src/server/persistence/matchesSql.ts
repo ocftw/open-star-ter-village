@@ -48,7 +48,8 @@ export interface MatchesSql {
   listUnknownVersions(gameVersion: string, resumeWindowHours: number): Promise<string[]>;
   markAbandoned(matchID: string): Promise<void>;
   markStaleAbandoned(resumeWindowHours: number): Promise<number>;
-  deleteRow(matchID: string): Promise<void>;
+  /** Delete a row whose state_id is not newer than `expectedStateID`; returns rows deleted. */
+  deleteRow(tx: Tx, matchID: string, expectedStateID: number): Promise<number>;
   close(): Promise<void>;
 }
 
@@ -160,8 +161,8 @@ export class SequelizeMatchesSql implements MatchesSql {
     );
   }
 
-  async deleteRow(matchID: string): Promise<void> {
-    await this.run('delete from matches where match_id = $1', [matchID]);
+  deleteRow(tx: Tx, matchID: string, expectedStateID: number): Promise<number> {
+    return this.run('delete from matches where match_id = $1 and state_id <= $2', [matchID, expectedStateID], tx);
   }
 
   close(): Promise<void> {
