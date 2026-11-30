@@ -7,7 +7,7 @@ import { REMATCH, REMATCH_DECLINED, REMATCH_HOST_CHANGE, type Rematch, type Rema
 import { currentHostUserId } from './hostToken';
 import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from './matchesSql';
 import { reportPersistenceFailure } from './report';
-import { SequelizeSeatsSql, type SeatsSql } from './seatsSql';
+import { SeatConflictError, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
 
 /** A conditional write found a newer `state_id` in PostgreSQL. Never retried. */
 export class StaleStateError extends Error {
@@ -56,6 +56,8 @@ interface Entry {
   /** Memory is ahead of PostgreSQL: the latest-state slot still needs writing. */
   dirty: boolean;
   hasSnapshot: boolean;
+  /** Cleared when a seat transaction succeeds, independently of snapshot writes. */
+  seatWriteFailed?: boolean;
   writing?: Promise<void>;
   endGameUnsaved: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
@@ -164,7 +166,7 @@ export class MemberPostgresStore extends PostgresStore {
   status(): MemberStoreStatus {
     if (!this.ready || this.lastOperationFailed || this.guestRowRemovals.size > 0) return 'degraded';
     for (const entry of Array.from(this.entries.values())) {
-      if (entry.hostUserId && entry.dirty) return 'degraded';
+      if (entry.seatWriteFailed || (entry.hostUserId && entry.dirty)) return 'degraded';
     }
     return 'on';
   }
@@ -219,6 +221,13 @@ export class MemberPostgresStore extends PostgresStore {
         entry.metadata[REMATCH] = staged[REMATCH];
       }
       entry.hasSnapshot = true;
+      entry.seatWriteFailed = false;
+    }).catch((error: unknown) => {
+      if (!(error instanceof SeatConflictError || error instanceof StaleStateError)) {
+        entry.seatWriteFailed = true;
+        reportPersistenceFailure('seat-write', { matchID, error });
+      }
+      throw error;
     });
     entry.writing = write.catch(() => undefined).then(() => this.drain(matchID, entry, true)).finally(() => {
       entry.writing = undefined;

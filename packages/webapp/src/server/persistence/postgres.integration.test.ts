@@ -262,6 +262,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     const attempts = await Promise.all(['1', '2'].map((playerID) =>
       post(`${match}/join`, { playerID, playerName: 'Bob', joinRequestID: randomUUID() }, otherHeaders)));
     expect(attempts.map((res) => res.status).sort()).toEqual([200, 409]);
+    expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ persistence: 'on' });
     const otherSeat = await attempts.find((res) => res.ok)!.json();
     expect(await attempts.find((res) => !res.ok)!.text()).toContain('already has a seat');
     expect(await links(matchID)).toEqual([
@@ -274,15 +275,19 @@ describeDb('PostgreSQL persistence (real database)', () => {
     await q(`revoke insert on match_seats from ${APP_ROLE}`);
     try {
       expect((await post(`${match}/join`, candidate, candidateHeaders)).status).toBe(503);
+      expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ persistence: 'degraded' });
       expect((await lobby.getMatch('counter', matchID)).players[Number(losingSeat)].name).toBeUndefined();
       expect(await q("select metadata->'players'->$2->>'name' as name from matches where match_id = $1",
         [matchID, losingSeat])).toEqual([{ name: null }]);
       expect(await links(matchID)).toHaveLength(2);
+      expect((await post(`${match}/join`, { playerID: '3', playerName: 'Guest' })).status).toBe(200);
+      expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ persistence: 'degraded' });
     } finally {
       await q(`grant insert on match_seats to ${APP_ROLE}`);
     }
     const recovered = await post(`${match}/join`, candidate, candidateHeaders);
     expect(recovered.status).toBe(200);
+    expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ persistence: 'on' });
     expect((await lobby.getMatch('counter', matchID)).players[Number(losingSeat)].name).toBe('Chris');
     expect(await links(matchID)).toHaveLength(3);
     const { playerCredentials } = await recovered.json();
@@ -318,6 +323,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     expect((await link('1', proof, headers)).status).toBe(200);
     expect((await link('0', { credentials: credA }, headers)).status).toBe(409);
     expect((await link('1', proof, await bearer('member-3'))).status).toBe(409);
+    expect(await (await fetch(`${url}/health`)).json()).toMatchObject({ persistence: 'on' });
     expect(await links(matchID)).toEqual([{ player_id: '1', user_id: 'member-2' }]);
     const [stored] = await q(
       "select host_user_id, metadata->'players'->'1'->>'credentials' as credentials from matches where match_id = $1", [matchID],
