@@ -51,8 +51,13 @@ for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
     // Sheet sits above the dock, inside the viewport, and scrolls to the cancel button.
     const sheetBox = (await sheet.boundingBox())!;
     const dockBox = (await endTurn.boundingBox())!;
-    expect(sheetBox.y).toBeGreaterThanOrEqual(0);
+    const apBox = (await ap(page).boundingBox())!;
+    const eventBox = (await page.getByTestId('event-button').boundingBox())!;
+    const topStackBottom = Math.max(apBox.y + apBox.height, eventBox.y + eventBox.height);
+    expect(sheetBox.y).toBeGreaterThanOrEqual(topStackBottom - 0.5);
     expect(sheetBox.y + sheetBox.height).toBeLessThanOrEqual(dockBox.y + 1);
+    await expect(ap(page)).toBeInViewport();
+    await expect(page.getByTestId('event-button')).toBeInViewport();
     await sheet.getByTestId('ca-cancel').scrollIntoViewIfNeeded();
     await expect(sheet.getByTestId('ca-cancel')).toBeInViewport();
     await shot(page, `mobile-${width}x${height}-open-idle`);
@@ -113,6 +118,7 @@ for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
     await expect(ap(page)).toHaveAttribute('data-ap', afterStartAp!);
     await sheet.getByTestId('ca-cancel').click();
     await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'idle');
+    await expect(page.getByTestId('mobile-action-sheet-heading')).toBeFocused();
     await expect(page.getByTestId('contribution-confirm-bar')).toHaveCount(0);
     await expect(ap(page)).toHaveAttribute('data-ap', afterStartAp!);
 
@@ -140,6 +146,22 @@ for (const [width, height] of [[390, 844], [420, 1170], [390, 480]] as const) {
     await endTurn.click();
     await confirmButton(page).click();
     await expect(ap(page)).not.toHaveAttribute('data-ap-player', player!);
+  });
+}
+
+for (const [width, height] of [[360, 640], [320, 568], [844, 390], [390, 664]] as const) {
+  test(`open non-START sheet leaves AP and EVENT visible at ${width}x${height}`, async ({ page }) => {
+    await boot(page, width, height);
+    await toggle(page).click();
+    const sheet = page.getByTestId('mobile-action-sheet');
+    await expect(sheet).toBeVisible();
+    const sheetBox = (await sheet.boundingBox())!;
+    const apBox = (await ap(page).boundingBox())!;
+    const eventBox = (await page.getByTestId('event-button').boundingBox())!;
+    const topStackBottom = Math.max(apBox.y + apBox.height, eventBox.y + eventBox.height);
+    expect(sheetBox.y).toBeGreaterThanOrEqual(topStackBottom - 0.5);
+    await expect(ap(page)).toBeInViewport();
+    await expect(page.getByTestId('event-button')).toBeInViewport();
   });
 }
 

@@ -2544,7 +2544,8 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 /* ===== issue 521: mobile action panel ===== */
 /* Sheet above the dock (prototype 86): nonmodal, scrolls inside the available height. */
 .m-dock__sheet {
-  max-height: calc(100dvh - var(--m-dock-h) - 24px - env(safe-area-inset-bottom, 0px));
+  /* Keep header, AP and EVENT visible. START keeps its own :has() cap. */
+  max-height: calc(100dvh - var(--m-top-h, 130px) - var(--m-dock-h) - 8px - env(safe-area-inset-bottom, 0px));
   overscroll-behavior: contain;
   border-radius: 20px 20px 0 0;
   background: var(--paper);

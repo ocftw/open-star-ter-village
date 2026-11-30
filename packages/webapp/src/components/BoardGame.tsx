@@ -161,7 +161,19 @@ const Board = ({ gameContext, completedProjects }: {
   }, [contributionMount, isMobile, hasPendingContribution]);
   const shellRef = React.useRef<HTMLDivElement>(null);
   const bottomRowRef = React.useRef<HTMLDivElement>(null);
+  const mobileBoardRef = React.useRef<HTMLDivElement>(null);
   useUpperTrackHeight(shellRef, bottomRowRef, isMobile);
+  React.useLayoutEffect(() => {
+    if (!isMobile) return;
+    const board = mobileBoardRef.current;
+    const top = board?.querySelector<HTMLElement>('.m-top');
+    if (!board || !top) return;
+    const sync = () => board.style.setProperty('--m-top-h', `${top.offsetHeight}px`);
+    sync();
+    const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(sync);
+    ro?.observe(top);
+    return () => ro?.disconnect();
+  }, [isMobile]);
 
   // 斜槓青年 target-position picker: during Recruit, only when the selected
   // job card is the player's live wild card (legacy games: a mismatched card while
@@ -261,6 +273,7 @@ const Board = ({ gameContext, completedProjects }: {
   };
   const layout = isMobile ? (
     <div
+      ref={mobileBoardRef}
       data-game-board
       data-round-start-ready={roundStart.ready}
       className="m-board"

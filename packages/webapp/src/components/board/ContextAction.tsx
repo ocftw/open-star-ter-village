@@ -423,7 +423,13 @@ export default function ContextAction({
     dispatch(resetAction());
   };
 
-  const handleCancel = () => dispatch(resetAction());
+  const handleCancel = () => {
+    if (presentation === 'mobile-sheet') {
+      document.getElementById('mobile-action-sheet-heading')?.focus({ preventScroll: true });
+    }
+    dispatch(resetAction());
+  };
+
 
   const selectionProgress = (name: RegularActionName): string => {
     const s = selectionState;

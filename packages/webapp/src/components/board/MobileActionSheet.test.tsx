@@ -132,6 +132,16 @@ it('取消行動 resets the action (not just the sheet)', () => {
   expect(toggle().getAttribute('aria-expanded')).toBe('true');
 });
 
+it('取消行動 moves focus to the sheet heading so it does not drop to body', () => {
+  mount();
+  fireEvent.click(toggle());
+  fireEvent.click(within(sheet()).getByTestId('action-contributeJoinedProjects'));
+  const cancel = within(sheet()).getByTestId('ca-cancel');
+  cancel.focus();
+  fireEvent.click(cancel);
+  expect(document.activeElement).toBe(screen.getByTestId('mobile-action-sheet-heading'));
+});
+
 it('the dock end-turn stays operable while the sheet is open and calls back once', () => {
   const { onEnd } = mount();
   fireEvent.click(toggle());
