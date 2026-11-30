@@ -1,4 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { revalidatePath } from 'next/cache';
+import { redirect } from 'next/navigation';
+import NicknameForm from '@/components/members/NicknameForm';
 import { currentMember } from '@/server/members/auth';
 import { memberDatabase } from '@/server/members/database';
 import AccountPage from './page';
@@ -13,7 +16,8 @@ jest.mock('next-auth/providers/google', () => ({ __esModule: true, default: jest
 jest.mock('next-auth/providers/github', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('@/components/members/NicknameForm', () => ({
   __esModule: true,
-  default: ({ initialNickname }: { initialNickname: string }) => <input aria-label="Nickname" defaultValue={initialNickname} />,
+  default: jest.fn(({ initialNickname }: { initialNickname: string }) =>
+    <input aria-label="Nickname" defaultValue={initialNickname} />),
 }));
 
 beforeEach(() => {
@@ -44,4 +48,28 @@ test('shows the unavailable notice without looking up a session or touching SQL 
   expect(markup).not.toContain('Sign out');
   expect(currentMember).not.toHaveBeenCalled();
   expect(memberDatabase).not.toHaveBeenCalled();
+});
+
+test('validates nickname edits and refreshes the lobby after saving for the signed-in member', async () => {
+  jest.mocked(currentMember).mockResolvedValue({ id: 'member-1', nickname: '村民' });
+  const query = jest.fn().mockResolvedValueOnce({ rows: [{ marketing_opt_in: false }] })
+    .mockResolvedValueOnce({ rowCount: 1 });
+  jest.mocked(memberDatabase).mockResolvedValue({ query } as never);
+  renderToStaticMarkup(await AccountPage({ searchParams: {} }));
+  const { action } = jest.mocked(NicknameForm).mock.calls[0][0];
+
+  const form = new FormData();
+  for (const invalid of ['   ', 'x'.repeat(21)]) {
+    form.set('nickname', invalid);
+    await expect(action(null, form)).resolves.toBe('nickname');
+  }
+  expect(query).toHaveBeenCalledTimes(1);
+
+  const valid = '星'.repeat(20);
+  form.set('nickname', ` ${valid} `);
+  form.set('userId', 'untrusted-other-member');
+  await action(null, form);
+  expect(query).toHaveBeenLastCalledWith('update users set nickname = $1 where id = $2', [valid, 'member-1']);
+  expect(revalidatePath).toHaveBeenCalledWith('/lobby');
+  expect(redirect).toHaveBeenCalledWith('/account?saved=1');
 });
