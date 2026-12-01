@@ -44,6 +44,8 @@ import ProjectArea from './board/ProjectArea';
 import MobileSheet from './board/MobileSheet';
 import { ScorePanel } from './board/SidePanels';
 import TurnStrip from './board/TurnStrip';
+import type { CompletedProject } from './board/completedProjects';
+import { createCompletedProjectsClient } from './board/completedProjectsClient';
 import GameHistory, { useGameHistory } from './board/GameHistory';
 import { useIsMobile } from '@/lib/useIsMobile';
 import ProjectCatalogLink from './ProjectCatalogLink';
@@ -87,7 +89,10 @@ function useUpperTrackHeight(
   }, [shellRef, bottomRowRef, isMobile]);
 }
 
-const Board: React.FC<GameContext> = (gameContext) => {
+const Board = ({ gameContext, completedProjects }: {
+  gameContext: GameContext;
+  completedProjects: CompletedProject[];
+}) => {
   const { G, playerID, ctx, matchData } = gameContext;
   const dispatch = useAppDispatch();
   const currentAction = useAppSelector(getCurrentAction);
@@ -317,7 +322,7 @@ const Board: React.FC<GameContext> = (gameContext) => {
           {projectsSection}
         </div>
 
-        <TurnStrip gameContext={gameContext} projectsRef={projectsRef} />
+        <TurnStrip gameContext={gameContext} projectsRef={projectsRef} completedProjects={completedProjects} />
 
         {/* RIGHT — action panel */}
         <div className="board-col board-col--right">
@@ -616,15 +621,16 @@ const Boardgame: React.FC<Props> = ({ isLocal, gameConfig, numPlayers, ...props 
   // Creating a new class from Client() on every render causes React to see a new component
   // type, unmounting and remounting — which resets the game state.
   const BoardgameComponent = React.useMemo(() => {
-    const multiplayer = isLocal ? Local() : SocketIO({ server: GAME_SERVER_URL });
+    const archive = createCompletedProjectsClient(isLocal ? Local() : SocketIO({ server: GAME_SERVER_URL }));
     const resolvedNumPlayers = isLocal ? (numPlayers ?? 4) : numPlayers;
-    // Board expects ClientGameState (after playerView strips decks), but Client() couples
-    // game + board generics to GameState. The cast is safe because boardgame.io always runs
-    // playerView before passing state to the board component.
     return Client({
       game: gameConfig ?? game,
-      board: Board as React.FC<BoardProps<GameState>>,
-      multiplayer,
+      // The board receives playerView output, while the factory is typed from the server game config.
+      board: (props: BoardProps<GameState>) => (
+        <Board gameContext={props as GameContext} completedProjects={archive.entriesFor(props.matchID)} />
+      ),
+      multiplayer: archive.multiplayer,
+      enhancer: archive.enhancer,
       numPlayers: resolvedNumPlayers,
       debug: false,
     });

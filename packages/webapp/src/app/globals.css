@@ -1481,10 +1481,13 @@ div.job-tile,
   align-self: stretch;
   min-height: 0;
 }
+.turn-queue:not(.turn-queue-horizontal) {
+  overflow: hidden;
+}
+.turn-queue:focus-visible { outline: 3px solid var(--teal-deep); outline-offset: 2px; }
 .turn-queue-dot {
   position: absolute;
   left: 50%;
-  bottom: 22px;
   display: grid;
   place-items: center;
   border-radius: 50%;
@@ -2294,3 +2297,64 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   .contribution-row-gain { animation: none; }
 }
 /* ===== end issue 499 ===== */
+
+/* ===== issue 489: completed projects ===== */
+.board-upper > .turn-strip:has(> .completed-projects-btn) {
+  /* Keep the same height cap as the rest of the desktop strip so the bottom
+     row stays in the viewport. The queue scales its dots to the remaining
+     room below EVENT and the completed-projects label. */
+  height: min(500px, calc(var(--board-upper-h, 100dvh) - 32px));
+  max-height: min(500px, calc(var(--board-upper-h, 100dvh) - 32px));
+  min-height: 0;
+}
+@media (max-height: 700px) {
+  /* Tighten chrome only — do not raise the strip above upper-32, or the
+     bottom row overflows a 700px viewport by the same 16px. */
+  .board-upper > .turn-strip:has(> .completed-projects-btn) {
+    gap: 8px;
+    padding-block: 8px;
+  }
+  .board-upper > .turn-strip:has(> .completed-projects-btn) .event-btn {
+    width: 44px;
+    height: 44px;
+  }
+}
+.completed-projects-btn {
+  flex-shrink: 0;
+  width: 72px;
+  margin-top: -6px;
+  padding: 4px 3px;
+  border: 1.5px dashed var(--ink);
+  border-radius: 10px;
+  background: var(--paper-2);
+  color: var(--ink);
+  font-family: var(--font-zh);
+  font-size: 11px;
+  font-weight: 800;
+  line-height: 1.15;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  cursor: pointer;
+}
+.completed-projects-btn small { font-family: var(--font-en); font-size: 8px; font-weight: 600; line-height: 1.2; overflow-wrap: anywhere; text-align: center; }
+.completed-projects-btn:focus-visible { outline: 3px solid var(--teal-deep); outline-offset: 3px; }
+.modal:has(.completed-projects-head) { max-height: calc(100dvh - 48px); overflow: hidden; display: flex; flex-direction: column; }
+.modal:has(.completed-projects-head)[open] { display: flex; }
+.completed-projects-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-shrink: 0; }
+.completed-projects-head h2 { margin: 0; font-size: 20px; }
+.completed-projects-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0 4px 4px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+  overflow-y: auto;
+}
+.completed-projects-list:focus-visible { outline: 3px solid var(--teal-deep); outline-offset: 2px; }
+.completed-projects-list li { display: flex; flex-direction: column; gap: 4px; flex-shrink: 0; }
+.completed-projects-owner { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; }
+.completed-projects-owner i { width: 12px; height: 12px; border-radius: 50%; border: 1.5px solid var(--ink); display: inline-block; }
+/* ===== end issue 489 ===== */

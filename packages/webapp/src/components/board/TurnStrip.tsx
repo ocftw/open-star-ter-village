@@ -3,13 +3,16 @@ import { GameContext } from '@/components/GameContextHelpers';
 import { DoubleChevron, IconButton } from '@/components/design';
 import TurnQueue from './TurnQueue';
 import EventButton from './EventButton';
+import CompletedProjects from './CompletedProjects';
+import type { CompletedProject } from './completedProjects';
 
 // Scroll offsets and layout bounds can round to different CSS pixels.
 const SCROLL_TOLERANCE = 2;
 
-export default function TurnStrip({ gameContext, projectsRef, horizontal = false }: {
+export default function TurnStrip({ gameContext, projectsRef, completedProjects = [], horizontal = false }: {
   gameContext: GameContext;
   projectsRef: React.RefObject<HTMLDivElement>;
+  completedProjects?: CompletedProject[];
   horizontal?: boolean;
 }) {
   const stripRef = React.useRef<HTMLDivElement>(null);
@@ -65,6 +68,7 @@ export default function TurnStrip({ gameContext, projectsRef, horizontal = false
   return (
     <div ref={stripRef} className={`turn-strip${horizontal ? ' turn-strip-horizontal' : ''}`} data-testid="turn-strip">
       <EventButton event={gameContext.G.table.eventSlot} />
+      {!horizontal && <CompletedProjects entries={completedProjects} matchData={gameContext.matchData} />}
       <TurnQueue gameContext={gameContext} horizontal={horizontal} />
       {!horizontal && overflow && (
         <IconButton
