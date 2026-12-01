@@ -67,3 +67,6 @@ export async function openActionPanel(page: Page): Promise<void> {
   if ((await dock.getAttribute('aria-expanded')) !== 'true') await dock.click();
   await expect(dock).toHaveAttribute('aria-expanded', 'true');
 }
+
+/** 結束我的回合: the dock button on mobile (#521, exactly one), the panel footer button on desktop. */
+export const endTurnButton = (page: Page) => page.locator('[data-testid="dock-end-turn"], [data-testid="end-turn"]');

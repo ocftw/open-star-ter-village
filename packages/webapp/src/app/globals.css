@@ -2540,3 +2540,34 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   .m-scroll, .project-area-grid, .hand-row, .market-carousel__row { scroll-behavior: auto; }
 }
 /* ===== end issue 522 ===== */
+
+/* ===== issue 521: mobile action panel ===== */
+/* Sheet above the dock (prototype 86): nonmodal, scrolls inside the available height. */
+.m-dock__sheet {
+  /* Keep header, AP and EVENT visible. START keeps its own :has() cap. */
+  max-height: calc(100dvh - var(--m-top-h, 130px) - var(--m-dock-h) - 8px - env(safe-area-inset-bottom, 0px));
+  overscroll-behavior: contain;
+  border-radius: 20px 20px 0 0;
+  background: var(--paper);
+  padding: 14px 16px 12px;
+  animation: m-sheet-in .18s ease-out;
+}
+.m-dock__sheet:focus { outline: none; }
+.m-dock__sheet h2:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+.m-dock__sheet .gr-action-panel {
+  min-height: 0;
+  padding: 0;
+  background: transparent;
+  box-shadow: none;
+}
+.m-dock__sheet .gr-action-panel__footer--sheet {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--paper-3);
+}
+.m-dock__sheet .gr-action-panel__footer--sheet > .gr-btn { flex: 1 1 100%; }
+@keyframes m-sheet-in { from { transform: translateY(12px); opacity: 0; } to { transform: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .m-dock__sheet { animation: none; }
+}
+/* ===== end issue 521 ===== */

@@ -161,7 +161,19 @@ const Board = ({ gameContext, completedProjects }: {
   }, [contributionMount, isMobile, hasPendingContribution]);
   const shellRef = React.useRef<HTMLDivElement>(null);
   const bottomRowRef = React.useRef<HTMLDivElement>(null);
+  const mobileBoardRef = React.useRef<HTMLDivElement>(null);
   useUpperTrackHeight(shellRef, bottomRowRef, isMobile);
+  React.useLayoutEffect(() => {
+    if (!isMobile) return;
+    const board = mobileBoardRef.current;
+    const top = board?.querySelector<HTMLElement>('.m-top');
+    if (!board || !top) return;
+    const sync = () => board.style.setProperty('--m-top-h', `${top.offsetHeight}px`);
+    sync();
+    const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(sync);
+    ro?.observe(top);
+    return () => ro?.disconnect();
+  }, [isMobile]);
 
   // 斜槓青年 target-position picker: during Recruit, only when the selected
   // job card is the player's live wild card (legacy games: a mismatched card while
@@ -191,8 +203,8 @@ const Board = ({ gameContext, completedProjects }: {
   const hand = playerID !== null && <HandPanel gameContext={gameContext} layout={isMobile ? 'strip' : 'rail'} />;
   const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
   const [dockOpen, setDockOpen] = React.useState(false);
-  React.useEffect(() => setDockOpen(false), [ctx.turn, ctx.currentPlayer]);
-  // Choosing a board action hands the screen back to the cards; 行動 reopens the container (interim, #521 finalizes).
+  React.useEffect(() => setDockOpen(false), [gameContext.matchID, ctx.turn, ctx.currentPlayer, playerID]);
+  // Choosing a board action hands the screen back to the cards; 行動 reopens the container (#521).
   React.useEffect(() => {
     if (currentAction && currentAction !== UserActionMoves.CreateProject && currentAction !== UserActionMoves.EndActionTurn) {
       setDockOpen(false);
@@ -210,6 +222,7 @@ const Board = ({ gameContext, completedProjects }: {
         startHand={isMobile ? hand : undefined}
         startMarket={isMobile ? jobMarket : undefined}
         contributionMount={contributionMount}
+        presentation={isMobile ? 'mobile-sheet' : 'desktop'}
         onContributionSubmit={recordContribution}
         onContributionCancel={closeCapNotice}
       />
@@ -253,13 +266,14 @@ const Board = ({ gameContext, completedProjects }: {
   );
 
   const canAct = actionAreaView === 'context';
-  const sheetOpen = canAct && (dockOpen || startActive);
+  const sheetOpen = canAct && dockOpen;
   const endTurn = () => {
     dispatch(setCurrentAction(UserActionMoves.EndActionTurn));
     setDockOpen(true);
   };
   const layout = isMobile ? (
     <div
+      ref={mobileBoardRef}
       data-game-board
       data-round-start-ready={roundStart.ready}
       className="m-board"
@@ -277,11 +291,11 @@ const Board = ({ gameContext, completedProjects }: {
       <MobileActionDock
         open={sheetOpen}
         disabled={!canAct}
-        actionLocked={startActive}
         onToggleAction={() => {
-          if (startActive) return;
           setDockOpen((open) => !open);
         }}
+        // Folding (toggle or Escape) is presentation only; START picks survive.
+        onClose={() => setDockOpen(false)}
         onEndTurn={endTurn}
         sheet={canAct ? actionArea : null}
       />
