@@ -113,7 +113,13 @@ export default function ContextAction({
   React.useLayoutEffect(() => {
     if (!startActive && wasStarting.current) {
       const startButton = panelRef.current?.querySelector<HTMLButtonElement>('[data-testid="action-createProject"]');
-      if (startButton && !startButton.disabled) startButton.focus();
+      const sheetHeading = presentation === 'mobile-sheet'
+        ? document.getElementById('mobile-action-sheet-heading')
+        : null;
+      if (sheetHeading) {
+        sheetHeading.focus({ preventScroll: true });
+        sheetHeading.scrollIntoView?.({ block: 'nearest' });
+      } else if (startButton && !startButton.disabled) startButton.focus();
       else panelRef.current?.focus();
     }
     wasStarting.current = startActive;
@@ -426,7 +432,9 @@ export default function ContextAction({
 
   const handleCancel = () => {
     if (presentation === 'mobile-sheet') {
-      document.getElementById('mobile-action-sheet-heading')?.focus({ preventScroll: true });
+      const heading = document.getElementById('mobile-action-sheet-heading');
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView?.({ block: 'nearest' });
     }
     dispatch(resetAction());
   };

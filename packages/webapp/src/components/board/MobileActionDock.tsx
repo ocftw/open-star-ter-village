@@ -67,7 +67,10 @@ export default function MobileActionDock({
   const handleEndTurn = () => {
     onEndTurn();
     window.setTimeout(() => {
-      document.querySelector<HTMLElement>(`#${sheetId} [data-testid="ca-confirm"]`)?.focus({ preventScroll: true });
+      const confirm = document.querySelector<HTMLElement>(`#${sheetId} [data-testid="ca-confirm"]`);
+      confirm?.focus({ preventScroll: true });
+      // The capped sheet can leave the prompt below its scrollport.
+      confirm?.scrollIntoView?.({ block: 'nearest' });
     }, 0);
   };
 

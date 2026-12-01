@@ -22,9 +22,12 @@ export default function MobileActionSheet({
   useEffect(() => {
     const el = ref.current;
     if (open && !wasOpen.current && el && !el.contains(document.activeElement)) {
-      const heading = el.querySelector<HTMLElement>('#mobile-action-sheet-heading');
-      const target = heading && !heading.closest('[hidden]') ? heading : el;
+      const visible = (node: HTMLElement | null) => (node && !node.closest('[hidden]') ? node : null);
+      const target = visible(el.querySelector<HTMLElement>('#mobile-action-sheet-heading'))
+        ?? visible(el.querySelector<HTMLElement>('[data-testid="start-project-heading"]'))
+        ?? el;
       target.focus({ preventScroll: true });
+      target.scrollIntoView?.({ block: 'nearest' });
     }
     wasOpen.current = open;
   }, [open]);

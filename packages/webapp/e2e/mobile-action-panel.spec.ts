@@ -190,6 +190,25 @@ test('waiting viewer keeps both dock slots, disabled, with the waiting note in t
   await shot(page, 'mobile-390-waiting-dock');
 });
 
+for (const [width, height] of [[320, 568], [844, 390]] as const) {
+  test(`end-turn confirm is readable inside the capped sheet at ${width}x${height}`, async ({ page }) => {
+    await boot(page, width, height);
+    const sheet = page.getByTestId('mobile-action-sheet');
+    await page.getByTestId('dock-end-turn').click();
+    await expect(sheet.getByTestId('context-action')).toHaveAttribute('data-mode', 'endActionTurn');
+    await expect(confirmButton(page)).toBeFocused();
+    // Measure immediately, before any Playwright click auto-scroll.
+    const inside = await page.evaluate(() => {
+      const box = document.querySelector('[data-testid="mobile-action-sheet"]')!.getBoundingClientRect();
+      const c = document.querySelector('[data-testid="ca-confirm"]')!.getBoundingClientRect();
+      return c.top >= box.top - 0.5 && c.bottom <= box.bottom + 0.5;
+    });
+    expect(inside).toBe(true);
+    await expect(ap(page)).toBeInViewport();
+    await expect(page.getByTestId('event-button')).toBeInViewport();
+  });
+}
+
 test('desktop 1280 keeps the parallel 取消行動 / 結束我的回合 footer and has no dock', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/dev?seed=e2e-2');

@@ -130,13 +130,16 @@ for (const width of [1280, 390]) {
         await expect(page.getByTestId('mobile-action-sheet')).toBeHidden();
         await expect(page.getByTestId('dock-action')).toBeFocused();
         await page.getByTestId('dock-action').click();
+        await expect(page.getByTestId('start-project-heading')).toBeFocused();
         await expect(host.getByTestId('start-clear-job')).toBeVisible();
         await page.getByTestId('ca-cancel').click();
+        await expect(host).toHaveCount(0);
+        await expect(page.getByTestId('mobile-action-sheet-heading')).toBeFocused();
       } else {
         await page.keyboard.press('Escape');
+        await expect(host).toHaveCount(0);
+        await expect(start).toBeFocused();
       }
-      await expect(host).toHaveCount(0);
-      await expect(start).toBeFocused();
       await checkRows(baseHand, baseMarket);
       if (width === 390) {
         // #522: the hand and market are page sections again (never duplicated by the dock container).
