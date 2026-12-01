@@ -1,3 +1,4 @@
+import { useGameMember } from '@/components/members/GameMemberContext';
 import { Client, BoardProps } from 'boardgame.io/react';
 import { SocketIO, Local } from 'boardgame.io/multiplayer'
 import game from '@/game';
@@ -381,6 +382,8 @@ export function GameOverDialog({
     onClose();
   };
 
+  const { nickname } = useGameMember();
+
   const handlePlayAgain = async () => {
     if (!savedCredentials) return;
     setIsRematching(true);
@@ -401,10 +404,10 @@ export function GameOverDialog({
         saveCredentials(promoted);
       } else if (!existingSeat) {
         // Rejoin the same seat (#445 DB-P4); the server keeps seat 0 for the original host.
-        const joined = await joinRoom(
-          nextMatchID, playerName, savedCredentials.playerID,
-          savedCredentials.playerID === '0' ? savedCredentials.credential : undefined,
-        );
+        const rematchProof = savedCredentials.playerID === '0' ? savedCredentials.credential : undefined;
+        const joined = await (nickname
+          ? joinRoom(nextMatchID, playerName, savedCredentials.playerID, rematchProof, true)
+          : joinRoom(nextMatchID, playerName, savedCredentials.playerID, rematchProof));
         saveCredentials(joined);
       }
       router.push(`/game/${nextMatchID}`);

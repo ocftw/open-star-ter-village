@@ -79,6 +79,23 @@ describe('health and switch (DB-A5)', () => {
     expect(await health((await start([counter], { ...MEMBER_ENV, MATCH_PERSISTENCE: 'off' })).url)).toBe('off');
   });
 
+  it('keeps old member authorization in guest play while persistence is off', async () => {
+    const { url, lobby } = await start([counter], { ...MEMBER_ENV, MATCH_PERSISTENCE: 'off' });
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const init = { headers: { Authorization: `Bearer ${token}` } };
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, init);
+    const { playerCredentials } = await lobby.joinMatch('counter', matchID, { playerID: '0', playerName: 'Guest' }, init);
+    const room = `${url}/games/counter/${matchID}`;
+    expect(await (await fetch(`${room}/member-status`)).json()).toEqual({ memberHosted: false, ongoing: true });
+    const response = await fetch(`${room}/seats/0/link`, { ...init, method: 'POST' });
+    expect(response.status).toBe(503);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const guest = connect(url, counter, matchID, '0', playerCredentials);
+    await until(() => Boolean(guest.getState()?.isConnected));
+    guest.moves.bump();
+    await until(() => guest.getState()?.G.n === 1);
+  });
+
   it('reports on with a reachable database, and degraded after mid-run loss while the table keeps playing', async () => {
     const sql = new FakeMatchesSql();
     const { url, lobby } = await start([counter], MEMBER_ENV, sql);
@@ -102,6 +119,27 @@ describe('health and switch (DB-A5)', () => {
     await until(() => sql.rows.get(matchID)?.state_id === 3);
     expect(await health(url)).toBe('on');
   });
+});
+
+it('rejects invalid seat proofs and includes retry headers when link attempts hit the limit', async () => {
+  const { lobby, url } = await start([counter], MEMBER_ENV, new FakeMatchesSql());
+  jest.spyOn(Date, 'now').mockReturnValue(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
+  const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+  const auth = { Authorization: `Bearer ${token}` };
+  const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: auth });
+  const [firstCredential, secondCredential] = await seatTwo(lobby, 'counter', matchID);
+  const endpoint = `${url}/games/counter/${matchID}/seats/1/link`;
+  const proof = (credential: string, headers?: Record<string, string>) => fetch(endpoint, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', ...headers },
+    body: JSON.stringify({ credentials: credential }),
+  });
+
+  expect((await proof(secondCredential)).status).toBe(401);
+  for (let i = 0; i < 10; i++) expect((await proof(firstCredential, auth)).status).toBe(403);
+  const limited = await proof(secondCredential, auth);
+  expect(limited.status).toBe(429);
+  expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
+  expect(limited.headers.get('cache-control')).toBe('no-store');
 });
 
 describe('member host on create (DB-A1, DB-C1)', () => {

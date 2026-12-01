@@ -9,6 +9,9 @@
   --orange: #ef5826;
   --orange-deep: #d83d0a;
   --orange-soft: #fde6dc;
+  /* Text-only ink for orange alerts. Contrast of text on --orange-soft (#fde6dc) at 12-16px (WCAG AA 4.5:1):
+     --orange-deep #d83d0a = 3.82:1 (fails); --orange-ink #b4330a = 5.13:1. */
+  --orange-ink: #b4330a;
   --teal: #1ea6b9;
   --teal-deep: #168293;
   --teal-soft: #d6f0f3;
@@ -126,8 +129,27 @@ button {
 
 .lobby-nav-links {
   display: flex;
-  gap: 24px;
+  gap: 12px 24px;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+
+.lobby-member {
+  position: relative;
+}
+
+.lobby-nickname {
+  overflow-wrap: anywhere;
+}
+
+.lobby-member-notice {
+  color: var(--ink-soft);
+  text-align: end;
+}
+
+.member-notice-compact {
+  display: none;
 }
 
 .catalog-label-compact {
@@ -150,6 +172,15 @@ button {
 
   .catalog-label-compact {
     display: inline;
+  }
+
+  .member-notice-full {
+    display: none;
+  }
+
+  .member-notice-compact {
+    display: inline;
+    white-space: nowrap;
   }
 }
 
@@ -1653,4 +1684,120 @@ div.job-tile,
 /* Dev-only gear (DevToolsWidget) must not cover the open ⋯ header menu. */
 body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-tools-open'] {
   visibility: hidden;
+}
+
+.member-card {
+  width: min(100% - 32px, 480px);
+  margin: 48px auto;
+}
+
+.member-card,
+.member-card-actions,
+.member-nickname-field {
+  display: grid;
+  gap: 16px;
+}
+
+.member-nickname-field {
+  gap: 6px;
+}
+
+.member-nickname-field input {
+  width: 100%;
+  padding: 10px 14px;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  background: white;
+  font: inherit;
+}
+
+.member-nickname-field input[aria-invalid="true"] {
+  border-color: var(--orange-deep);
+  box-shadow: 0 0 0 2px var(--orange-soft);
+}
+
+.member-error {
+  margin: 0;
+  padding: 8px 12px;
+  border: 1.5px solid var(--orange-deep);
+  border-radius: 10px;
+  background: var(--orange-soft);
+  color: var(--orange-ink);
+  font-weight: 600;
+}
+
+/* The whole row is the tap target (>= 44px); the box itself is 24px. */
+.member-opt-in {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
+.member-opt-in input[type="checkbox"] {
+  flex: none;
+  width: 24px;
+  height: 24px;
+  margin: 10px;
+  accent-color: var(--orange-deep);
+}
+
+.lobby-member summary {
+  cursor: pointer;
+  max-width: min(45vw, 180px);
+}
+
+.lobby-member-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 8px);
+  z-index: 3;
+  min-width: 136px;
+  display: grid;
+  gap: 8px;
+  padding: 10px;
+  background: white;
+  border: 1.5px solid var(--ink);
+  border-radius: 10px;
+  box-shadow: 0 2px 0 var(--ink);
+}
+
+.lobby-member-menu a {
+  padding: 4px 8px;
+}
+
+.lobby-join-actions {
+  display: grid;
+  gap: 4px;
+  justify-items: end;
+}
+
+.lobby-join-actions a {
+  font-size: 11px;
+  text-align: end;
+}
+
+.game-member-panel:not(:empty) {
+  padding: 8px 16px;
+  max-width: 760px;
+  margin-inline: auto;
+}
+
+.member-other-seats {
+  padding: 10px;
+  font-size: 14px;
+}
+
+.member-other-seats ul {
+  padding: 0;
+  list-style: none;
+}
+
+.member-other-seats li {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  overflow-wrap: anywhere;
 }

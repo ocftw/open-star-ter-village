@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { jwtVerify } from 'jose';
 
 /**
- * Audience shared by the (future, #452) token issuer and this verifier. A host
+ * Audience shared by the token issuer and this verifier. A host
  * token without exactly this `aud` is invalid.
  */
 export const HOST_TOKEN_AUDIENCE = 'open-star-ter-village:game-server';
@@ -72,6 +72,7 @@ export function currentHostUserId(): string | undefined {
 
 const CREATE_PATH = /^\/games\/[^/]+\/create\/?$/;
 const JOIN_PATH = /^\/games\/[^/]+\/[^/]+\/join\/?$/;
+const LINK_PATH = /^\/games\/[^/]+\/[^/]+\/seats\/[^/]+\/link\/?$/;
 const PLAY_AGAIN_PATH = /^\/games\/[^/]+\/[^/]+\/playAgain\/?$/;
 
 interface IdentityCtx {
@@ -90,7 +91,8 @@ interface IdentityCtx {
 export function hostIdentityMiddleware(secret: Uint8Array | undefined) {
   return async (ctx: IdentityCtx, next: () => Promise<unknown>) => {
     const isCreate = CREATE_PATH.test(ctx.path);
-    if (ctx.method !== 'POST' || !(isCreate || JOIN_PATH.test(ctx.path) || PLAY_AGAIN_PATH.test(ctx.path))) {
+    const isLink = LINK_PATH.test(ctx.path);
+    if (ctx.method !== 'POST' || !(isCreate || isLink || JOIN_PATH.test(ctx.path) || PLAY_AGAIN_PATH.test(ctx.path))) {
       return next();
     }
     const token = /^Bearer ([^\s]+)$/i.exec(ctx.get('authorization') ?? '')?.[1];
@@ -98,9 +100,12 @@ export function hostIdentityMiddleware(secret: Uint8Array | undefined) {
     if (secret && token) {
       const result = await verifyHostToken(token, secret);
       if ('userId' in result) userId = result.userId;
-      else console.warn('Host token rejected; continuing as guest host', { reason: result.rejected });
+      else if (!isLink) console.warn('Host token rejected; continuing as guest host', { reason: result.rejected });
     }
-    if (isCreate && !userId) console.warn('Match created without a verified member host');
+    if (isCreate) {
+      if (userId) console.info('Match create verified a member host');
+      else console.warn('Match created without a verified member host');
+    }
     return hostIdentity.run({ userId }, next);
   };
 }
