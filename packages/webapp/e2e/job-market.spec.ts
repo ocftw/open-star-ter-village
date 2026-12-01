@@ -13,7 +13,7 @@ function luminance(rgb: number[]) {
 }
 const parse = (css: string) => (css.match(/[\d.]+/g) ?? []).slice(0, 3).map(Number);
 
-for (const [width, height, slot] of [[1280, 832, 124], [390, 844, 96]] as const) {
+for (const [width, height, slot] of [[1280, 832, 124], [390, 844, 88]] as const) {
   test.describe(`job market at ${width}x${height}`, () => {
     test.use({ viewport: { width, height } });
 
@@ -46,6 +46,12 @@ for (const [width, height, slot] of [[1280, 832, 124], [390, 844, 96]] as const)
 
       const prev = page.getByTestId('job-market-prev');
       const next = page.getByTestId('job-market-next');
+      if (width === 390) {
+        // #522: mobile swipes; no « » buttons or fades.
+        await expect(next).toHaveCount(0);
+        await expect(prev).toHaveCount(0);
+        return;
+      }
       await expect(next).toBeVisible();
       await expect(prev).toHaveCount(0);
       await expect(next).toHaveAttribute('aria-label', '人力市場往右');
@@ -71,6 +77,7 @@ for (const [width, height, slot] of [[1280, 832, 124], [390, 844, 96]] as const)
     });
 
     test('reduced motion jumps immediately', async ({ page }) => {
+      test.skip(width === 390, 'mobile has no paging buttons (#522)');
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.getByTestId('job-market-next').click();
       // No smooth scrolling: the very next frame already holds the final position.

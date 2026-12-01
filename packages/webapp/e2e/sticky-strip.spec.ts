@@ -79,3 +79,26 @@ for (const width of [320, 390]) {
     });
   }
 }
+
+// #522: on mobile the brand header and the chips/AP/EVENT strip stick together and the dock stays fixed.
+for (const [width, height] of [[390, 844], [420, 1170]] as const) {
+  test(`mobile header, strip and dock stay put while the page scrolls at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 480 }); // short enough that the page scrolls
+    await page.goto('/dev?seed=e2e-2');
+    await dismissRoundStartOverlay(page);
+    await expect(page.getByTestId('mobile-dock')).toBeVisible({ timeout: 20000 });
+    await page.mouse.move(width / 2, 300);
+    await page.mouse.wheel(0, 700);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(30);
+    await settle(page);
+    const header = (await page.getByTestId('app-header').boundingBox())!;
+    const strip = (await page.getByTestId('turn-strip').boundingBox())!;
+    const dock = (await page.getByTestId('mobile-dock').boundingBox())!;
+    expect(Math.abs(header.y)).toBeLessThanOrEqual(1);
+    expect(Math.abs(strip.y - (header.y + header.height))).toBeLessThanOrEqual(1.5);
+    expect(Math.abs(dock.y + dock.height - 480)).toBeLessThanOrEqual(1);
+    await expect(page.getByTestId('turn-ap')).toBeInViewport();
+    await expect(page.getByTestId('event-button')).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+}

@@ -36,10 +36,12 @@ export default function JobMarket({
   gameContext,
   idle,
   discardActive,
+  mobile = false,
 }: {
   gameContext: GameContext;
   idle: boolean;
   discardActive: boolean;
+  mobile?: boolean;
 }) {
   const { G, ctx, playerID, matchData } = gameContext;
   const dispatch = useAppDispatch();
@@ -281,7 +283,7 @@ export default function JobMarket({
       >
         已更換成新人力
       </Toast>
-      <MarketCarousel label="人力市場" resetKey={currentAction}>
+      <MarketCarousel label="人力市場" resetKey={currentAction} plain={mobile}>
         {rows}
       </MarketCarousel>
     </section>

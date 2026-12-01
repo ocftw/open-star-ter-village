@@ -14,6 +14,25 @@ jest.mock('@/game/store/slice/rule', () => ({
 
 const slot = (id: string, owner: string, occupied = true) => ({ id, owner, card: occupied ? { name: id } : undefined });
 
+function setMobile(matches: boolean) {
+  Object.defineProperty(window, 'matchMedia', {
+    writable: true,
+    value: (query: string) => ({
+      matches: query.includes('max-width: 899px') ? matches : false,
+      media: query,
+      onchange: null,
+      addEventListener() {},
+      removeEventListener() {},
+      addListener() {},
+      removeListener() {},
+      dispatchEvent() { return false; },
+    }),
+  });
+}
+
+beforeEach(() => setMobile(false));
+
+
 function renderArea(board: ReturnType<typeof slot>[], playerID: string | null) {
   const ctx = { G: { rules: {}, table: { projectBoard: board } }, playerID } as unknown as GameContext;
   const ref = React.createRef<HTMLDivElement>();
@@ -53,4 +72,22 @@ it('observers have no 你的專案 and carry the hint under 他人的專案', ()
   const others = within(screen.getByTestId('projects-others'));
   expect(others.getByTestId('p0')).toBeTruthy();
   expect(others.getByTestId('project-capacity')).toBeTruthy();
+});
+
+it('gives mobile project rows a named keyboard focus target (ML-A2)', () => {
+  setMobile(true);
+  renderArea(pad([slot('p0', '0'), slot('p1', '1')]), '0');
+  const grids = screen.getAllByTestId('project-area-grid');
+  expect(grids).toHaveLength(2);
+  expect(grids[0].getAttribute('tabindex')).toBe('0');
+  expect(grids[0].getAttribute('aria-label')).toBe('你的專案');
+  expect(grids[1].getAttribute('tabindex')).toBe('0');
+  expect(grids[1].getAttribute('aria-label')).toBe('他人的專案');
+});
+
+it('does not add a keyboard scroll target on desktop project grids', () => {
+  renderArea(pad([slot('p0', '0'), slot('p1', '1')]), '0');
+  const grids = screen.getAllByTestId('project-area-grid');
+  expect(grids[0].hasAttribute('tabindex')).toBe(false);
+  expect(grids[0].hasAttribute('aria-label')).toBe(false);
 });
