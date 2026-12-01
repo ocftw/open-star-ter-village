@@ -12,6 +12,25 @@ const dotOffset = (index: number, horizontal: boolean) => {
   return horizontal ? 42 + (index - 1) * 18 : 74 + (index - 1) * 26;
 };
 
+// Pack the vertical stack into the measured queue box (0 = unmeasured, no packing).
+// Roomy: unscaled. Short: keep the 64px current and compress upcoming steps.
+// Very short: scale the dots into the space left after the unscaled name line.
+const MIN_STEP = 4;
+function packVertical(avail: number, last: number) {
+  const unscaled = { scale: 1, step: 26 };
+  if (avail <= 0 || last < 1) return unscaled;
+  const full = NAME_SPACE + dotOffset(last, false) + dotSize(last, false);
+  if (avail >= full) return unscaled;
+  const room = avail - NAME_SPACE;
+  const base = dotOffset(1, false) + dotSize(1, false);
+  const gaps = Math.max(last - 1, 1);
+  if (room >= base + MIN_STEP * gaps) {
+    return { scale: 1, step: Math.min(26, (room - base) / gaps) };
+  }
+  const stack = dotOffset(last, false) + dotSize(last, false);
+  return { scale: Math.max(room, 1) / stack, step: 26 };
+}
+
 export default function TurnQueue({ gameContext, horizontal = false }: {
   gameContext: GameContext;
   horizontal?: boolean;
@@ -32,34 +51,36 @@ export default function TurnQueue({ gameContext, horizontal = false }: {
     return () => window.clearTimeout(timeout);
   }, [ctx.turn, current]);
 
+  const frameRef = React.useRef<HTMLDivElement>(null);
+  const [avail, setAvail] = React.useState(0);
+  const hasFrame = Boolean(current);
+  React.useLayoutEffect(() => {
+    if (horizontal || !hasFrame) return;
+    const el = frameRef.current;
+    if (!el) return;
+    const measure = () => setAvail(el.clientHeight);
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(el);
+    return () => observer?.disconnect();
+  }, [horizontal, hasFrame]);
+
   if (!current) return null;
   const name = (id: string) => getPlayerName(matchData, id);
   const last = queue.length - 1;
-  const contentHeight = NAME_SPACE + dotOffset(last, false) + dotSize(last, false);
-  const frameRef = React.useRef<HTMLDivElement>(null);
-  const [scale, setScale] = React.useState(1);
-  React.useLayoutEffect(() => {
-    if (horizontal) return;
-    const el = frameRef.current;
-    if (!el) return;
-    const fit = () => {
-      // Scale only on short desktops (e.g. 1280×560). Taller viewports keep the
-      // 64px current badge that game-flow Scenario 7 asserts, even if the
-      // capped strip leaves the queue a few pixels short of 260px.
-      const avail = el.clientHeight;
-      const short = window.innerHeight > 0 && window.innerHeight <= 600;
-      setScale(short && avail > 0 && contentHeight > avail ? avail / contentHeight : 1);
-    };
-    fit();
-    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
-    observer?.observe(el);
-    return () => observer?.disconnect();
-  }, [contentHeight, horizontal]);
-  const pack = horizontal ? 1 : scale;
-  const nameSpace = NAME_SPACE * pack;
+  const layout = horizontal ? undefined : packVertical(avail, last);
+  const sizeOf = (index: number) => layout
+    ? (index === 0 ? 64 : 34) * layout.scale
+    : dotSize(index, horizontal);
+  const offsetOf = (index: number) => {
+    if (!layout) return dotOffset(index, horizontal);
+    if (index === 0) return 0;
+    return (74 + (index - 1) * layout.step) * layout.scale;
+  };
+  const nameSpace = NAME_SPACE;
   const dot = (id: string, index: number, exiting = false) => {
-    const size = dotSize(index, horizontal) * pack;
-    const offset = dotOffset(index, horizontal) * pack;
+    const size = sizeOf(index);
+    const offset = offsetOf(index);
     return (
       <span
         key={exiting ? 'exit' : ctx.turn + index}
