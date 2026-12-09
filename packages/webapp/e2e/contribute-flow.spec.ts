@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
-import { confirmButton, dismissRoundStartOverlay, selectDevPerspective, type DevPerspective, openActionPanel } from './devTools';
+import { confirmButton, endTurnButton, dismissRoundStartOverlay, selectDevPerspective, type DevPerspective, openActionPanel } from './devTools';
 
 const setups = [
   ['player1', '37hg6q', '6tgd3p'],  // Round 1: Alice starts 國民法官 with 公務人員.
@@ -32,7 +32,7 @@ async function prepareBoard(page: Page) {
     await confirmButton(page).click();
     await expect(project(page, index)).toBeVisible();
     await openActionPanel(page);
-    await page.getByTestId('end-turn').click();
+    await endTurnButton(page).click();
     await confirmButton(page).click();
     await expect(panel(page)).toHaveCount(0);
   }
@@ -40,7 +40,7 @@ async function prepareBoard(page: Page) {
   await selectDevPerspective(page, 'player1');
   await dismissRoundStartOverlay(page);
   await expect(panel(page)).toHaveAttribute('data-mode', 'idle');
-  await expect(page.getByTestId('ap-dots')).toHaveAttribute('data-ap', '4');
+  await expect(page.locator('[data-testid="ap-dots"], [data-testid="turn-ap"]')).toHaveAttribute('data-ap', '4');
 }
 
 async function expectBudget(page: Page, total: number, max: number) {
@@ -149,7 +149,7 @@ for (const width of [1280, 390]) {
     await expect(bar(page)).toHaveCount(0);
     await expect(plusLow).toBeEnabled();
     await expect(panel(page)).toHaveAttribute('data-mode', 'contributeOwnedProjects');
-    await expect(page.getByTestId('ap-dots')).toHaveAttribute('data-ap', '4');
+    await expect(page.locator('[data-testid="ap-dots"], [data-testid="turn-ap"]')).toHaveAttribute('data-ap', '4');
     await capture('cancelled');
 
     await plusLow.click();
@@ -179,14 +179,14 @@ for (const width of [1280, 390]) {
     await expect(panel(page)).toHaveAttribute('data-mode', 'idle');
     await expect(bar(page)).toHaveCount(0);
     await expect(faded).toHaveCount(0);
-    await expect(page.getByTestId('ap-dots')).toHaveAttribute('data-ap', '4');
+    await expect(page.locator('[data-testid="ap-dots"], [data-testid="turn-ap"]')).toHaveAttribute('data-ap', '4');
 
     await openActionPanel(page);
     await page.getByTestId('action-contributeOwnedProjects').click();
     await plusLow.click();
     await plusHigh.click();
     await confirmButton(page).click();
-    await expect(page.getByTestId('ap-dots')).toHaveAttribute('data-ap', '3');
+    await expect(page.locator('[data-testid="ap-dots"], [data-testid="turn-ap"]')).toHaveAttribute('data-ap', '3');
     await expect(project(page, 0).getByRole('img', { name: 'Alice 貢獻 2' })).toBeVisible();
     await expect(project(page, 3).getByRole('img', { name: 'Alice 貢獻 2' })).toBeVisible();
     await expect(project(page, 3).getByTestId('contribution-gain')).toHaveText('+1');
@@ -199,7 +199,7 @@ for (const width of [1280, 390]) {
     await project(page, 2).getByRole('button', { name: /選擇專案/ }).click();
     await openActionPanel(page);
     await confirmButton(page).click();
-    await expect(page.getByTestId('ap-dots')).toHaveAttribute('data-ap', '2');
+    await expect(page.locator('[data-testid="ap-dots"], [data-testid="turn-ap"]')).toHaveAttribute('data-ap', '2');
     await openActionPanel(page);
     await page.getByTestId('action-contributeJoinedProjects').click();
     const joined = project(page, 2);
@@ -215,7 +215,7 @@ for (const width of [1280, 390]) {
     await expect(plusJoined).toBeDisabled();
     await capture('joined-pending');
     await confirmButton(page).click();
-    await expect(page.getByTestId('ap-dots')).toHaveAttribute('data-ap', '1');
+    await expect(page.locator('[data-testid="ap-dots"], [data-testid="turn-ap"]')).toHaveAttribute('data-ap', '1');
     await expect(joined.getByRole('img', { name: 'Alice 貢獻 7' })).toBeVisible();
     await expect(joined.getByTestId('contribution-gain')).toHaveText('+5');
     await expect(bar(page)).toHaveCount(0);
