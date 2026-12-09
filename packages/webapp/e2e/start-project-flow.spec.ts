@@ -1,5 +1,5 @@
 import { test, expect, type Locator } from '@playwright/test';
-import { dismissRoundStartOverlay } from './devTools';
+import { dismissRoundStartOverlay, openActionPanel } from './devTools';
 import { openWildMatch } from './slashWildMatch';
 
 const handSelector = '[data-testid^="hand-card-"]';
@@ -50,6 +50,7 @@ for (const width of [1280, 390]) {
       const start = page.getByTestId('action-createProject');
       const host = page.getByTestId('start-project-flow');
       const confirm = page.getByTestId('ca-confirm');
+      await openActionPanel(page);
       await start.click();
       await expect(page.getByTestId('start-project-heading')).toBeFocused();
       await expect(host).toContainText('COST 2');
@@ -123,13 +124,27 @@ for (const width of [1280, 390]) {
       await checkRows(baseHand, baseMarket);
 
       await page.getByTestId(job.id).click();
-      await page.keyboard.press('Escape');
-      await expect(host).toHaveCount(0);
-      await expect(start).toBeFocused();
+      if (width === 390) {
+        // MA-A3: Escape folds the sheet and keeps START picks; cancel is explicit.
+        await page.keyboard.press('Escape');
+        await expect(page.getByTestId('mobile-action-sheet')).toBeHidden();
+        await expect(page.getByTestId('dock-action')).toBeFocused();
+        await page.getByTestId('dock-action').click();
+        await expect(page.getByTestId('start-project-heading')).toBeFocused();
+        await expect(host.getByTestId('start-clear-job')).toBeVisible();
+        await page.getByTestId('ca-cancel').click();
+        await expect(host).toHaveCount(0);
+        await expect(page.getByTestId('mobile-action-sheet-heading')).toBeFocused();
+      } else {
+        await page.keyboard.press('Escape');
+        await expect(host).toHaveCount(0);
+        await expect(start).toBeFocused();
+      }
       await checkRows(baseHand, baseMarket);
       if (width === 390) {
-        await expect(page.getByTestId('mobile-sheet').getByTestId('hand-panel')).toBeHidden();
-        await expect(page.getByTestId('mobile-sheet').getByTestId('job-market')).toHaveCount(0);
+        // #522: the hand and market are page sections again (never duplicated by the dock container).
+        await expect(page.getByTestId('hand-panel')).toHaveCount(1);
+        await expect(page.getByTestId('job-market')).toHaveCount(1);
       }
 
       await start.click();
@@ -144,8 +159,13 @@ for (const width of [1280, 390]) {
       expect(afterMarket).not.toContain(job.id);
       expect(afterMarket.filter((id) => baseMarket.includes(id!))).toEqual(baseMarket.filter((id) => id !== job.id));
       expect(afterMarket).toHaveLength(baseMarket.length);
-      await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-actions', '2');
-      await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '2');
+      if (width === 390) {
+        // #522: no ranking panel on mobile; the strip's AP meter shows Alice's balance.
+        await expect(page.getByTestId('turn-ap')).toHaveAttribute('data-ap', '2');
+      } else {
+        await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-actions', '2');
+        await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '2');
+      }
     });
   });
 }
@@ -173,6 +193,7 @@ test('START sorts the real wild tile after matches and commits the chosen profes
   const matches = ordinary.filter(({ name }) => project.requirements.includes(name));
   const mismatches = ordinary.filter(({ name }) => !project.requirements.includes(name));
 
+  await openActionPanel(page);
   await page.getByTestId('action-createProject').click();
   await page.getByTestId(project.id).click();
   expect(await ids(market.locator(marketSelector))).toEqual([

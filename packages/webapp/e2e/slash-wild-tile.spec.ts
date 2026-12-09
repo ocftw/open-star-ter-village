@@ -38,7 +38,7 @@ for (const [width, height] of [[1280, 832], [390, 844]] as const) {
       });
       const gapDifference = (inner: { left: number; right: number }, outer: { left: number; right: number }) =>
         Math.abs((inner.left - outer.left) - (outer.right - inner.right));
-      expect(layout.slotWidth).toBe(width === 1280 ? 124 : 96);
+      expect(layout.slotWidth).toBe(width === 1280 ? 124 : 88);
       expect(layout.tile.width).toBe(layout.slotWidth);
       expect(Math.abs(layout.face.width - 88)).toBeLessThanOrEqual(0.5);
       expect(gapDifference(layout.face, layout.tile)).toBeLessThanOrEqual(1);

@@ -4,7 +4,7 @@
  * real geometry; a MutationObserver watches the market for the whole run.
  */
 import { test, expect, type Page } from '@playwright/test';
-import { dismissRoundStartOverlay } from './devTools';
+import { dismissRoundStartOverlay, openActionPanel } from './devTools';
 import { openWildMatch } from './slashWildMatch';
 
 type LogEntry = { t: number; kind: string; id: string; phase: string | null; confirmed: boolean };
@@ -43,7 +43,11 @@ const rowIds = (page: Page) =>
   page.getByTestId('job-market-row').locator('.job-tile-wrap, .job-slot-empty').evaluateAll((els) =>
     els.map((e) => (e as HTMLElement).dataset.jobId ?? 'EMPTY'));
 const cardIds = (page: Page) => rowIds(page).then((ids) => ids.filter((id) => id !== 'EMPTY'));
-const ap = async (page: Page) => Number(await page.getByTestId('ranking-row-Alice').getAttribute('data-actions'));
+// Mobile (#522) has no ranking panel: Alice is the current player, so the strip's AP meter is her balance.
+const ap = async (page: Page) => Number(await (
+  (await page.getByTestId('turn-ap').count())
+    ? page.getByTestId('turn-ap').getAttribute('data-ap')
+    : page.getByTestId('ranking-row-Alice').getAttribute('data-actions')));
 
 for (const [width, height] of [[1280, 832], [390, 844]] as const) {
   test.describe(`refill flow at ${width}x${height}`, () => {
@@ -63,6 +67,7 @@ for (const [width, height] of [[1280, 832], [390, 844]] as const) {
       await expect(actions.getByTestId('ca-confirm')).toBeDisabled();
       await expect(actions.getByTestId('refill-cancel')).toBeEnabled();
       await expect(page.getByTestId('refill-jobs')).toBeDisabled();
+      await openActionPanel(page);
       await expect(page.getByTestId('ca-cancel')).toBeVisible();
       expect((await page.locator('.job-remove').count())).toBe(8);
       const box = await page.locator('.job-remove').first().boundingBox();
@@ -82,6 +87,7 @@ for (const [width, height] of [[1280, 832], [390, 844]] as const) {
         await expect(page.locator('[data-visual-state="ghost"]')).toHaveCount(2);
         await expect(page.getByTestId('job-market-count')).toHaveText('JOB MARKET · 8 CARDS');
         await expect(page.getByTestId('ca-confirm')).toBeEnabled();
+        if (cancel === 'ca-cancel') await openActionPanel(page);
         await page.getByTestId(cancel).click();
         await expect(page.locator('[data-visual-state="ghost"]')).toHaveCount(0);
         await expect(page.getByTestId('refill-jobs')).toBeEnabled();
@@ -121,7 +127,7 @@ for (const [width, height] of [[1280, 832], [390, 844]] as const) {
       // Exactly one move: AP drops once and the score gains once.
       await expect.poll(() => ap(page), { timeout: 10_000 }).toBe(startAp - 1);
       await expect(page.getByTestId('score-popup')).toHaveText('影響力+1');
-      await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '1');
+      if (width === 1280) await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '1');
       await expect(page.getByText('已更換成新人力')).toBeVisible({ timeout: 10_000 });
 
       const survivors = before.filter((id) => !removed.includes(id));
@@ -214,6 +220,7 @@ test('refill deals only real cards while 斜槓青年 stays first until the turn
   expect(entries.filter((entry) => entry.kind === 'new-card').map(({ id }) => id))
     .toEqual(final.slice(7).map((id) => `job-card-${id}`));
 
+  await openActionPanel(page);
   await page.getByTestId('end-turn').click();
   await page.getByTestId('ca-confirm').click();
   await expect(wild).toHaveCount(0);

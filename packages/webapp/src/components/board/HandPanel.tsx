@@ -60,7 +60,12 @@ export default function HandPanel({
         <span className="en-cap hand-panel__en">YOUR HAND</span>
       </div>
       {hand.length > 0 && (
-        <div className="hand-row">
+        <div
+          className="hand-row"
+          data-testid="hand-row"
+          tabIndex={strip ? 0 : undefined}
+          aria-label={strip ? '你的手牌' : undefined}
+        >
           {hand.map(({ card, tier }) => (
             <div key={card.id} data-start-id={card.id} className="hand-row__item">
               <ProjectCardFace

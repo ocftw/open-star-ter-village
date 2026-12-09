@@ -119,6 +119,49 @@ it('starts actions from the panel rather than idle cards in the real board', asy
   expect(panel.getAttribute('data-mode')).toBe('idle');
 });
 
+it('announces a reached cap for 2000ms and shows gain after the actual Local move', async () => {
+  const board = (
+    <StoreProvider>
+      <Boardgame isLocal matchID="contribution-feedback" playerID="0" numPlayers={2} gameConfig={actionFirstGame} />
+    </StoreProvider>
+  );
+  const view = render(board);
+  await screen.findByTestId('context-action');
+  jest.useFakeTimers();
+  try {
+    fireEvent.click(screen.getByTestId('action-contributeOwnedProjects'));
+    const plus = screen.getByTestId('contribution-increment') as HTMLButtonElement;
+    const minus = screen.getByTestId('contribution-decrement');
+    for (let i = 0; i < 4; i++) fireEvent.click(plus);
+    expect(plus.disabled).toBe(true);
+    expect(screen.getAllByTestId('contribution-cap-notice')).toHaveLength(1);
+
+    act(() => jest.advanceTimersByTime(1500));
+    fireEvent.click(minus);
+    act(() => jest.advanceTimersByTime(499));
+    expect(screen.getByTestId('contribution-cap-notice')).toBeTruthy();
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.queryByTestId('contribution-cap-notice')).toBeNull();
+
+    fireEvent.click(plus);
+    expect(screen.getByTestId('contribution-cap-notice')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('contribution-cancel-pending'));
+    expect(screen.queryByTestId('contribution-cap-notice')).toBeNull();
+    expect(screen.getByTestId('context-action').getAttribute('data-mode')).toBe('contributeOwnedProjects');
+
+    act(() => jest.advanceTimersByTime(2000));
+    fireEvent.click(plus);
+    expect(screen.queryByTestId('contribution-gain')).toBeNull();
+    await act(async () => fireEvent.click(screen.getByTestId('ca-confirm')));
+    expect(screen.getByTestId('contribution-gain').textContent).toBe('+1');
+    expect(screen.getByTestId('ap-dots').getAttribute('data-ap')).toBe('3');
+    expect(screen.queryByTestId('contribution-confirm-bar')).toBeNull();
+  } finally {
+    view.unmount();
+    jest.useRealTimers();
+  }
+});
+
 it('clears action and interaction flags when the board swaps from desktop to mobile', async () => {
   const store = makeStore();
   render(
@@ -127,7 +170,7 @@ it('clears action and interaction flags when the board swaps from desktop to mob
     </Provider>,
   );
   const desktopPanel = await screen.findByTestId('context-action');
-  expect(screen.queryByTestId('mobile-sheet')).toBeNull();
+  expect(screen.queryByTestId('mobile-dock')).toBeNull();
   fireEvent.click(within(desktopPanel).getByTestId('action-createProject'));
   expect(store.getState().actionSteps.currentAction).toBe(UserActionMoves.CreateProject);
   expect(store.getState().actionSteps.interactiveState.handProjectCards).toBe(true);
@@ -141,7 +184,7 @@ it('clears action and interaction flags when the board swaps from desktop to mob
     }));
   });
 
-  const mobileSheet = await screen.findByTestId('mobile-sheet');
+  const mobileSheet = await screen.findByTestId('mobile-action-sheet');
   const mobilePanel = within(mobileSheet).getByTestId('context-action');
   expect(mobilePanel).not.toBe(desktopPanel);
   expect(mobilePanel.getAttribute('data-mode')).toBe('idle');
@@ -153,4 +196,46 @@ it('clears action and interaction flags when the board swaps from desktop to mob
     ownedContribution: false,
     joinedContribution: false,
   });
+});
+
+it('keeps a completed project when the same board crosses the mobile breakpoint', async () => {
+  const settledCard = { ...card, id: 'breakpoint-project', name: '已完成的公開專案', requirements: { 工程師: 1 } };
+  const archiveGame: typeof game = {
+    ...actionFirstGame,
+    setup: (context) => {
+      const G = actionFirstGame.setup!(context);
+      const project = G.table.projectBoard.find((slot) => slot.card?.id === 'action-first-board')!;
+      project.card = settledCard;
+      return G;
+    },
+  };
+  render(
+    <StoreProvider>
+      <Boardgame isLocal matchID="archive-breakpoint" playerID="0" numPlayers={2} gameConfig={archiveGame} />
+    </StoreProvider>,
+  );
+  await screen.findByTestId('end-turn');
+  const event = screen.queryByTestId('round-start-overlay');
+  if (event) fireEvent.click(within(event).getByRole('button', { name: '知道了' }));
+  expect(screen.getByTestId('project-slot-0').textContent).toContain(settledCard.name);
+  fireEvent.click(screen.getByTestId('end-turn'));
+  fireEvent.click(screen.getByTestId('ca-confirm'));
+  const openArchive = () => fireEvent.click(screen.getByTestId('completed-projects-button'));
+  const setMobile = (matches: boolean) => act(() => {
+    Object.assign(mobileMediaQuery, { matches });
+    mobileMediaQuery.dispatchEvent(Object.assign(new Event('change'), { matches, media: mobileMediaQuery.media }));
+  });
+
+  await waitFor(() => expect(screen.queryByTestId('project-slot-0')).toBeNull());
+  openArchive();
+  expect(screen.getByTestId('completed-project').textContent).toContain(settledCard.name);
+  setMobile(true);
+  expect(screen.getByTestId('mobile-scroll')).toBeTruthy();
+  expect(screen.queryByTestId('completed-projects-button')).toBeNull();
+  expect(screen.queryByTestId('completed-projects-dialog')).toBeNull();
+  expect(screen.queryByTestId('completed-projects-list')).toBeNull();
+  expect(document.querySelector('[data-completed-flight]')).toBeNull();
+  setMobile(false);
+  openArchive();
+  expect(screen.getByTestId('completed-project').getAttribute('data-card-id')).toBe(settledCard.id);
 });
