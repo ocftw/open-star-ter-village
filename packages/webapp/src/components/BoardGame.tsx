@@ -17,37 +17,85 @@ import {
   getAssignedJobName,
   getCurrentAction,
   resetAction,
+  setCurrentAction,
   setAssignedJobName,
 } from '@/lib/reducers/actionStepSlice';
 import { getSelectedJobSlots } from '@/lib/reducers/jobSlotSlice';
 import { getSelectedProjectSlots } from '@/lib/reducers/projectSlotSlice';
+import { getContributions } from '@/lib/reducers/contributionSlice';
+import { getTotalContributionValue } from '@/game/core/ContributionAction';
 import { JobSlotsSelector } from '@/game/store/slice/jobSlots';
 import { isLiveSlashWildJobCard, isSlashWildJobCard, requiresAssignedJobName } from '@/game/core/slashWildJob';
+import { RuleSelector } from '@/game/store/slice/rule';
 import { ProfessionPicker, getEligibleTargetJobNames } from './board/professionPicker';
-import { Modal, PLAYER_COLORS, StickerButton } from '@/components/design';
+import { Modal, PLAYER_COLORS, StickerButton, Toast } from '@/components/design';
 import { ScoreBoardSelector } from '@/game/store/slice/scoreBoard';
 import { getPlayerName } from './playerNameMap';
 import GameHeader from './board/GameHeader';
 import HandPanel from './board/HandPanel';
 import JobMarket from './board/JobMarket';
 import ContextAction from './board/ContextAction';
+import { StartProjectContext, useStartProject } from './board/useStartProject';
+import { RefillFlowProvider } from './board/RefillFlow';
 import DiscardPanel from './board/DiscardPanel';
 import WaitingForPlayerAlert from './board/WaitingForPlayerAlert';
 import GameOverNote from './board/GameOverNote';
 import { isFourFreedomsDiscardPending } from './board/fourFreedomsDiscard';
 import { getActionAreaView } from './board/actionAreaView';
 import ProjectArea from './board/ProjectArea';
-import MobileSheet from './board/MobileSheet';
+import MobileActionDock from './board/MobileActionDock';
 import { ScorePanel } from './board/SidePanels';
 import TurnStrip from './board/TurnStrip';
+import type { CompletedProject } from './board/completedProjects';
+import { createCompletedProjectsClient } from './board/completedProjectsClient';
 import GameHistory, { useGameHistory } from './board/GameHistory';
 import { useIsMobile } from '@/lib/useIsMobile';
 import ProjectCatalogLink from './ProjectCatalogLink';
 import RoundStartOverlay from './board/RoundStartOverlay';
 import { useRoundStartOverlay } from './board/useRoundStartOverlay';
+import { isContributionAction, useContributionFeedback } from './board/useContributionFeedback';
 import { MovePendingIndicator, useMovePending } from './board/useMovePending';
 
-const Board: React.FC<GameContext> = (boardProps) => {
+/**
+ * Desktop height budget: the upper grid gets whatever the viewport leaves after
+ * the sticky header and the bottom row's real border-box height, so the hand
+ * and market stay on screen while only the projects scroller scrolls. Published
+ * as --board-upper-h and re-measured on resize, font load and content changes.
+ */
+function useUpperTrackHeight(
+  shellRef: React.RefObject<HTMLDivElement>,
+  bottomRowRef: React.RefObject<HTMLDivElement>,
+  isMobile: boolean,
+) {
+  React.useLayoutEffect(() => {
+    const shell = shellRef.current;
+    const bottom = bottomRowRef.current;
+    if (isMobile || !shell || !bottom) return;
+    const header = shell.querySelector('[data-testid="app-header"]');
+    const measure = () => {
+      const headerHeight = header?.getBoundingClientRect().height ?? 72;
+      const upper = window.innerHeight - headerHeight - bottom.getBoundingClientRect().height;
+      shell.style.setProperty('--board-header-h', `${headerHeight}px`);
+      shell.style.setProperty('--board-upper-h', `${Math.max(240, Math.floor(upper))}px`);
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(bottom);
+    Array.from(bottom.children).forEach((child) => observer?.observe(child));
+    if (header) observer?.observe(header);
+    window.addEventListener('resize', measure);
+    void document.fonts?.ready.then(measure);
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [shellRef, bottomRowRef, isMobile]);
+}
+
+const Board = ({ gameContext: boardProps, completedProjects }: {
+  gameContext: GameContext;
+  completedProjects: CompletedProject[];
+}) => {
   const { gameContext, movePending } = useMovePending(boardProps);
   const { G, playerID, ctx, matchData } = gameContext;
   const dispatch = useAppDispatch();
@@ -77,8 +125,58 @@ const Board: React.FC<GameContext> = (boardProps) => {
     if (hasEnded) dispatch(resetAction());
   }, [hasEnded, dispatch]);
   const isMobile = useIsMobile();
+  const startActive = actionAreaView === 'context' && currentAction === UserActionMoves.CreateProject;
+  const start = useStartProject(gameContext, startActive);
+  const startMountRef = React.useRef<HTMLDivElement>(null);
   const history = useGameHistory(gameContext);
   const projectsRef = React.useRef<HTMLDivElement>(null);
+  const [contributionMount, setContributionMount] = React.useState<HTMLDivElement | null>(null);
+  const contributions = useAppSelector(getContributions);
+  const contributionActive = actionAreaView === 'context' && isContributionAction(currentAction);
+  const contributionTotal = contributionActive ? getTotalContributionValue(contributions) : 0;
+  const contributionMax = contributionActive ? RuleSelector.getMaxContributionValue(G.rules, currentAction) : null;
+  const hasPendingContribution = contributionTotal > 0;
+  const { record: recordContribution, feedback: contributionFeedback } = useContributionFeedback(gameContext);
+  const [capNotice, setCapNotice] = React.useState<number | null>(null);
+  const capSequence = React.useRef(0);
+  const closeCapNotice = () => setCapNotice(null);
+  React.useLayoutEffect(() => setCapNotice(null), [
+    currentAction, ctx.turn, ctx.currentPlayer, playerID, gameContext.matchID,
+  ]);
+  React.useLayoutEffect(() => {
+    if (!hasPendingContribution) setCapNotice(null);
+  }, [hasPendingContribution]);
+
+  React.useLayoutEffect(() => {
+    const projects = projectsRef.current;
+    if (!projects || !contributionMount || isMobile) return;
+    const measure = () => {
+      const height = contributionMount.offsetHeight;
+      projects.style.setProperty('--contribution-bar-space', height ? `${height + 16}px` : '0px');
+    };
+    measure();
+    const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure);
+    observer?.observe(contributionMount);
+    return () => {
+      observer?.disconnect();
+      projects.style.removeProperty('--contribution-bar-space');
+    };
+  }, [contributionMount, isMobile, hasPendingContribution]);
+  const shellRef = React.useRef<HTMLDivElement>(null);
+  const bottomRowRef = React.useRef<HTMLDivElement>(null);
+  const mobileBoardRef = React.useRef<HTMLDivElement>(null);
+  useUpperTrackHeight(shellRef, bottomRowRef, isMobile);
+  React.useLayoutEffect(() => {
+    if (!isMobile) return;
+    const board = mobileBoardRef.current;
+    const top = board?.querySelector<HTMLElement>('.m-top');
+    if (!board || !top) return;
+    const sync = () => board.style.setProperty('--m-top-h', `${top.offsetHeight}px`);
+    sync();
+    const ro = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(sync);
+    ro?.observe(top);
+    return () => ro?.disconnect();
+  }, [isMobile]);
 
   // 斜槓青年 target-position picker: during Recruit, only when the selected
   // job card is the player's live wild card (legacy games: a mismatched card while
@@ -105,12 +203,32 @@ const Board: React.FC<GameContext> = (boardProps) => {
     };
   };
 
+  const hand = playerID !== null && <HandPanel gameContext={gameContext} layout={isMobile ? 'strip' : 'rail'} />;
+  const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
+  const [dockOpen, setDockOpen] = React.useState(false);
+  React.useEffect(() => setDockOpen(false), [gameContext.matchID, ctx.turn, ctx.currentPlayer, playerID]);
+  // Choosing a board action hands the screen back to the cards; 行動 reopens the container (#521).
+  React.useEffect(() => {
+    if (currentAction && currentAction !== UserActionMoves.CreateProject && currentAction !== UserActionMoves.EndActionTurn) {
+      setDockOpen(false);
+    }
+  }, [currentAction]);
+
   // Shared between the desktop right column and the mobile stack.
   const actionArea =
     actionAreaView === 'discard' ? (
       <DiscardPanel gameContext={gameContext} />
     ) : actionAreaView === 'context' ? (
-      <ContextAction gameContext={gameContext} />
+      <ContextAction
+        gameContext={gameContext}
+        startMountRef={isMobile ? undefined : startMountRef}
+        startHand={isMobile ? hand : undefined}
+        startMarket={isMobile ? jobMarket : undefined}
+        contributionMount={contributionMount}
+        presentation={isMobile ? 'mobile-sheet' : 'desktop'}
+        onContributionSubmit={recordContribution}
+        onContributionCancel={closeCapNotice}
+      />
     ) : actionAreaView === 'gameover' ? (
       <GameOverNote onShowResults={() => setShowGameOver(true)} />
     ) : (
@@ -120,45 +238,70 @@ const Board: React.FC<GameContext> = (boardProps) => {
       />
     );
 
+  const contributionNotice = (
+    <Toast
+      className="contribution-cap-toast"
+      open={hasPendingContribution && capNotice !== null}
+      resetKey={capNotice ?? undefined}
+      tone="alert"
+      duration={2000}
+      onClose={closeCapNotice}
+    >
+      <span data-testid="contribution-cap-notice">已達到貢獻值上限</span>
+    </Toast>
+  );
   const projectsSection = (
-    <ProjectArea gameContext={gameContext} projectsRef={projectsRef} professionPickerFor={professionPickerFor} />
+    <div className="contribution-stage" data-testid="contribution-stage">
+      <ProjectArea
+        gameContext={gameContext}
+        projectsRef={projectsRef}
+        professionPickerFor={professionPickerFor}
+        veiled={startActive}
+        contributionMax={contributionMax}
+        onContributionCap={() => setCapNotice(++capSequence.current)}
+        contributionFeedback={contributionFeedback}
+      />
+      <div ref={setContributionMount} className="contribution-mount">
+        {isMobile && contributionNotice}
+      </div>
+      {!isMobile && contributionNotice}
+    </div>
   );
 
-  const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} />;
-
-  return isMobile ? (
+  const canAct = actionAreaView === 'context';
+  const sheetOpen = canAct && dockOpen;
+  const endTurn = () => {
+    dispatch(setCurrentAction(UserActionMoves.EndActionTurn));
+    setDockOpen(true);
+  };
+  const layout = isMobile ? (
     <div
+      ref={mobileBoardRef}
       data-game-board
       data-round-start-ready={roundStart.ready}
-      style={{
-        minHeight: '100vh',
-        display: 'flex',
-        flexDirection: 'column',
-        background: 'var(--paper)',
-        backgroundImage: 'radial-gradient(circle at 1px 1px, rgba(42,36,34,0.06) 1px, transparent 0)',
-        backgroundSize: '22px 22px',
-      }}
+      className="m-board"
     >
-      <GameHeader gameContext={gameContext} compact />
-      <TurnStrip gameContext={gameContext} projectsRef={projectsRef} horizontal />
-      <MobileSheet
-        action={actionArea}
-        hand={playerID !== null && <HandPanel gameContext={gameContext} layout="strip" />}
-      />
-      <div
-        style={{
-          flex: 1,
-          padding: '12px',
-          display: 'flex',
-          flexDirection: 'column',
-          gap: 14,
-        }}
-      >
-        {projectsSection}
-        {jobMarket}
-        <ScorePanel gameContext={gameContext} />
-        <GameHistory entries={history} matchData={matchData} />
+      <div className="m-top">
+        <GameHeader gameContext={gameContext} compact />
+        <TurnStrip gameContext={gameContext} projectsRef={projectsRef} horizontal />
       </div>
+      <main className="m-scroll" data-testid="mobile-scroll">
+        {!canAct && actionArea}
+        {projectsSection}
+        {!startActive && jobMarket}
+        {!startActive && hand}
+      </main>
+      <MobileActionDock
+        open={sheetOpen}
+        disabled={!canAct}
+        onToggleAction={() => {
+          setDockOpen((open) => !open);
+        }}
+        // Folding (toggle or Escape) is presentation only; START picks survive.
+        onClose={() => setDockOpen(false)}
+        onEndTurn={endTurn}
+        sheet={canAct ? actionArea : null}
+      />
 
       <MovePendingIndicator visible={movePending} />
       <GameOverDialog gameContext={gameContext} open={!!gameover && showGameOver} onClose={() => setShowGameOver(false)} />
@@ -168,8 +311,10 @@ const Board: React.FC<GameContext> = (boardProps) => {
     <div
       data-game-board
       data-round-start-ready={roundStart.ready}
+      ref={shellRef}
+      className="board-desktop"
       style={{
-        minHeight: '100vh',
+        minHeight: '100dvh',
         display: 'flex',
         flexDirection: 'column',
         background: 'var(--paper)',
@@ -180,42 +325,56 @@ const Board: React.FC<GameContext> = (boardProps) => {
       <GameHeader gameContext={gameContext} />
 
       <div
+        className="board-upper"
         style={{
           display: 'grid',
           gridTemplateColumns: '250px minmax(0, 1fr) 76px 231px',
           position: 'relative',
           gap: 16,
           padding: 16,
-          flex: 1,
           alignItems: 'start',
         }}
       >
-        {/* LEFT — ranking, history, then hand (players only) */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+        {/* LEFT — ranking and history */}
+        <div className="board-col board-col--left">
           <ScorePanel gameContext={gameContext} />
           <GameHistory entries={history} matchData={matchData} />
-          {playerID !== null && <HandPanel gameContext={gameContext} />}
         </div>
 
-        {/* CENTER — notices + projects + job market */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 14, minWidth: 0 }}>
+        {/* CENTER — notices + projects */}
+        <div className="board-col board-col--center">
           {actionAreaView !== 'context' && actionArea}
+          <div ref={startMountRef} className="start-project-mount" />
           {projectsSection}
-          {jobMarket}
         </div>
 
-        <TurnStrip gameContext={gameContext} projectsRef={projectsRef} />
+        <TurnStrip gameContext={gameContext} projectsRef={projectsRef} completedProjects={completedProjects} />
 
         {/* RIGHT — action panel */}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+        <div className="board-col board-col--right">
           {actionAreaView === 'context' && actionArea}
         </div>
         {roundStartOverlay}
       </div>
 
+      {/* BOTTOM — hand (players only) beside the job market */}
+      <div
+        ref={bottomRowRef}
+        data-testid="board-bottom-row"
+        className={`board-bottom-row${playerID === null ? ' board-bottom-row--observer' : ''}`}
+      >
+        {hand}
+        <div className="board-bottom-row__market">{jobMarket}</div>
+      </div>
+
       <MovePendingIndicator visible={movePending} />
       <GameOverDialog gameContext={gameContext} open={!!gameover && showGameOver} onClose={() => setShowGameOver(false)} />
     </div>
+  );
+  return (
+    <RefillFlowProvider gameContext={gameContext}>
+      <StartProjectContext.Provider value={start}>{layout}</StartProjectContext.Provider>
+    </RefillFlowProvider>
   );
 };
 
@@ -538,15 +697,16 @@ const Boardgame: React.FC<Props> = ({ isLocal, gameConfig, numPlayers, ...props 
   // Creating a new class from Client() on every render causes React to see a new component
   // type, unmounting and remounting — which resets the game state.
   const BoardgameComponent = React.useMemo(() => {
-    const multiplayer = isLocal ? Local() : SocketIO({ server: GAME_SERVER_URL });
+    const archive = createCompletedProjectsClient(isLocal ? Local() : SocketIO({ server: GAME_SERVER_URL }));
     const resolvedNumPlayers = isLocal ? (numPlayers ?? 4) : numPlayers;
-    // Board expects ClientGameState (after playerView strips decks), but Client() couples
-    // game + board generics to GameState. The cast is safe because boardgame.io always runs
-    // playerView before passing state to the board component.
     return Client({
       game: gameConfig ?? game,
-      board: Board as React.FC<BoardProps<GameState>>,
-      multiplayer,
+      // The board receives playerView output, while the factory is typed from the server game config.
+      board: (props: BoardProps<GameState>) => (
+        <Board gameContext={props as GameContext} completedProjects={archive.entriesFor(props.matchID)} />
+      ),
+      multiplayer: archive.multiplayer,
+      enhancer: archive.enhancer,
       numPlayers: resolvedNumPlayers,
       debug: false,
     });

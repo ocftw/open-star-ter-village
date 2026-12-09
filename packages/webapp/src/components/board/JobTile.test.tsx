@@ -5,8 +5,7 @@ import JobTile from './JobTile';
 
 const states = ['default', 'focused', 'generalHint'] as const;
 
-// jsdom checks the component contract at both viewport widths; shots.mjs checks
-// the actual responsive CSS, dimensions and overflow in Chromium.
+// Playwright checks the rendered wild tile dimensions and text alignment.
 describe.each([1280, 390])('JobTile at %ipx', (width) => {
   const originalWidth = window.innerWidth;
 
@@ -113,5 +112,62 @@ describe.each([1280, 390])('JobTile at %ipx', (width) => {
     expect(tile.getAttribute('data-visual-state')).toBe('ghost');
     expect(container.querySelector('button')).toBeNull();
     expect(within(tile).getByText('美術設計')).toBeTruthy();
+  });
+});
+
+describe('JobTile refill motion (#496)', () => {
+  it('marks a deal entry on the wrapper and tile, never push-in', () => {
+    const { container } = render(<JobTile id="n1" name="工程師" motion="deal" motionDelay={60} />);
+    const wrap = container.querySelector('.job-tile-wrap') as HTMLElement;
+    expect(wrap.getAttribute('data-motion')).toBe('deal');
+    expect(screen.getByTestId('job-card-n1').getAttribute('data-motion')).toBe('deal');
+    expect(wrap.style.getPropertyValue('--motion-delay')).toBe('60ms');
+    expect(container.querySelector('.push-in, [data-motion="push-in"]')).toBeNull();
+  });
+
+  it('shrinks the old identity inertly: no × and no body control', () => {
+    const { container } = render(<JobTile id="a" name="工程師" visualState="change" shrinking onRemove={() => undefined} />);
+    expect(screen.queryByTestId('job-remove-a')).toBeNull();
+    expect(container.querySelector('button')).toBeNull();
+    expect(screen.getByTestId('job-card-a').getAttribute('data-shrinking')).toBe('true');
+  });
+
+  it('labels the ×, and the ghost as removed', () => {
+    const { rerender } = render(<JobTile id="a" name="工程師" visualState="change" onRemove={() => undefined} />);
+    expect(screen.getByRole('button', { name: '移除 工程師' })).toBeTruthy();
+    rerender(<JobTile id="a" name="工程師" visualState="ghost" />);
+    expect(screen.getByRole('group', { name: '工程師（已移除）' })).toBeTruthy();
+  });
+});
+
+it('makes an explicitly disabled job inert even if passed a click handler', () => {
+  const onClick = jest.fn();
+  render(<JobTile id="blocked" name="工程師" visualState="disabled" onClick={onClick} />);
+  const card = screen.getByTestId('job-card-blocked') as HTMLButtonElement;
+  expect(card.disabled).toBe(true);
+  card.focus();
+  expect(document.activeElement).not.toBe(card);
+  fireEvent.click(card);
+  fireEvent.keyDown(card, { key: 'Enter' });
+  expect(onClick).not.toHaveBeenCalled();
+});
+
+describe('JobTile 斜槓青年 wild tile', () => {
+  it('renders the wild avatar, name and sub-label together on the face', () => {
+    render(<JobTile id="slash-0-1" name="斜槓青年" />);
+    const card = screen.getByTestId('job-card-slash-0-1');
+    const face = within(card).getByTestId('job-face-slash-0-1');
+    expect(card.getAttribute('data-wild')).toBe('true');
+    expect(within(face).getByText('斜槓青年')).toBeTruthy();
+    expect(within(face).getByText('可作為任一人力使用')).toBeTruthy();
+    expect(within(face).getByText('斜')).toBeTruthy();
+  });
+
+  it('keeps the wild face and sub-label off ordinary tiles', () => {
+    render(<JobTile id="job-1" name="工程師" />);
+    const card = screen.getByTestId('job-card-job-1');
+    expect(card.hasAttribute('data-wild')).toBe(false);
+    expect(within(card).queryByTestId('job-face-job-1')).toBeNull();
+    expect(screen.queryByText('可作為任一人力使用')).toBeNull();
   });
 });
