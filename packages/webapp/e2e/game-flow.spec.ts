@@ -8,11 +8,11 @@
  * Interaction model: choose an action in the panel before selecting cards.
  * - START → create-project mode → compatible hand card and job card
  * - JOIN → recruit mode → compatible job card and project slot
- * - CONTRIBUTE (own or joined) → project slot → worker contribution steppers
+ * - CONTRIBUTE (own or joined) → eligible worker steppers → confirmation strip
  * - 換人力 Refill is an affordance next to the job market; 加班 Overtime is
  *   offered contextually when re-tapping an occupied 1-AP action
- * - The contextual bar [data-testid="context-action"] carries mode
- *   (data-mode) and the confirm/cancel buttons (ca-confirm / ca-cancel).
+ * - The contextual bar [data-testid="context-action"] carries mode (data-mode)
+ *   and the whole-action cancel (ca-cancel). Confirm follows the active action.
  *
  * The game boots in the unified game view at localhost:3000/dev.
  * Alice (player 0) goes first in every round (easy mode defaults to
@@ -20,7 +20,7 @@
  * mounted board client between player and observer perspectives.
  */
 import { test, expect, Page } from '@playwright/test';
-import { dismissRoundStartOverlay, selectDevPerspective } from './devTools';
+import { confirmButton, dismissRoundStartOverlay, selectDevPerspective } from './devTools';
 import RuleSlice from '../src/game/store/slice/rule';
 
 // ── Constants from the rulebook (Simplified Mode) ────────────────────────────
@@ -54,7 +54,6 @@ test('desktop AppHeader shows round context and outline actions without player c
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 const contextAction = (page: Page) => page.locator('[data-testid="context-action"]:visible');
-const confirmButton = (page: Page) => contextAction(page).locator('[data-testid="ca-confirm"]');
 
 /** Wait until the idle contextual bar is visible — game initialised, current player's turn. */
 async function waitForGameReady(page: Page) {
@@ -98,14 +97,14 @@ async function performEndTurn(page: Page): Promise<void> {
 }
 
 /**
- * Choose START, then tap a compatible hand card and matching job card.
+ * Choose START, select a compatible pair, and confirm it once.
  * Returns the job name used.
  *
  * @param requireMultipleJobTypes - when true, prefer hand cards with 2+ different
  *   job requirements — and (pass 1) an unclaimed job needing > 2 points — so a
  *   recruit + contribute on this project stays possible afterwards.
  */
-async function selectCompatibleHandAndJobCard(page: Page, requireMultipleJobTypes = false): Promise<string> {
+async function createProject(page: Page, requireMultipleJobTypes = false): Promise<string> {
   await contextAction(page).locator('[data-testid="action-createProject"]').click();
   await expect(contextAction(page)).toHaveAttribute('data-mode', 'createProject');
   const handCards = page.locator('[data-testid^="hand-card-"]');
@@ -152,8 +151,13 @@ async function selectCompatibleHandAndJobCard(page: Page, requireMultipleJobType
           );
         if (pass === 'multi-with-room' && !hasRecruitableOther(true)) continue;
         if (pass === 'multi' && !hasRecruitableOther(false)) continue;
+        // Picking the project reorders the market. Keep the worker identity.
+        const jobTestId = (await jobCard.getAttribute('data-testid'))!;
         await handCard.click();
-        await jobCard.click();
+        await page.getByTestId(jobTestId).click();
+        await expect(confirmButton(page)).toHaveCount(1);
+        await expect(confirmButton(page)).toBeEnabled();
+        await confirmButton(page).click();
         return jobName;
       }
     }
@@ -278,16 +282,115 @@ test.describe('Simplified Mode — Action Flow', () => {
     await expect(ranking.locator('[data-you="true"]')).toHaveCount(0);
   });
 
+  // ── Hand + bottom row (#492) ──────────────────────────────────────────────
+  test('hand and market sit in the bottom row, fully visible, while projects scroll', async ({ page }) => {
+    test.setTimeout(240_000);
+    await page.setViewportSize({ width: 1280, height: 832 });
+    const projects = page.getByTestId('projects-section');
+    const overflowing = () => projects.evaluate((el) => el.scrollHeight > el.clientHeight);
+    // Legal moves only: each player starts projects (2 AP each) until the scroller overflows.
+    const perspectives = ['player1', 'player2', 'player3'] as const;
+    for (let turn = 0; turn < 12 && !(await overflowing()); turn++) {
+      await selectDevPerspective(page, perspectives[turn % 3]);
+      await waitForGameReady(page);
+      for (let n = 0; n < 2 && !(await overflowing()); n++) {
+        // Out of AP, hand cards or room: just end the turn.
+        if (!(await contextAction(page).locator('[data-testid="action-createProject"]').isEnabled())) break;
+        await createProject(page);
+        await waitForGameReady(page);
+      }
+      await performEndTurn(page);
+    }
+    expect(await overflowing()).toBe(true);
+    await selectDevPerspective(page, 'player1');
+
+    const check = async () => {
+      const vh = await page.evaluate(() => window.innerHeight);
+      const row = (await page.getByTestId('board-bottom-row').boundingBox())!;
+      const hand = (await page.getByTestId('hand-panel').boundingBox())!;
+      const market = (await page.locator('[data-testid^="job-card-"]').first().boundingBox())!;
+      const proj = (await projects.boundingBox())!;
+      const strip = (await page.getByTestId('turn-strip').boundingBox())!;
+      expect(proj.y).toBeGreaterThanOrEqual(0);
+      expect(proj.y).toBeLessThan(proj.y + proj.height);
+      expect(proj.y + proj.height).toBeLessThanOrEqual(row.y + 0.5);
+      expect(hand.y + hand.height).toBeLessThanOrEqual(vh);
+      expect(market.y + market.height).toBeLessThanOrEqual(vh);
+      expect(row.y + row.height).toBeLessThanOrEqual(vh + 0.5);
+      expect(hand.x + hand.width).toBeLessThanOrEqual(market.x);
+      expect(hand.y).toBeGreaterThanOrEqual(proj.y + proj.height);
+      expect(strip.y + strip.height).toBeLessThanOrEqual(row.y + 0.5);
+      // Hand and first market card live in the bottom row.
+      expect(await page.getByTestId('board-bottom-row').locator('[data-testid="hand-panel"]').count()).toBe(1);
+      expect(await page.getByTestId('board-bottom-row').locator('[data-testid^="job-card-"]').count()).toBeGreaterThan(0);
+    };
+    await expect(check).toPass();
+    await projects.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect(check).toPass();
+    await expect(page.locator('[data-testid^="hand-card-"]').first()).toBeInViewport();
+    await expect(page.locator('[data-testid^="job-card-"]').first()).toBeInViewport();
+    await page.setViewportSize({ width: 1280, height: 700 });
+    await expect(check).toPass();
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await expect(check).toPass();
+  });
+
+  test('YOUR HAND and the empty message keep AA contrast on the hand fill', async ({ page }) => {
+    const ratio = await page.getByTestId('hand-panel').evaluate((panel) => {
+      const lum = (c: string) => {
+        const [r, g, b] = c.match(/[\d.]+/g)!.slice(0, 3).map(Number).map((v) => {
+          const x = v / 255;
+          return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      const cap = panel.querySelector('.en-cap')!;
+      const fg = lum(getComputedStyle(cap).color);
+      const bg = lum(getComputedStyle(panel).backgroundColor);
+      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+    });
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test('keyboard: Tab to a hand card, Enter selects it, then the create flow completes', async ({ page }) => {
+    await contextAction(page).locator('[data-testid="action-createProject"]').click();
+    await expect(contextAction(page)).toHaveAttribute('data-mode', 'createProject');
+    const handCards = page.locator('[data-testid^="hand-card-"]');
+    const jobCards = page.locator('[data-testid^="job-card-"]');
+    const marketJobs = (await jobCards.evaluateAll((els) => els.map((e) => e.getAttribute('data-job-name')?.trim()))) as string[];
+    let index = -1;
+    for (let h = 0; h < await handCards.count(); h++) {
+      const reqs = ((await handCards.nth(h).getAttribute('data-requirements')) ?? '').split(',').map((r) => r.trim());
+      if (reqs.some((r) => marketJobs.includes(r))) { index = h; break; }
+    }
+    expect(index).toBeGreaterThanOrEqual(0);
+    const target = handCards.nth(index);
+    for (let i = 0; i < 80 && !(await target.evaluate((el) => el === document.activeElement)); i++) {
+      await page.keyboard.press('Tab');
+    }
+    await expect(target).toBeFocused();
+    await expect(target).toHaveAttribute('aria-pressed', 'false');
+    await page.keyboard.press('Enter');
+    await expect(target).toHaveAttribute('aria-pressed', 'true');
+    const reqs = ((await target.getAttribute('data-requirements')) ?? '').split(',').map((r) => r.trim());
+    for (let j = 0; j < await jobCards.count(); j++) {
+      if (reqs.includes(((await jobCards.nth(j).getAttribute('data-job-name')) ?? '').trim())) {
+        await jobCards.nth(j).click();
+        break;
+      }
+    }
+    await expect(confirmButton(page)).toBeEnabled();
+    await confirmButton(page).click();
+    await expectActions(page, 'Alice', INITIAL_ACTION_TOKENS - CREATE_PROJECT_COST);
+  });
+
   // ── Scenario 2: Initiate a Project ────────────────────────────────────────
   test('Scenario 2: Initiate a Project — costs 2 AP and awards 2 VP', async ({ page }) => {
     await expectActions(page, 'Alice', INITIAL_ACTION_TOKENS);
     await expectScore(page, 'Alice', 0);
 
     // Choose START → tap hand card → tap job card.
-    await selectCompatibleHandAndJobCard(page);
-
-    await expect(confirmButton(page)).toBeEnabled();
-    await confirmButton(page).click();
+    await createProject(page);
 
     // Verify outcome: 2 AP spent, 2 VP gained
     await expectActions(page, 'Alice', INITIAL_ACTION_TOKENS - CREATE_PROJECT_COST);
@@ -305,39 +408,62 @@ test.describe('Simplified Mode — Action Flow', () => {
     const historyBox = await history.boundingBox();
     expect(historyBox!.y).toBeGreaterThanOrEqual(rankingBox!.y + rankingBox!.height);
 
+    // The new card sits under 你的專案 for Alice, 他人的專案 for Bob, and observers see no 你的專案.
+    await expect(page.getByTestId('projects-yours').locator('[data-testid^="project-slot-"]')).toHaveCount(1);
+    await expect(page.getByTestId('projects-others').locator('[data-testid^="project-slot-"]')).toHaveCount(0);
+    await selectDevPerspective(page, 'player2');
+    await expect(page.getByTestId('projects-yours').locator('[data-testid^="project-slot-"]')).toHaveCount(0);
+    await expect(page.getByTestId('projects-others').locator('[data-testid^="project-slot-"]')).toHaveCount(1);
+
     await selectDevPerspective(page, 'observer');
+    await expect(page.getByTestId('projects-yours')).toHaveCount(0);
+    await expect(page.getByTestId('projects-others').locator('[data-testid^="project-slot-"]')).toHaveCount(1);
     await expect(history.getByRole('listitem').filter({ hasText: /^Alice · 發起專案：/ })).toHaveCount(1);
   });
 
-  test('history uses a paper card after the ranking on mobile with internal scroll', async ({ page }) => {
+  test('展開鈕 scrolls the projects box, not the page, at 1280x560', async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 560 });
+    const toggle = page.getByRole('button', { name: /專案區往下捲|專案區回到頂端/ });
+    await expect(toggle).toHaveCount(0);
+    await createProject(page);
+    await waitForGameReady(page);
+    await performEndTurn(page);
+    await selectDevPerspective(page, 'player2');
+    await waitForGameReady(page);
+    await createProject(page);
+    await waitForGameReady(page);
+
+    const box = page.getByTestId('projects-section');
+    await expect(toggle).toBeVisible();
+    await expect(toggle).toHaveAccessibleName('專案區往下捲');
+    expect(await box.evaluate((el) => getComputedStyle(el).overflowY)).toBe('auto');
+    const pageY = await page.evaluate(() => window.scrollY);
+    await toggle.click();
+    await expect.poll(() => box.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+    await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(pageY);
+    // Keep stepping until the end; the label flips there.
+    for (let i = 0; i < 6 && (await toggle.getAttribute('aria-label')) !== '專案區回到頂端'; i++) {
+      await toggle.click();
+      await page.waitForTimeout(500);
+    }
+    await expect(toggle).toHaveAccessibleName('專案區回到頂端');
+    await toggle.click();
+    await expect.poll(() => box.evaluate((el) => el.scrollTop)).toBe(0);
+    await expect(toggle).toHaveAccessibleName('專案區往下捲');
+    expect(await page.evaluate(() => window.scrollY)).toBe(pageY);
+  });
+
+  test('mobile default page renders no history or ranking (#522 supersedes the paper-card stack)', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    const history = page.getByTestId('game-history');
-    const ranking = page.getByTestId('influence-ranking');
-    const list = history.getByRole('list');
-    await history.scrollIntoViewIfNeeded();
-    await expect(history).toBeVisible();
-    await expect(list).toHaveCSS('max-height', '180px');
-    await expect(list).toHaveCSS('overflow-y', 'auto');
-    expect(await history.evaluate((element) => getComputedStyle(element).backgroundColor))
-      .toBe(await history.evaluate((element) => {
-        const probe = document.createElement('span');
-        probe.style.background = 'var(--paper-2)';
-        element.append(probe);
-        const color = getComputedStyle(probe).backgroundColor;
-        probe.remove();
-        return color;
-      }));
-    const rankingBox = await ranking.boundingBox();
-    const historyBox = await history.boundingBox();
-    expect(historyBox!.y).toBeGreaterThanOrEqual(rankingBox!.y + rankingBox!.height);
+    await expect(page.getByTestId('mobile-dock')).toBeVisible();
+    await expect(page.getByTestId('game-history')).toHaveCount(0);
+    await expect(page.getByTestId('influence-ranking')).toHaveCount(0);
   });
 
   // ── Scenario 3: Recruit Talents ───────────────────────────────────────────
   test('Scenario 3: Recruit Talents — costs 1 AP and places a token on a project', async ({ page }) => {
     // Prerequisite: put a project on the board with a second job type.
-    const ownerJobName = await selectCompatibleHandAndJobCard(page, true);
-    await expect(confirmButton(page)).toBeEnabled();
-    await confirmButton(page).click();
+    const ownerJobName = await createProject(page, true);
 
     // Back to idle, then choose JOIN → tap job card → tap project slot.
     await waitForGameReady(page);
@@ -448,25 +574,24 @@ test.describe('Simplified Mode — Action Flow', () => {
   // ── Scenario 8: contributeOwnedProjects ───────────────────────────────────
   test('Scenario 8: contributeOwnedProjects — costs 1 AP and records contribution', async ({ page }) => {
     // Prerequisite: Alice must have at least one worker token on her own project.
-    await selectCompatibleHandAndJobCard(page);
-    await expect(confirmButton(page)).toBeEnabled();
-    await confirmButton(page).click();
+    await createProject(page);
 
     await expectActions(page, 'Alice', INITIAL_ACTION_TOKENS - CREATE_PROJECT_COST);
     await waitForGameReady(page);
 
-    // Choose contribution to her own projects, then tap her project.
+    // The card body itself does not allocate anything.
     await contextAction(page).locator('[data-testid="action-contributeOwnedProjects"]').click();
     await expect(contextAction(page)).toHaveAttribute('data-mode', 'contributeOwnedProjects');
     await page.locator('[data-testid^="project-slot-"][data-requirements]').first().click();
 
-    // Before any interaction the contribution delta is 0 → confirm disabled.
-    await expect(confirmButton(page)).toBeDisabled();
+    await expect(confirmButton(page)).toHaveCount(0);
 
     // Increment Alice's first visible worker contribution by 1 (steppers live on the card).
     await page.locator('[data-testid="contribution-increment"]').first().waitFor({ state: 'visible' });
     await page.locator('[data-testid="contribution-increment"]').first().click();
 
+    await expect(page.getByTestId('contribution-confirm-bar')).toContainText('貢獻 +1');
+    await expect(confirmButton(page)).toHaveCount(1);
     await expect(confirmButton(page)).toBeEnabled();
     await confirmButton(page).click();
 
@@ -527,9 +652,7 @@ test.describe('Simplified Mode — Action Flow', () => {
     // Bob: create a project with 2+ job types so Alice can recruit on it later.
     await selectDevPerspective(page, 'player2');
     await waitForGameReady(page);
-    await selectCompatibleHandAndJobCard(page, true); // requireMultipleJobTypes
-    await expect(confirmButton(page)).toBeEnabled();
-    await confirmButton(page).click();
+    await createProject(page, true); // requireMultipleJobTypes
     await waitForGameReady(page);
     await performEndTurn(page);
 
@@ -557,17 +680,19 @@ test.describe('Simplified Mode — Action Flow', () => {
     await expectActions(page, 'Alice', INITIAL_ACTION_TOKENS - RECRUIT_COST);
     await waitForGameReady(page);
 
-    // Choose contribution to joined projects, then tap Bob's project.
+    // Only the joined worker row can allocate.
     await contextAction(page).locator('[data-testid="action-contributeJoinedProjects"]').click();
     await expect(contextAction(page)).toHaveAttribute('data-mode', 'contributeJoinedProjects');
     await page.locator('[data-testid^="project-slot-"][data-requirements]').first().click();
-    await expect(confirmButton(page)).toBeDisabled();
+    await expect(confirmButton(page)).toHaveCount(0);
 
     // Increment Alice's contribution on a row that still has remaining capacity.
     const incrementWithRoom = page.locator('[data-testid="contribution-increment"]:not([data-remaining="0"])');
     await incrementWithRoom.first().waitFor({ state: 'visible' });
     await incrementWithRoom.first().click();
 
+    await expect(page.getByTestId('contribution-confirm-bar')).toContainText('最多 +5');
+    await expect(confirmButton(page)).toHaveCount(1);
     await expect(confirmButton(page)).toBeEnabled();
     await confirmButton(page).click();
 
@@ -596,8 +721,7 @@ test.describe('四大自由 — pending discard is visible to everyone (#373)', 
     // actionPhaseDone unset, so other clients must read Charlie's AP, not their own.
     await selectDevPerspective(page, 'player3');
     await waitForGameReady(page);
-    const ownerJobName = await selectCompatibleHandAndJobCard(page, true);
-    await confirmButton(page).click();
+    const ownerJobName = await createProject(page, true);
     await waitForGameReady(page);
     await selectCompatibleJobAndProjectSlot(page, ownerJobName);
     await confirmButton(page).click();

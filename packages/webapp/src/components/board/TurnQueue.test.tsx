@@ -65,3 +65,51 @@ it('does not retain an animated exit with reduced motion', () => {
   expect(screen.queryByTestId('turn-queue-exit')).toBeNull();
   expect(screen.getByTestId('turn-queue-current').getAttribute('data-player-id')).toBe('0');
 });
+
+it('is keyboard-focusable and does not force a 260px min-height', () => {
+  render(<TurnQueue gameContext={context()} />);
+  const queue = screen.getByTestId('turn-queue');
+  expect(queue.getAttribute('tabindex')).toBe('0');
+  expect(queue.style.minHeight).toBe('');
+});
+
+it('does not break hook order when an empty play order becomes populated', () => {
+  const empty = { ...context(), G: { playOrder: [], players: {} } } as unknown as GameContext;
+  const { rerender } = render(<TurnQueue gameContext={empty} />);
+  expect(screen.queryByTestId('turn-queue')).toBeNull();
+  expect(() => rerender(<TurnQueue gameContext={context()} />)).not.toThrow();
+  const queue = screen.getByTestId('turn-queue');
+  expect(queue.getAttribute('tabindex')).toBe('0');
+  expect(queue.style.minHeight).toBe('');
+});
+
+describe('packing into the measured box', () => {
+  const mount = (height: number) => {
+    const spy = jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(height);
+    render(<TurnQueue gameContext={context()} />);
+    spy.mockRestore();
+  };
+  const top = (el: HTMLElement) => Number(/-([\d.]+)px/.exec(el.style.transform)![1]) + parseFloat(el.style.width);
+
+  it('stays unscaled when roomy', () => {
+    mount(300);
+    expect(screen.getByTestId('turn-queue-current').style.width).toBe('64px');
+    expect(screen.getAllByTestId('turn-queue-next')[1].style.transform).toBe('translate(-50%, -100px)');
+  });
+
+  it('keeps the 64px current and compresses upcoming dots at ~200px', () => {
+    mount(200);
+    expect(screen.getByTestId('turn-queue-current').style.width).toBe('64px');
+    const upcoming = screen.getAllByTestId('turn-queue-next');
+    expect(upcoming.every((dot) => dot.style.width === '34px')).toBe(true);
+    expect(top(upcoming[5])).toBeLessThanOrEqual(200 - 22 + 0.001);
+  });
+
+  it('reserves the unscaled name line when very short', () => {
+    mount(90);
+    const current = screen.getByTestId('turn-queue-current');
+    expect(parseFloat(current.style.width)).toBeLessThan(64);
+    expect(current.style.bottom).toBe('22px');
+    expect(top(screen.getAllByTestId('turn-queue-next')[5])).toBeLessThanOrEqual(90 - 22 + 0.001);
+  });
+});
