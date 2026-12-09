@@ -2,29 +2,49 @@
  * @jest-environment jsdom
  */
 import React from 'react';
-import { fireEvent, render, screen, within } from '@testing-library/react';
+import { readFileSync } from 'fs';
+import { join } from 'path';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { Provider } from 'react-redux';
+import { Client } from 'boardgame.io/client';
+import { Local } from 'boardgame.io/multiplayer';
 import { GameContext } from '@/components/GameContextHelpers';
+import { setup as setupGame } from '@/game/core/setup';
+import { getRealJobCards, SLASH_EVENT_FUNCTION_NAME } from '@/game/core/slashWildJob';
+import { OpenStarTerVillage } from '@/game/game';
 import GameStore, { GameState } from '@/game/store/store';
-import { PlayersMutator } from '@/game/store/slice/players';
+import { PlayersMutator, PlayersSelector } from '@/game/store/slice/players';
 import { ProjectBoardMutator, ProjectBoardSelector } from '@/game/store/slice/projectBoard';
 import { ProjectSlotMutator } from '@/game/store/slice/projectSlot/projectSlot';
 import { JobSlotsMutator } from '@/game/store/slice/jobSlots';
-import { RuleMutator } from '@/game/store/slice/rule';
+import { RuleMutator, RuleSelector } from '@/game/store/slice/rule';
 import { ActionSlotMutator } from '@/game/store/slice/actionSlot';
 import { ProjectCard } from '@/game/card';
 import { makeStore } from '@/lib/store';
-import { UserActionMoves } from '@/lib/reducers/actionStepSlice';
+import { getCurrentAction, UserActionMoves } from '@/lib/reducers/actionStepSlice';
+import { getContributions, updateContribute } from '@/lib/reducers/contributionSlice';
+import { useAppSelector } from '@/lib/hooks';
 import ContextAction from './ContextAction';
 import HandPanel from './HandPanel';
 import JobMarket from './JobMarket';
+import { RefillFlowProvider } from './RefillFlow';
+import { REFILL_TIMING } from './refillFlowModel';
 import BoardProjectSlot from './BoardProjectSlot';
 import MobileSheet from './MobileSheet';
+import MobileActionDock from './MobileActionDock';
+import { isContributionAction, useContributionFeedback } from './useContributionFeedback';
+import { StartProjectContext, useStartProject } from './useStartProject';
 
 const card: ProjectCard = {
   id: 'hand-project', name: '測試專案', type: '開放政府', difficulty: 1,
   description: '', requirements: { 工程師: 8, 美術設計: 4 },
 };
+
+function StartProjectTestProvider({ gameContext, children }: { gameContext: GameContext; children: React.ReactNode }) {
+  const action = useAppSelector(getCurrentAction);
+  const start = useStartProject(gameContext, action === UserActionMoves.CreateProject);
+  return <StartProjectContext.Provider value={start}>{children}</StartProjectContext.Provider>;
+}
 
 function setup(change?: (G: GameState) => void, playerID: string | null = '0') {
   const G = GameStore.initialState();
@@ -50,20 +70,43 @@ function setup(change?: (G: GameState) => void, playerID: string | null = '0') {
     removeAndRefillJobs: jest.fn(), endActionTurn: jest.fn(),
   };
   const gameContext = {
-    G, ctx: { currentPlayer: '0', turn: 1, numMoves: 0 }, moves, playerID,
+    G, ctx: { currentPlayer: '0', playOrder: ['0', '1'], turn: 1, numMoves: 0 }, moves, playerID, _stateID: 4, log: [],
   } as unknown as GameContext;
   const store = makeStore();
-  const view = render(
+  const ui = (context: GameContext) => (
     <Provider store={store}>
-      <ContextAction gameContext={gameContext} />
+      <StartProjectTestProvider gameContext={context}><ActionBoard gameContext={context} /></StartProjectTestProvider>
+    </Provider>
+  );
+  const view = render(ui(gameContext));
+  return { ...view, G, moves, store, slots, gameContext, update: (context: GameContext) => view.rerender(ui(context)) };
+}
+
+function ActionBoard({ gameContext }: { gameContext: GameContext }) {
+  const [mount, setMount] = React.useState<HTMLDivElement | null>(null);
+  const { G, playerID } = gameContext;
+  const action = useAppSelector(getCurrentAction);
+  const { feedback, record } = useContributionFeedback(gameContext);
+  return (
+    <>
+      <ContextAction gameContext={gameContext} contributionMount={mount} onContributionSubmit={record} />
       {playerID === '0' && <>
         <HandPanel gameContext={gameContext} />
         <JobMarket gameContext={gameContext} idle discardActive={false} />
-        {slots.map((slot) => <BoardProjectSlot key={slot.id} slot={slot} playerID="0" idle={false} />)}
+        {G.table.projectBoard.filter((slot) => slot.card).map((slot) => (
+          <BoardProjectSlot
+            key={slot.id}
+            slot={slot}
+            playerID={playerID}
+            idle={false}
+            contributionMax={isContributionAction(action) ? RuleSelector.getMaxContributionValue(G.rules, action) : null}
+            contributionFeedback={feedback}
+          />
+        ))}
       </>}
-    </Provider>,
+      <div ref={setMount} data-testid="test-contribution-host" />
+    </>
   );
-  return { ...view, G, moves, store, slots };
 }
 
 const actionButton = (name: UserActionMoves) => screen.getByTestId(`action-${name}`) as HTMLButtonElement;
@@ -164,6 +207,18 @@ describe('斜槓青年 wild job card (marked game)', () => {
     expect(actionButton(UserActionMoves.CreateProject).disabled).toBe(false);
   });
 
+  it('only lets real cards be marked for replacement in refill mode', () => {
+    const { moves } = setup(marked(true));
+    fireEvent.click(screen.getByTestId('refill-jobs'));
+    expect(screen.queryByTestId('job-remove-slash-0-1')).toBeNull();
+    fireEvent.click(screen.getByTestId('job-card-slash-0-1'));
+    expect(confirmButton().disabled).toBe(true);
+
+    fireEvent.click(screen.getByTestId('job-remove-engineer'));
+    fireEvent.click(confirmButton());
+    expect(moves.removeAndRefillJobs).toHaveBeenCalledWith(['engineer'], undefined);
+  });
+
   it('hides an expired wild tile and offers no profession override', () => {
     setup((G) => {
       marked(true)(G);
@@ -178,11 +233,14 @@ describe('斜槓青年 wild job card (marked game)', () => {
     const { moves } = setup(marked(true));
     fireEvent.click(actionButton(UserActionMoves.CreateProject));
     fireEvent.click(screen.getByTestId('hand-card-hand-project'));
-    fireEvent.click(screen.getByTestId('job-card-engineer')); // ordinary mismatched (法務專家)
-    expect(screen.queryByTestId('profession-target-工程師')).toBeNull();
+    const mismatch = screen.getByTestId('job-card-engineer') as HTMLButtonElement;
+    expect(mismatch.disabled).toBe(true);
+    fireEvent.click(mismatch);
+    expect(screen.queryByTestId('start-wild-picker')).toBeNull();
 
     fireEvent.click(screen.getByTestId('job-card-slash-0-1'));
-    fireEvent.click(screen.getByTestId('profession-target-美術設計'));
+    const picker = within(screen.getByTestId('start-wild-picker'));
+    fireEvent.click(picker.getByRole('button', { name: '美術設計' }));
     expect(confirmButton().disabled).toBe(false);
     fireEvent.click(confirmButton());
     expect(moves.createProject).toHaveBeenCalledWith('hand-project', 'slash-0-1', '美術設計', undefined);
@@ -220,6 +278,7 @@ it('selects the action first, then cards, and dispatches the existing create mov
   fireEvent.click(screen.getByTestId('job-card-engineer'));
   expect(confirmButton().disabled).toBe(false);
   fireEvent.click(confirmButton());
+  expect(moves.createProject).toHaveBeenCalledTimes(1);
   expect(moves.createProject).toHaveBeenCalledWith('hand-project', 'engineer', undefined, undefined);
   expect(screen.getByTestId('context-action').getAttribute('data-mode')).toBe('idle');
 });
@@ -252,18 +311,33 @@ it.each(['project-first', 'job-first'])('joins a project through the existing mo
 });
 
 it.each([
-  [UserActionMoves.ContributeOwnedProjects, 0, 'contributeOwnedProjects'],
-  [UserActionMoves.ContributeJoinedProjects, 1, 'contributeJoinedProjects'],
-] as const)('dispatches %s with the selected contributions', (action, slotIndex, move) => {
-  const { moves, slots } = setup();
+  [UserActionMoves.ContributeOwnedProjects, 0, 'contributeOwnedProjects', 7],
+  [UserActionMoves.ContributeJoinedProjects, 1, 'contributeJoinedProjects', 9],
+] as const)('dispatches %s once with the selected contributions and live limit', (action, slotIndex, move, max) => {
+  const { moves, slots } = setup((G) => { G.rules.action[move].maxContributionValue = max; });
   fireEvent.click(actionButton(action));
+  expect(screen.queryByTestId('ca-confirm')).toBeNull();
+  expect(screen.getByText(`在你有人力的職位旁按 ＋ 分配貢獻（本次 0/${max}）`)).toBeTruthy();
   const project = screen.getByTestId(slots[slotIndex].id);
+  fireEvent.click(project);
+  expect(screen.queryByTestId('ca-confirm')).toBeNull();
   fireEvent.click(within(project).getByRole('button', { name: '增加 工程師 貢獻' }));
+  const bar = within(screen.getByTestId('test-contribution-host')).getByTestId('contribution-confirm-bar');
+  ['貢獻 +1', `最多 +${max}`, `剩餘 ${max - 1}`].forEach((text) => {
+    expect(within(bar).getByText(text)).toBeTruthy();
+  });
+  expect(screen.getByText(`在你有人力的職位旁按 ＋ 分配貢獻（本次 1/${max}）`)).toBeTruthy();
   expect(confirmButton().disabled).toBe(false);
-  fireEvent.click(confirmButton());
+  const confirm = confirmButton();
+  act(() => {
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+  });
+  expect(moves[move]).toHaveBeenCalledTimes(1);
   expect(moves[move]).toHaveBeenCalledWith([
     { projectSlotId: slots[slotIndex].id, jobName: '工程師', value: 1 },
   ], undefined);
+  expect(screen.queryByTestId('contribution-gain')).toBeNull();
 });
 
 it('keeps refill as a separate market action with the existing move', () => {
@@ -277,13 +351,134 @@ it('keeps refill as a separate market action with the existing move', () => {
 });
 
 it('rejects contribution selections above the current rule limit', () => {
-  setup();
+  const { gameContext, G, slots, moves, update } = setup();
   fireEvent.click(actionButton(UserActionMoves.ContributeOwnedProjects));
   const increment = screen.getByRole('button', { name: '增加 工程師 貢獻' });
   for (let i = 0; i < 4; i++) fireEvent.click(increment);
   expect(confirmButton().disabled).toBe(false);
-  fireEvent.click(increment);
+  expect((increment as HTMLButtonElement).disabled).toBe(true);
+  const rules = { ...G.rules, action: { ...G.rules.action, contributeOwnedProjects: {
+    ...G.rules.action.contributeOwnedProjects, maxContributionValue: 3,
+  } } };
+  update({ ...gameContext, G: { ...G, rules } });
   expect(confirmButton().disabled).toBe(true);
+  expect(screen.getByTestId('preflight-error')).toBeTruthy();
+  fireEvent.click(confirmButton());
+  expect(moves.contributeOwnedProjects).not.toHaveBeenCalled();
+  expect(within(screen.getByTestId(slots[0].id)).getByRole('img', { name: /貢獻 1$/ })).toBeTruthy();
+});
+
+it('clears pending only from the bar and leaves the whole-action cancel available', () => {
+  const { store, moves } = setup();
+  const action = UserActionMoves.ContributeOwnedProjects;
+  fireEvent.click(actionButton(action));
+  const increment = screen.getByTestId('contribution-increment');
+  fireEvent.click(increment);
+  fireEvent.click(screen.getByTestId('contribution-cancel-pending'));
+  expect(screen.queryByTestId('contribution-confirm-bar')).toBeNull();
+  expect(screen.getByTestId('context-action').getAttribute('data-mode')).toBe(action);
+  expect(screen.getByTestId('ap-dots').getAttribute('data-ap')).toBe('4');
+  expect(getContributions(store.getState())).toEqual([]);
+  expect(moves.contributeOwnedProjects).not.toHaveBeenCalled();
+  fireEvent.click(increment);
+  fireEvent.click(screen.getByTestId('ca-cancel'));
+  expect(screen.getByTestId('context-action').getAttribute('data-mode')).toBe('idle');
+  expect(screen.queryByTestId('contribution-confirm-bar')).toBeNull();
+  expect(screen.queryByTestId('contribution-increment')).toBeNull();
+  expect(getContributions(store.getState())).toEqual([]);
+});
+
+it('returns keyboard focus to the last stepper after cancelling pending contribution', () => {
+  setup();
+  fireEvent.click(actionButton(UserActionMoves.ContributeOwnedProjects));
+  const increment = screen.getByRole('button', { name: '增加 工程師 貢獻' });
+  increment.focus();
+  fireEvent.click(increment);
+  const cancel = screen.getByTestId('contribution-cancel-pending');
+  cancel.focus();
+  fireEvent.click(cancel);
+  expect(screen.queryByTestId('contribution-confirm-bar')).toBeNull();
+  expect(screen.getByTestId('context-action').getAttribute('data-mode')).toBe(UserActionMoves.ContributeOwnedProjects);
+  expect(document.activeElement).toBe(increment);
+});
+
+it.each(['worker lost', 'row filled', 'card replaced'] as const)('blocks confirmation when the live board changes: %s', (change) => {
+  const { G, gameContext, moves, slots, update } = setup();
+  fireEvent.click(actionButton(UserActionMoves.ContributeOwnedProjects));
+  fireEvent.click(screen.getByTestId('contribution-increment'));
+  expect(confirmButton().disabled).toBe(false);
+  const next = { ...slots[0], contributions: slots[0].contributions.map((row) => ({ ...row })) };
+  if (change === 'worker lost') next.contributions = [];
+  if (change === 'row filled') next.contributions[0].value = 8;
+  if (change === 'card replaced') next.card = { ...next.card!, id: 'replacement' };
+  const projectBoard = G.table.projectBoard.map((slot) => slot.id === next.id ? next : slot);
+  update({ ...gameContext, G: { ...G, table: { ...G.table, projectBoard } } });
+  expect(confirmButton().disabled).toBe(true);
+  expect(screen.getByTestId('preflight-error')).toBeTruthy();
+  fireEvent.click(confirmButton());
+  expect(moves.contributeOwnedProjects).not.toHaveBeenCalled();
+  expect(screen.queryByTestId('contribution-gain')).toBeNull();
+});
+
+it.each([true, false])('plays feedback only for the accepted contribution (accepted %s)', (accepted) => {
+  const { G, slots, store, gameContext, moves, update } = setup();
+  fireEvent.click(actionButton(UserActionMoves.ContributeOwnedProjects));
+  // A decremented row remains in Redux with value zero and must stay out of the move.
+  act(() => store.dispatch(updateContribute({ slotId: slots[1].id, jobName: '工程師', diffAmount: 0 })));
+  fireEvent.click(screen.getByTestId('contribution-increment'));
+  fireEvent.click(confirmButton());
+  const pick = [{ projectSlotId: slots[0].id, jobName: '工程師', value: 1 }];
+  expect(moves.contributeOwnedProjects).toHaveBeenCalledWith(pick, undefined);
+  expect(screen.queryByTestId('contribution-gain')).toBeNull();
+  if (accepted) {
+    const updated = { ...slots[0], contributions: [{ ...slots[0].contributions[0], value: 2 }] };
+    update({
+      ...gameContext,
+      _stateID: 5,
+      ctx: { ...gameContext.ctx, numMoves: 1 },
+      G: { ...G, table: { ...G.table, projectBoard: [updated, ...G.table.projectBoard.slice(1)] } },
+      log: [{
+        _stateID: 4, turn: 1, phase: '',
+        action: { type: 'MAKE_MOVE', payload: { type: 'contributeOwnedProjects', args: [pick], playerID: '0' } },
+      }],
+    });
+    expect(screen.getByTestId('contribution-gain').textContent).toBe('+1');
+    expect(screen.getByText('2/8', { exact: false })).toBeTruthy();
+    act(() => jest.advanceTimersByTime(700));
+  } else {
+    act(() => jest.advanceTimersByTime(2000));
+    expect(screen.getByTestId('action-error-toast')).toBeTruthy();
+    expect(screen.getByTestId('ap-dots').getAttribute('data-ap')).toBe('4');
+  }
+  expect(screen.queryByTestId('contribution-gain')).toBeNull();
+});
+
+it('shows rejection feedback even when the mobile dock sheet is closed (ML-A4)', () => {
+  const { gameContext, store, unmount } = setup();
+  unmount();
+  render(
+    <Provider store={store}>
+      <MobileActionDock
+        open={false}
+        onToggleAction={jest.fn()}
+        onEndTurn={jest.fn()}
+        sheet={(
+          <StartProjectTestProvider gameContext={gameContext}>
+            <ActionBoard gameContext={gameContext} />
+          </StartProjectTestProvider>
+        )}
+      />
+    </Provider>,
+  );
+  expect(screen.getByTestId('mobile-action-sheet').hasAttribute('hidden')).toBe(true);
+  fireEvent.click(actionButton(UserActionMoves.ContributeOwnedProjects));
+  fireEvent.click(screen.getByTestId('contribution-increment'));
+  fireEvent.click(confirmButton());
+  act(() => { jest.advanceTimersByTime(2000); });
+  const toast = screen.getByTestId('action-error-toast');
+  expect(toast).toBeTruthy();
+  expect(toast.closest('[hidden]')).toBeNull();
+  expect(toast.closest('[data-testid="mobile-action-sheet"]')).toBeNull();
 });
 
 it('clears selections and interactivity when switching actions and cancelling', () => {
@@ -369,4 +564,339 @@ it('keeps a spent 1-AP action disabled when no overtime token remains', () => {
     PlayersMutator.resetOvertimeTokens(G.players, '0', 0);
   });
   expect(actionButton(UserActionMoves.ContributeOwnedProjects).disabled).toBe(true);
+});
+
+describe('換人力 refill flow (#496)', () => {
+  const NAMES = ['工程師', '美術設計', '公務人員', '法務專家', '文字工作者'];
+  const ids = (selector = '[data-testid^="job-card-"]') =>
+    Array.from(document.querySelectorAll(selector)).map((el) => (el as HTMLElement).dataset.testid!.replace('job-card-', ''));
+  const rowIds = () => Array.from(document.querySelectorAll('[data-testid="job-market-row"] > *')).map((el) => {
+    const id = (el as HTMLElement).dataset.jobId;
+    return id ?? 'EMPTY';
+  });
+  const advance = (ms: number) => React.act(() => { jest.advanceTimersByTime(ms); });
+  const start = () => fireEvent.click(screen.getByTestId('refill-jobs'));
+  const remove = (id: string) => fireEvent.click(screen.getByTestId(`job-remove-${id}`));
+
+  function refillBoard(store: ReturnType<typeof makeStore>, gameContext: GameContext) {
+    const hasTurn = gameContext.playerID === gameContext.ctx.currentPlayer;
+    return (
+      <Provider store={store}>
+        <RefillFlowProvider gameContext={gameContext}>
+          {hasTurn && <ContextAction gameContext={gameContext} />}
+          <JobMarket gameContext={gameContext} idle={hasTurn && store.getState().actionSteps.currentAction === null} discardActive={false} />
+        </RefillFlowProvider>
+      </Provider>
+    );
+  }
+
+  function refillSetup({ reduced = false, turn = 1 }: { reduced?: boolean; turn?: number } = {}) {
+    window.matchMedia = jest.fn(() => ({ matches: reduced })) as unknown as typeof window.matchMedia;
+    const G = GameStore.initialState();
+    PlayersMutator.initialize(G.players, ['0', '1']);
+    PlayersMutator.resetActionTokens(G.players, '0', 4);
+    ProjectBoardMutator.initialize(G.table.projectBoard, 8);
+    JobSlotsMutator.addJobCards(G.table.jobSlots, ['A', 'B', 'C', 'D', 'E'].map((id, i) => ({ id, name: NAMES[i] })));
+    const moves = {
+      createProject: jest.fn(), recruit: jest.fn(), contributeOwnedProjects: jest.fn(),
+      contributeJoinedProjects: jest.fn(), removeAndRefillJobs: jest.fn(), endActionTurn: jest.fn(),
+    };
+    const store = makeStore();
+    const tree = (g: GameState, t = turn, numMoves = g.table.actionSlots.removeAndRefillJobs.isOccupied ? 1 : 0) => {
+      const gameContext = { G: g, ctx: { currentPlayer: '0', playOrder: ['0', '1'], turn: t, numMoves }, moves, playerID: '0', log: [] } as unknown as GameContext;
+      return refillBoard(store, gameContext);
+    };
+    const view = render(tree(G));
+    const accepted = (removed: string[], incoming: string[]) => {
+      const next = JSON.parse(JSON.stringify(G)) as GameState;
+      next.table.jobSlots = next.table.jobSlots.filter((c) => !removed.includes(c.id));
+      JobSlotsMutator.addJobCards(next.table.jobSlots, incoming.map((id) => ({ id, name: '工程師' })));
+      PlayersMutator.resetActionTokens(next.players, '0', 3);
+      ActionSlotMutator.occupy(next.table.actionSlots.removeAndRefillJobs);
+      return next;
+    };
+    return { G, moves, store, tree, view, accepted, start, remove };
+  }
+
+  function lastApRefillSetup(marked: boolean) {
+    window.matchMedia = jest.fn(() => ({ matches: false })) as unknown as typeof window.matchMedia;
+    const client = Client({
+      game: {
+        ...OpenStarTerVillage,
+        seed: 'last-ap-refill',
+        setup: (context) => {
+          const G = setupGame(context, { forcedFirstEvent: SLASH_EVENT_FUNCTION_NAME });
+          PlayersMutator.resetActionTokens(G.players, '0', 1);
+          if (!marked) delete G.rules.slashWildJobCard;
+          return G;
+        },
+      },
+      numPlayers: 2,
+      playerID: '0',
+      multiplayer: Local(),
+    });
+    client.start();
+    const store = makeStore();
+    const tree = () => refillBoard(store, {
+      ...client,
+      ...client.getState()!,
+      isMultiplayer: true,
+    });
+    const view = render(tree());
+    return { client, rerender: () => view.rerender(tree()) };
+  }
+  const incomingAbsent = () => {
+    expect(screen.queryByTestId('job-card-n1')).toBeNull();
+    expect(screen.queryByTestId('job-card-n2')).toBeNull();
+    expect(document.querySelector('[data-motion]')).toBeNull();
+  };
+
+  it('puts 取消 / 確認人力 in the market header: one ca-confirm, REFILL inactive, DONE off at zero', () => {
+    const { start } = refillSetup();
+    start();
+    const actions = screen.getByTestId('job-market-actions');
+    expect(screen.getAllByTestId('ca-confirm')).toHaveLength(1);
+    expect(actions.contains(screen.getByTestId('ca-confirm'))).toBe(true);
+    expect(actions.contains(screen.getByTestId('refill-cancel'))).toBe(true);
+    expect((screen.getByTestId('refill-jobs') as HTMLButtonElement).disabled).toBe(true);
+    expect(confirmButton().disabled).toBe(true);
+    expect(screen.getByTestId('ca-cancel')).toBeTruthy();
+    expect(screen.getAllByText(/點人力卡右上角的 ×/).length).toBeGreaterThan(0);
+  });
+
+  it('shrinks the old card inertly, then shows a ghost; count stays; no incoming face ever mounts', () => {
+    const { start, remove } = refillSetup();
+    start();
+    remove('B');
+    expect(screen.queryByTestId('job-remove-B')).toBeNull();
+    expect(screen.getByTestId('job-card-B').getAttribute('data-shrinking')).toBe('true');
+    expect(screen.getByTestId('job-market-count').textContent).toBe('JOB MARKET · 5 CARDS');
+    advance(260);
+    const ghost = screen.getByTestId('job-card-B');
+    expect(ghost.getAttribute('data-visual-state')).toBe('ghost');
+    expect(ghost.getAttribute('aria-label')).toBe('美術設計（已移除）');
+    expect(screen.getByTestId('job-market-count').textContent).toBe('JOB MARKET · 5 CARDS');
+    expect(confirmButton().disabled).toBe(false);
+    incomingAbsent();
+    ['A', 'C', 'D', 'E'].forEach((id) => remove(id));
+    advance(260);
+    expect(document.querySelectorAll('[data-visual-state="ghost"]')).toHaveLength(5);
+    expect(document.querySelector('.job-remove')).toBeNull();
+    incomingAbsent();
+  });
+
+  it('moves keyboard focus to the next live × and then to CANCEL', () => {
+    const { start } = refillSetup();
+    start();
+    const first = screen.getByTestId('job-remove-D');
+    first.focus();
+    fireEvent.click(first);
+    expect(document.activeElement).toBe(screen.getByTestId('job-remove-E'));
+    fireEvent.click(screen.getByTestId('job-remove-E'));
+    expect(document.activeElement).toBe(screen.getByTestId('refill-cancel'));
+  });
+
+  it.each(['refill-cancel', 'ca-cancel'])('%s restores the originals: no move, AP, reveal or timers left', (testid) => {
+    const { start, remove, moves, store, G } = refillSetup();
+    start();
+    remove('B');
+    remove('C');
+    fireEvent.click(screen.getByTestId(testid));
+    expect(store.getState().actionSteps.currentAction).toBeNull();
+    expect(Object.keys(store.getState().jobSlots.selectedSlots)).toHaveLength(0);
+    expect(moves.removeAndRefillJobs).not.toHaveBeenCalled();
+    expect(ids()).toEqual(['A', 'B', 'C', 'D', 'E']);
+    expect(document.querySelectorAll('[data-visual-state="ghost"], [data-shrinking]')).toHaveLength(0);
+    expect(screen.getByTestId('ap-dots').getAttribute('data-ap')).toBe(String(4));
+    expect(G.table.jobSlots).toHaveLength(5);
+    incomingAbsent();
+    advance(5000);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('dispatches once on DONE, keeps ghosts, and does not treat rejected/unrelated G as success', () => {
+    const { start, remove, moves, view, tree, G } = refillSetup();
+    start();
+    remove('B');
+    remove('C');
+    advance(260);
+    fireEvent.click(confirmButton());
+    expect(moves.removeAndRefillJobs).toHaveBeenCalledTimes(1);
+    expect(moves.removeAndRefillJobs).toHaveBeenCalledWith(['B', 'C'], undefined);
+    expect(document.querySelectorAll('[data-visual-state="ghost"]')).toHaveLength(2);
+    // numMoves moved but nothing else did: still not accepted.
+    view.rerender(tree(G, 1, 1));
+    expect(document.querySelectorAll('[data-visual-state="ghost"]')).toHaveLength(2);
+    // The cards left but no AP was paid / slot not occupied: unrelated G.
+    const unrelated = JSON.parse(JSON.stringify(G)) as GameState;
+    unrelated.table.jobSlots = unrelated.table.jobSlots.filter((c) => !['B', 'C'].includes(c.id));
+    JobSlotsMutator.addJobCards(unrelated.table.jobSlots, [{ id: 'n1', name: '工程師' }, { id: 'n2', name: '工程師' }]);
+    view.rerender(tree(unrelated));
+    incomingAbsent();
+    expect(rowIds()).toEqual(['A', 'B', 'C', 'D', 'E']);
+    advance(2500);
+    // Gave up waiting: G is simply shown, no toast, no success.
+    expect(screen.queryByText('已更換成新人力')).toBeNull();
+    expect(screen.queryByTestId('score-popup')).toBeNull();
+    expect(screen.queryByTestId('refill-cancel')).toBeNull();
+  });
+
+  it('after acceptance: empty slots, survivors slide left, then new cards deal one at a time at the right end', () => {
+    const { start, remove, moves, view, tree, accepted } = refillSetup();
+    start();
+    remove('B');
+    remove('C');
+    advance(260);
+    fireEvent.click(confirmButton());
+    expect(moves.removeAndRefillJobs).toHaveBeenCalledTimes(1);
+    expect(confirmButton).toThrow(); // controls left the header with the action
+    incomingAbsent();
+    view.rerender(tree(accepted(['B', 'C'], ['n1', 'n2'])));
+    // Ghosts clear to empty slots without a face flash; incoming stay hidden.
+    expect(rowIds()).toEqual(['A', 'EMPTY', 'EMPTY', 'D', 'E']);
+    expect(screen.queryByTestId('job-card-B')).toBeNull();
+    incomingAbsent();
+    expect(screen.getByTestId('score-popup').textContent).toBe('影響力+1');
+    expect(screen.queryByText('已更換成新人力')).toBeNull();
+    // Survivors close every gap, relative order kept, before any card is dealt.
+    advance(240);
+    expect(rowIds()).toEqual(['A', 'D', 'E', 'EMPTY', 'EMPTY']);
+    incomingAbsent();
+    // First new card flies in right after the last card on the table.
+    advance(300);
+    expect(rowIds()).toEqual(['A', 'D', 'E', 'n1', 'EMPTY']);
+    expect(screen.getByTestId('job-card-n1').getAttribute('data-motion')).toBe('deal');
+    expect(screen.queryByTestId('job-card-n2')).toBeNull();
+    // It lands before the next one flies; survivors never move.
+    advance(520);
+    expect(rowIds()).toEqual(['A', 'D', 'E', 'n1', 'n2']);
+    expect(screen.getByTestId('job-card-n1').getAttribute('data-motion')).toBeNull();
+    expect(screen.getByTestId('job-card-n2').getAttribute('data-motion')).toBe('deal');
+    expect(screen.queryByText('已更換成新人力')).toBeNull();
+    // The last landing opens the toast, separate from the score popup.
+    advance(520);
+    expect(rowIds()).toEqual(['A', 'D', 'E', 'n1', 'n2']);
+    expect(screen.getByText('已更換成新人力')).toBeTruthy();
+    expect(screen.getByTestId('score-popup').textContent).toBe('影響力+1');
+    expect(screen.getByTestId('job-market-count').textContent).toBe('JOB MARKET · 5 CARDS');
+    expect(document.querySelector('[data-motion]')).toBeNull();
+    expect(document.querySelector('.push-in, [data-motion="push-in"]')).toBeNull();
+    advance(2000);
+    expect(screen.queryByText('已更換成新人力')).toBeNull();
+    expect(screen.queryByTestId('score-popup')).toBeNull();
+        expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it.each([false, true])('plays refill feedback after the last AP hands off the turn (marked: %s)', (marked) => {
+    const { client, rerender } = lastApRefillSetup(marked);
+    try {
+      const before = client.getState()!;
+      const oldIds = getRealJobCards(before.G.table.jobSlots).map(({ id }) => id);
+      const [removed, ...survivors] = oldIds;
+      expect(rowIds()).toEqual(marked ? ['slash-0-1', ...oldIds] : oldIds);
+
+      start();
+      remove(removed);
+      fireEvent.click(confirmButton());
+
+      const after = client.getState()!;
+      const liveIds = after.G.table.jobSlots.map(({ id }) => id);
+      const incoming = liveIds[liveIds.length - 1];
+      expect(after.ctx).toMatchObject({ turn: before.ctx.turn + 1, currentPlayer: '1' });
+      expect(PlayersSelector.getNumActionTokens(after.G.players, '0')).toBe(RuleSelector.getPlayerMaxActionTokens(after.G.rules));
+      expect(after.G.table.actionSlots.removeAndRefillJobs.isOccupied).toBe(false);
+      expect(oldIds).not.toContain(incoming);
+      expect(liveIds).toEqual([...survivors, incoming]);
+
+      rerender();
+      expect(rowIds()).toEqual(['EMPTY', ...survivors]);
+      expect(screen.getByTestId('score-popup').textContent).toBe('影響力+1');
+      advance(REFILL_TIMING.empty + REFILL_TIMING.shift);
+      expect(rowIds()).toEqual(liveIds);
+      expect(screen.getByTestId(`job-card-${incoming}`).getAttribute('data-motion')).toBe('deal');
+      expect(screen.queryByText('已更換成新人力')).toBeNull();
+      advance(REFILL_TIMING.deal);
+      expect(screen.getByText('已更換成新人力')).toBeTruthy();
+      expect(rowIds()).toEqual(liveIds);
+    } finally {
+      client.stop();
+    }
+  });
+
+  it('clears a refill rejected after the turn already moved on', () => {
+    const { client, rerender } = lastApRefillSetup(true);
+    const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+    const refill = jest.spyOn(client.moves, 'removeAndRefillJobs');
+    try {
+      const before = client.getState()!;
+      const oldIds = getRealJobCards(before.G.table.jobSlots).map(({ id }) => id);
+      start();
+      remove(oldIds[0]);
+      client.moves.endActionTurn();
+      const after = client.getState()!;
+      expect(after.ctx).toMatchObject({ turn: before.ctx.turn + 1, currentPlayer: '1' });
+
+      fireEvent.click(confirmButton());
+      expect(refill).toHaveBeenCalledWith([oldIds[0]], undefined);
+      expect(client.getState()!._stateID).toBe(after._stateID);
+      rerender();
+      expect(screen.getByTestId('job-market').getAttribute('data-refill-phase')).toBeNull();
+      expect(rowIds()).toEqual(oldIds);
+      advance(REFILL_TIMING.reject);
+      expect(screen.queryByText('已更換成新人力')).toBeNull();
+      expect(screen.queryByTestId('score-popup')).toBeNull();
+    } finally {
+      error.mockRestore();
+      client.stop();
+    }
+  });
+
+  it('never enters a refill card with translateY(100%) or the pushUp keyframes', () => {
+    const css = readFileSync(join(__dirname, '../../app/globals.css'), 'utf8');
+    const section = css.slice(css.indexOf('/* ===== issue 496: refill flow'), css.indexOf('/* ===== end issue 496'));
+    expect(section).toContain("data-motion='deal'");
+    expect(section.replace(/\/\*[\s\S]*?\*\//g, '')).not.toMatch(/pushUp|push-in|translateY\(100%\)/);
+  });
+
+  it('reduced motion: acceptance-only in-place faces in the same final order, no flight or stagger', () => {
+    const { start, remove, view, tree, accepted } = refillSetup({ reduced: true });
+    start();
+    remove('B');
+    remove('C');
+    advance(260);
+    fireEvent.click(confirmButton());
+    incomingAbsent();
+    expect(rowIds()).toEqual(['A', 'B', 'C', 'D', 'E']);
+    view.rerender(tree(accepted(['B', 'C'], ['n1', 'n2'])));
+    expect(rowIds()).toEqual(['A', 'D', 'E', 'n1', 'n2']);
+    expect(document.querySelector('[data-motion], [data-testid="job-slot-empty"]')).toBeNull();
+    expect(screen.getByText('已更換成新人力')).toBeTruthy();
+    expect(screen.getByTestId('score-popup').textContent).toBe('影響力+1');
+  });
+
+  it('drops the pending refill on a turn change and when another action is chosen', () => {
+    const { start, remove, view, tree, G } = refillSetup();
+    start();
+    remove('B');
+    advance(260);
+    fireEvent.click(confirmButton());
+    expect(document.querySelectorAll('[data-visual-state="ghost"]')).toHaveLength(1);
+    view.rerender(tree(G, 2));
+    expect(document.querySelectorAll('[data-visual-state="ghost"]')).toHaveLength(0);
+    advance(2500); // the pre-existing silent-rejection watch is the only timer left
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+  it('unmounting mid-deal leaves no timers behind', () => {
+    const { start, remove, view, tree, accepted } = refillSetup();
+    start();
+    remove('B');
+    advance(260);
+    fireEvent.click(confirmButton());
+    view.rerender(tree(accepted(['B'], ['n1'])));
+    advance(300);
+    view.unmount();
+    jest.advanceTimersByTime(2500); // ContextAction's own silent-rejection watch
+    expect(jest.getTimerCount()).toBe(0);
+  });
 });
