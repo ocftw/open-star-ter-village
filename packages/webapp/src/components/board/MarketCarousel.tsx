@@ -14,10 +14,13 @@ export default function MarketCarousel({
   children,
   label,
   resetKey,
+  plain = false,
 }: {
   children: ReactNode;
   label: string;
   resetKey?: string | number | null;
+  /** Mobile: swipe only — no « » buttons or edge fades. */
+  plain?: boolean;
 }) {
   const rowRef = useRef<HTMLDivElement>(null);
   const [sides, setSides] = useState({ prev: false, next: false });
@@ -70,8 +73,8 @@ export default function MarketCarousel({
 
   return (
     <div className="market-carousel">
-      {sides.prev && <span className="market-carousel__fade market-carousel__fade--prev" aria-hidden="true" />}
-      {sides.next && <span className="market-carousel__fade market-carousel__fade--next" aria-hidden="true" />}
+      {!plain && sides.prev && <span className="market-carousel__fade market-carousel__fade--prev" aria-hidden="true" />}
+      {!plain && sides.next && <span className="market-carousel__fade market-carousel__fade--next" aria-hidden="true" />}
       <div
         ref={rowRef}
         className="market-carousel__row"
@@ -82,7 +85,7 @@ export default function MarketCarousel({
       >
         {children}
       </div>
-      {sides.prev && (
+      {!plain && sides.prev && (
         <IconButton
           label={`${label}往左`}
           className="market-carousel__btn market-carousel__btn--prev"
@@ -92,7 +95,7 @@ export default function MarketCarousel({
           <DoubleChevron direction="left" size={18} />
         </IconButton>
       )}
-      {sides.next && (
+      {!plain && sides.next && (
         <IconButton
           label={`${label}往右`}
           className="market-carousel__btn market-carousel__btn--next"

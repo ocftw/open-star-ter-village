@@ -6,6 +6,7 @@ import BoardProjectSlot from './BoardProjectSlot';
 import { ProfessionPicker } from './professionPicker';
 import { capacityHint, splitProjectSlots } from './projectArea';
 import type { ContributionFeedback } from './useContributionFeedback';
+import { useIsMobile } from '@/lib/useIsMobile';
 
 const YOURS_EMPTY = '還沒有發起專案。按右側「發起專案」開始。';
 const OTHERS_EMPTY = '其他玩家還沒有發起專案。';
@@ -22,6 +23,7 @@ export default function ProjectArea({
   contributionFeedback?: ContributionFeedback | null;
 }) {
   const { G, ctx, playerID, matchData } = gameContext;
+  const isMobile = useIsMobile();
   const { yours, others } = splitProjectSlots(G.table.projectBoard, playerID);
   const maxSlots = RuleSelector.getTableMaxProjectSlots(G.rules);
   const available = G.table.projectBoard.length - (yours.length + others.length);
@@ -55,9 +57,14 @@ export default function ProjectArea({
     </span>
   );
 
-  const cards = (slots: ProjectSlotState[], empty: string) =>
+  const cards = (slots: ProjectSlotState[], empty: string, label: string) =>
     slots.length > 0 ? (
-      <div className="project-area-grid">
+      <div
+        className="project-area-grid"
+        data-testid="project-area-grid"
+        tabIndex={isMobile ? 0 : undefined}
+        aria-label={isMobile ? label : undefined}
+      >
         {slots.map((slot) => (
           <BoardProjectSlot
             key={slot.id}
@@ -91,7 +98,7 @@ export default function ProjectArea({
             <h3>你的專案</h3>
             {hint}
           </div>
-          {cards(yours, YOURS_EMPTY)}
+          {cards(yours, YOURS_EMPTY, '你的專案')}
         </section>
       )}
       <section aria-label="他人的專案" data-testid="projects-others">
@@ -99,7 +106,7 @@ export default function ProjectArea({
           <h3>他人的專案</h3>
           {observer && hint}
         </div>
-        {cards(others, OTHERS_EMPTY)}
+        {cards(others, OTHERS_EMPTY, '他人的專案')}
       </section>
     </div>
   );
