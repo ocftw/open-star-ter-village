@@ -44,8 +44,9 @@ export default function DevToolsWidget({
         style={{
           position: 'fixed',
           right: isMobile ? 12 : 20,
-          top: isMobile ? 72 : 'auto',
-          bottom: isMobile ? 'auto' : 20,
+          // Mobile: float above the action dock (#522) so it never covers the strip's EVENT button.
+          top: 'auto',
+          bottom: isMobile ? 96 : 20,
           zIndex: 1301,
           width: 40,
           height: 40,

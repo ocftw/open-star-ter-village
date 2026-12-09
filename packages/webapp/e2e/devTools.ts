@@ -56,3 +56,17 @@ export async function selectDevTransport(
   await dismissRoundStartOverlay(page);
   await closeDevTools(page);
 }
+
+/**
+ * Mobile (#522): the action panel lives in the dock's 行動 container, which starts
+ * closed. Opens it when the dock is present; a no-op on desktop.
+ */
+export async function openActionPanel(page: Page): Promise<void> {
+  const dock = page.getByTestId('dock-action');
+  if (!(await dock.count()) || !(await dock.isVisible())) return;
+  if ((await dock.getAttribute('aria-expanded')) !== 'true') await dock.click();
+  await expect(dock).toHaveAttribute('aria-expanded', 'true');
+}
+
+/** 結束我的回合: the dock button on mobile (#521, exactly one), the panel footer button on desktop. */
+export const endTurnButton = (page: Page) => page.locator('[data-testid="dock-end-turn"], [data-testid="end-turn"]');

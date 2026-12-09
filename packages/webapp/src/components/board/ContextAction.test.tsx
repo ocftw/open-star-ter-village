@@ -31,6 +31,7 @@ import { RefillFlowProvider } from './RefillFlow';
 import { REFILL_TIMING } from './refillFlowModel';
 import BoardProjectSlot from './BoardProjectSlot';
 import MobileSheet from './MobileSheet';
+import MobileActionDock from './MobileActionDock';
 import { isContributionAction, useContributionFeedback } from './useContributionFeedback';
 import { StartProjectContext, useStartProject } from './useStartProject';
 
@@ -450,6 +451,34 @@ it.each([true, false])('plays feedback only for the accepted contribution (accep
     expect(screen.getByTestId('ap-dots').getAttribute('data-ap')).toBe('4');
   }
   expect(screen.queryByTestId('contribution-gain')).toBeNull();
+});
+
+it('shows rejection feedback even when the mobile dock sheet is closed (ML-A4)', () => {
+  const { gameContext, store, unmount } = setup();
+  unmount();
+  render(
+    <Provider store={store}>
+      <MobileActionDock
+        open={false}
+        onToggleAction={jest.fn()}
+        onEndTurn={jest.fn()}
+        sheet={(
+          <StartProjectTestProvider gameContext={gameContext}>
+            <ActionBoard gameContext={gameContext} />
+          </StartProjectTestProvider>
+        )}
+      />
+    </Provider>,
+  );
+  expect(screen.getByTestId('mobile-action-sheet').hasAttribute('hidden')).toBe(true);
+  fireEvent.click(actionButton(UserActionMoves.ContributeOwnedProjects));
+  fireEvent.click(screen.getByTestId('contribution-increment'));
+  fireEvent.click(confirmButton());
+  act(() => { jest.advanceTimersByTime(2000); });
+  const toast = screen.getByTestId('action-error-toast');
+  expect(toast).toBeTruthy();
+  expect(toast.closest('[hidden]')).toBeNull();
+  expect(toast.closest('[data-testid="mobile-action-sheet"]')).toBeNull();
 });
 
 it('clears selections and interactivity when switching actions and cancelling', () => {

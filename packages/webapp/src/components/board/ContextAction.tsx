@@ -65,8 +65,14 @@ type ModeCopy = {
  */
 export default function ContextAction({
   gameContext, startMountRef, startHand, startMarket, contributionMount, onContributionSubmit, onContributionCancel,
+  presentation = 'desktop',
 }: {
   gameContext: GameContext;
+  /**
+   * 'mobile-sheet' (#521) renders the action list inside the dock sheet: AP stays in the
+   * turn strip and 結束我的回合 lives only in the dock. Behaviour is identical.
+   */
+  presentation?: 'desktop' | 'mobile-sheet';
   startMountRef?: React.RefObject<HTMLDivElement>;
   startHand?: React.ReactNode;
   startMarket?: React.ReactNode;
@@ -107,7 +113,13 @@ export default function ContextAction({
   React.useLayoutEffect(() => {
     if (!startActive && wasStarting.current) {
       const startButton = panelRef.current?.querySelector<HTMLButtonElement>('[data-testid="action-createProject"]');
-      if (startButton && !startButton.disabled) startButton.focus();
+      const sheetHeading = presentation === 'mobile-sheet'
+        ? document.getElementById('mobile-action-sheet-heading')
+        : null;
+      if (sheetHeading) {
+        sheetHeading.focus({ preventScroll: true });
+        sheetHeading.scrollIntoView?.({ block: 'nearest' });
+      } else if (startButton && !startButton.disabled) startButton.focus();
       else panelRef.current?.focus();
     }
     wasStarting.current = startActive;
@@ -147,7 +159,8 @@ export default function ContextAction({
   }, [hasPendingContribution, contributionActive]);
 
   useEffect(() => {
-    if (!startActive) return;
+    // On the mobile sheet Escape only folds the dock; selections are kept.
+    if (!startActive || presentation === 'mobile-sheet') return;
     const handleEscape = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('dialog[open]')) return;
       event.preventDefault();
@@ -155,7 +168,7 @@ export default function ContextAction({
     };
     document.addEventListener('keydown', handleEscape);
     return () => document.removeEventListener('keydown', handleEscape);
-  }, [startActive, dispatch]);
+  }, [startActive, dispatch, presentation]);
 
   const selectionState = {
     selectedHandProjectCards: start ? (start.picks.projectId ? [start.picks.projectId] : []) : Object.keys(handSelection).filter((id) => handSelection[id]),
@@ -254,6 +267,7 @@ export default function ContextAction({
 
   if (playerID === null) return null;
 
+  const inSheet = presentation === 'mobile-sheet';
   const actionTokens = PlayersSelector.getNumActionTokens(G.players, playerID);
   const isMyTurn = playerID === ctx.currentPlayer;
   if (!isMyTurn) return null;
@@ -416,7 +430,15 @@ export default function ContextAction({
     dispatch(resetAction());
   };
 
-  const handleCancel = () => dispatch(resetAction());
+  const handleCancel = () => {
+    if (presentation === 'mobile-sheet') {
+      const heading = document.getElementById('mobile-action-sheet-heading');
+      heading?.focus({ preventScroll: true });
+      heading?.scrollIntoView?.({ block: 'nearest' });
+    }
+    dispatch(resetAction());
+  };
+
 
   const selectionProgress = (name: RegularActionName): string => {
     const s = selectionState;
@@ -607,7 +629,7 @@ export default function ContextAction({
       data-overtime={overtime || undefined}
     >
       <div className="start-project-panel-main" hidden={startActive && !!startHand}>
-        <div className="gr-action-panel__ap">
+        {!inSheet && <div className="gr-action-panel__ap">
           <strong>AP</strong>
           <div
             className="gr-action-panel__dots"
@@ -620,9 +642,11 @@ export default function ContextAction({
               <span key={i} className="gr-action-panel__dot" data-remaining={i < actionTokens} aria-hidden="true" />
             ))}
           </div>
-        </div>
+        </div>}
         <div className="gr-action-panel__heading">
-          <h2>行動</h2>
+          {inSheet
+            ? <h2 id="mobile-action-sheet-heading" tabIndex={-1} data-testid="mobile-action-sheet-heading">行動</h2>
+            : <h2>行動</h2>}
           <span>本回合剩餘次數</span>
         </div>
         <div className="gr-action-panel__actions">
@@ -683,31 +707,38 @@ export default function ContextAction({
         {inMarket
           ? (marketActions ? createPortal(refillControls, marketActions) : refillControls)
           : confirmButton}
-        <div className="gr-action-panel__footer">
+        <div className={inSheet ? 'gr-action-panel__footer gr-action-panel__footer--sheet' : 'gr-action-panel__footer'}>
           <Button variant="sec" data-testid="ca-cancel" onClick={handleCancel} disabled={!currentAction}>
             取消行動
           </Button>
-          <Button data-testid="end-turn" onClick={() => dispatch(setCurrentAction(UserActionMoves.EndActionTurn))}>
-            結束我的回合
-          </Button>
+          {!inSheet && (
+            <Button data-testid="end-turn" onClick={() => dispatch(setCurrentAction(UserActionMoves.EndActionTurn))}>
+              結束我的回合
+            </Button>
+          )}
         </div>
         </>}
       </div>
       {contributionMount ? createPortal(contributionBar, contributionMount) : contributionBar}
       {startMountRef?.current ? createPortal(startFlow, startMountRef.current) : startFlow}
-      <Toast open={startRejected && snackbar.open} tone="alert" onClose={closeSnackbar} className="start-project__toast">
-        {startRejected && snackbar.open && <span data-testid="action-error-toast">{snackbar.message}</span>}
-      </Toast>
-      <Snackbar
-        open={!startRejected && snackbar.open}
-        autoHideDuration={6000}
-        onClose={closeSnackbar}
-        anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
-      >
-        <Alert severity={snackbar.severity} onClose={closeSnackbar} data-testid="action-error-toast">
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
+      {createPortal(
+        <>
+          <Toast open={startRejected && snackbar.open} tone="alert" onClose={closeSnackbar} className="start-project__toast">
+            {startRejected && snackbar.open && <span data-testid="action-error-toast">{snackbar.message}</span>}
+          </Toast>
+          <Snackbar
+            open={!startRejected && snackbar.open}
+            autoHideDuration={6000}
+            onClose={closeSnackbar}
+            anchorOrigin={{ vertical: 'top', horizontal: 'center' }}
+          >
+            <Alert severity={snackbar.severity} onClose={closeSnackbar} data-testid="action-error-toast">
+              {snackbar.message}
+            </Alert>
+          </Snackbar>
+        </>,
+        document.body,
+      )}
     </section>
   );
 }
