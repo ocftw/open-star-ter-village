@@ -18,7 +18,6 @@ on:
       - '.github/workflows/deploy.yml'
       - '.github/workflows/update-homepage-visual-baselines.yml'
   pull_request:
-    branches: [main]
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -30,6 +29,7 @@ jobs:
     outputs:
       webapp: ${{ steps.filter.outputs.webapp }}
       homepage: ${{ steps.filter.outputs.homepage }}
+      homepage_preview: ${{ steps.filter.outputs.homepage_preview }}
       policy: ${{ steps.filter.outputs.policy }}
 
     steps:
@@ -51,6 +51,7 @@ jobs:
 
           webapp=false
           homepage=false
+          homepage_preview=false
           policy=false
 
           while IFS= read -r file; do
@@ -58,15 +59,20 @@ jobs:
               packages/webapp/*|Dockerfile|.dockerignore|fly.toml|.github/workflows/deploy.yml)
                 webapp=true
                 ;;
-              homepage/*|.github/workflows/update-homepage-visual-baselines.yml)
+              .github/workflows/update-homepage-visual-baselines.yml)
                 homepage=true
                 ;;
-              netlify.toml|netlify/*)
+              # Mirrors the paths in netlify.toml's build.ignore: only these
+              # trigger a Netlify Deploy Preview. Workflow-only changes make
+              # Netlify cancel the deploy, leaving no preview to smoke test.
+              homepage/*|netlify.toml|netlify/*)
                 homepage=true
+                homepage_preview=true
                 ;;
               package.json|pnpm-lock.yaml|pnpm-workspace.yaml)
                 webapp=true
                 homepage=true
+                homepage_preview=true
                 ;;
               .github/scripts/validate-pr-evidence.*|.github/workflows/pr-evidence.yml|.github/pull_request_template.md|.github/copilot-instructions.md|CONTRIBUTING.md|AGENTS.md|CLAUDE.md)
                 policy=true
@@ -81,6 +87,7 @@ jobs:
 
           echo "webapp=$webapp" >> "$GITHUB_OUTPUT"
           echo "homepage=$homepage" >> "$GITHUB_OUTPUT"
+          echo "homepage_preview=$homepage_preview" >> "$GITHUB_OUTPUT"
           echo "policy=$policy" >> "$GITHUB_OUTPUT"
 
   webapp:
@@ -88,6 +95,20 @@ jobs:
     needs: changes
     if: ${{ needs.changes.outputs.webapp == 'true' }}
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: osv_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d osv_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
 
     steps:
       - uses: actions/checkout@v4
@@ -102,6 +123,8 @@ jobs:
       - run: pnpm webapp lint
       - run: pnpm webapp exec tsc --noEmit
       - run: pnpm webapp test --runInBand
+        env:
+          TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/osv_test
       - name: Install Chromium
         env:
           PLAYWRIGHT_BROWSERS_PATH: /tmp/pw-browsers
@@ -157,7 +180,7 @@ jobs:
   homepage-preview:
     name: Homepage preview smoke
     needs: changes
-    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.homepage == 'true' }}
+    if: ${{ github.event_name == 'pull_request' && needs.changes.outputs.homepage_preview == 'true' }}
     runs-on: ubuntu-latest
 
     steps:
