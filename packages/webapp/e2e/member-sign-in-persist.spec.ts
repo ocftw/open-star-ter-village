@@ -371,6 +371,8 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
     ]);
 
     await page.getByRole('button', { name: /start game/i }).click();
+    // The ranking panel is desktop-only since the mobile board redesign.
+    await guest.setViewportSize({ width: 1280, height: 900 });
     await expect(guest.getByTestId(`ranking-row-${guestName}`)).toBeVisible({ timeout: 20_000 });
     await dismissRoundStartOverlay(guest);
     await noHorizontalOverflow(guest, 1280);
