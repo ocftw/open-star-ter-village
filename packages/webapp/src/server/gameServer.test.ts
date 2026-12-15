@@ -144,8 +144,8 @@ it('rejects invalid seat proofs and includes retry headers when link attempts hi
   expect(limited.headers.get('cache-control')).toBe('no-store');
 });
 
-it('keys the per-client seat link limit on Fly-Client-IP, ignores X-Forwarded-For and falls back to the socket address', async () => {
-  const { lobby, url } = await start([counter], MEMBER_ENV, new FakeMatchesSql());
+async function seatLinkAttempts(env: Record<string, string | undefined>) {
+  const { lobby, url } = await start([counter], env, new FakeMatchesSql());
   jest.spyOn(Date, 'now').mockReturnValue(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
   const host = { Authorization: `Bearer ${await issueTestHostToken(secretBytes, { sub: 'member-host' })}` };
   const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: host });
@@ -166,7 +166,11 @@ it('keys the per-client seat link limit on Fly-Client-IP, ignores X-Forwarded-Fo
       expect(await attempt(authorization, headers)).toBe(403);
     }
   };
-  const probe = await member();
+  return { attempt, fillBucket, probe: await member() };
+}
+
+it('on Fly, keys the per-client seat link limit on Fly-Client-IP, ignores X-Forwarded-For and falls back to the socket address', async () => {
+  const { attempt, fillBucket, probe } = await seatLinkAttempts({ ...MEMBER_ENV, FLY_APP_NAME: 'osv-test' });
 
   await fillBucket({ 'Fly-Client-IP': '203.0.113.1' }, 30);
   expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.1' })).toBe(429);
@@ -180,6 +184,15 @@ it('keys the per-client seat link limit on Fly-Client-IP, ignores X-Forwarded-Fo
   expect(await attempt(probe)).toBe(429);
   expect(await attempt(probe, { 'X-Forwarded-For': '198.51.100.10' })).toBe(429);
   expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.3' })).toBe(403);
+});
+
+it('off Fly, ignores a client-supplied Fly-Client-IP and keys the limit on the socket address', async () => {
+  const { attempt, fillBucket, probe } = await seatLinkAttempts(MEMBER_ENV);
+
+  // Rotating the header does not give a client fresh buckets.
+  for (let i = 0; i < 3; i++) await fillBucket({ 'Fly-Client-IP': `203.0.113.${i * 10 + 1}` }, 10);
+  expect(await attempt(probe)).toBe(429);
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.99' })).toBe(429);
 });
 
 describe('member host on create (DB-A1, DB-C1)', () => {

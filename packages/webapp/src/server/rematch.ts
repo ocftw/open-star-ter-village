@@ -111,20 +111,27 @@ async function readJson(req: NodeJS.ReadableStream, limit = 64 * 1024): Promise<
 
 /**
  * Rate-limit key for the requesting client. Koa's `app.proxy` stays off, so
- * behind Fly's proxy `ctx.ip` is the proxy for everyone. Fly's edge sets
- * `Fly-Client-IP` and overwrites any client-supplied value, so it is trusted;
- * `X-Forwarded-For` is client-controllable and deliberately ignored. Without
- * the header (local runs, direct connections) fall back to the socket address.
+ * behind Fly's proxy `ctx.ip` is the proxy for everyone. Fly's proxy (the
+ * game server port has an `http` handler in fly.toml) sets `Fly-Client-IP`
+ * and overwrites any client-supplied value, so it is trusted only when
+ * `trustFly` says this process runs behind it; elsewhere (local runs, other
+ * hosts, direct connections) anyone can send the header and the socket
+ * address is the key. `X-Forwarded-For` is client-controllable and ignored.
  */
-export const clientIp = (ctx: { ip: string; get(field: string): string }) =>
-  ctx.get('Fly-Client-IP').trim() || ctx.ip;
+export const clientIp = (ctx: { ip: string; get(field: string): string }, trustFly: boolean) =>
+  (trustFly && ctx.get('Fly-Client-IP').trim()) || ctx.ip;
+
+/** Fly sets `FLY_APP_NAME` in every Machine's environment; read once at startup. */
+export const runsBehindFlyProxy = (env: Record<string, string | undefined>) => Boolean(env.FLY_APP_NAME);
 
 const isSeated = (player: PlayerMetadata | undefined) => Boolean(player?.name);
 
 export function createRematchRules(
   db: MatchStore & HostAwareStore,
-  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store }: {
+  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store, trustFlyClientIp = false }: {
     hostGraceMs?: number; now?: () => number; store?: MemberPostgresStore;
+    /** Key the seat-link client limit on `Fly-Client-IP` (see {@link clientIp}). */
+    trustFlyClientIp?: boolean;
   } = {},
 ) {
   const creatingRematch = new AsyncLocalStorage<Rematch>();
@@ -307,7 +314,7 @@ export function createRematchRules(
       memberAttempts.clear();
       ipAttempts.clear();
     }
-    const client = clientIp(ctx);
+    const client = clientIp(ctx, trustFlyClientIp);
     const memberCount = memberAttempts.get(member) ?? 0;
     const ipCount = ipAttempts.get(client) ?? 0;
     if (memberCount >= 10 || ipCount >= 30) {
