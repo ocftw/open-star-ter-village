@@ -12,7 +12,9 @@ import { SeatConflictError, seatCredentialHash, SequelizeSeatsSql, type SeatsSql
 
 /**
  * Pool and timeouts for the game store; see `MEMBER_POOL_OPTIONS` in
- * `members/database.ts` for the 20-connection budget (this pool: 5).
+ * `members/database.ts` for the 20-connection budget (this pool: 5, the
+ * Next.js pool: 4, so 18 while a deploy runs two machines, leaving 2 for an
+ * admin session).
  *
  * The database may be asleep (8-15 s to wake), so connecting gets 30 s, and
  * `acquire` (which in sequelize-pool includes creating the connection and its
