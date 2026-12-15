@@ -7,6 +7,7 @@ import { SocketIO } from 'boardgame.io/multiplayer';
 import game from '@/game';
 import { playerView } from '@/game/core/playerView';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
+import { RESYNC_RETRY } from './persistence/persistentMaster';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
 
@@ -466,6 +467,93 @@ describe('sleeping or hanging database', () => {
     alice.moves.bump();
     await until(() => bob.getState()!.G.n === 43, 2_000, 'next move after resync');
     await until(() => sql.rows.get(matchID)!.state_id === 10);
+  });
+
+  async function lateStaleTable() {
+    const sql = new FakeMatchesSql();
+    const { url, lobby } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [credA, credB] = await seatTwo(lobby, 'counter', matchID);
+    const alice = connect(url, counter, matchID, '0', credA);
+    const bob = connect(url, counter, matchID, '1', credB);
+    await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+    await until(() => sql.rows.get(matchID) !== undefined);
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 1, 2_000, 'move reaches the other seat');
+    // Meanwhile another writer moved the stored match to state 9.
+    const row = sql.rows.get(matchID)!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
+    const open = () => { sql.writeGate = undefined; wake(); };
+    return { sql, lobby, matchID, alice, bob, open };
+  }
+  const resynced = async (...players: ReturnType<typeof connect>[]) => {
+    for (const client of players) {
+      await until(() => client.getState()!._stateID === 9 && client.getState()!.G.n === 42, 2_000, 'client resynced');
+    }
+  };
+
+  it('retries the resync when reloading the rejected match fails once, and keeps live seats connected', async () => {
+    const { sql, lobby, matchID, alice, bob, open } = await lateStaleTable();
+    sql.failReadsNext(1); // the reload after the stale rejection hits one transient error
+    open();
+    await resynced(alice, bob);
+    // The reloaded seats still have open sockets: the lobby must not see an abandoned table.
+    const { players } = await lobby.getMatch('counter', matchID);
+    expect(players.map((p) => p.isConnected)).toEqual([true, true]);
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 43, 2_000, 'next move after resync');
+    await until(() => sql.rows.get(matchID)!.state_id === 10);
+  });
+
+  it('resyncs on the next update once timed resync retries are used up', async () => {
+    const tries = RESYNC_RETRY.timedTries;
+    RESYNC_RETRY.timedTries = 0;
+    try {
+      const { sql, alice, bob, open } = await lateStaleTable();
+      sql.failReadsNext(1);
+      open();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(bob.getState()!._stateID).toBe(1); // still on the rejected state
+      alice.moves.bump(); // refused on its state ID, but brings the authoritative state
+      await resynced(alice, bob);
+      alice.moves.bump();
+      await until(() => bob.getState()!.G.n === 43, 2_000, 'next move after resync');
+    } finally {
+      RESYNC_RETRY.timedTries = tries;
+    }
+  });
+
+  it('writes moves and a lobby leave queued behind a failed background write', async () => {
+    const sql = new FakeMatchesSql();
+    const { url, lobby } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [credA, credB] = await seatTwo(lobby, 'counter', matchID);
+    const alice = connect(url, counter, matchID, '0', credA);
+    const bob = connect(url, counter, matchID, '1', credB);
+    await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+    await until(() => sql.rows.get(matchID) !== undefined);
+
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 1, 2_000, 'move 1');
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 2, 2_000, 'move 2');
+    const leave = lobby.leaveMatch('counter', matchID, { playerID: '1', credentials: credB });
+    leave.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    sql.failNext(1); // the write in flight (move 1) fails once
+    sql.writeGate = undefined;
+    wake();
+    await expect(leave).resolves.toBeUndefined();
+    const stored = sql.rows.get(matchID)!;
+    expect(stored.state_id).toBe(2);
+    expect((stored.metadata as { players: Record<string, { name?: string }> }).players[1].name).toBeUndefined();
   });
 
   it('keeps lobby leave waiting for the write, so a stale rejection is not reported as success', async () => {

@@ -102,6 +102,8 @@ interface Entry {
   retryDelayMs?: number;
   /** Consecutive failed writes; mid-game failures reach Sentry once repeated. */
   failures: number;
+  /** Bumped by every persist() call: tells drain() a newer snapshot arrived during a write. */
+  updates: number;
 }
 
 interface GuestRowRemoval {
@@ -113,6 +115,12 @@ interface GuestRowRemoval {
 
 /** A mid-game write failure is reported to Sentry when it repeats (2nd, then every 20th). */
 const reportToSentry = (failures: number) => failures === 2 || (failures > 2 && failures % 20 === 0);
+
+/** A seat a socket is synced to right now, with the credentials it presented. */
+export interface LiveSeat {
+  playerID: string;
+  credentials: string | undefined;
+}
 
 const isGameover = (state: State) => state.ctx.gameover !== undefined;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -149,6 +157,11 @@ export class MemberPostgresStore extends PostgresStore {
   private closed = false;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private sweep?: ReturnType<typeof setInterval>;
+  /**
+   * Set by the socket transport. A match reloaded while its sockets are still
+   * open (a late stale rejection evicted it) keeps those seats connected.
+   */
+  liveSeats: (matchID: string) => LiveSeat[] = () => [];
 
   constructor(options: MemberStoreOptions) {
     super(options.databaseUrl, {
@@ -331,6 +344,7 @@ export class MemberPostgresStore extends PostgresStore {
       hasSnapshot: false,
       endGameUnsaved: false,
       failures: 0,
+      updates: 0,
     });
     // Guest-hosted (DB-C1): nothing is written, in any table.
     if (hostUserId) await this.persist(matchID);
@@ -522,6 +536,7 @@ export class MemberPostgresStore extends PostgresStore {
     const entry = this.entries.get(matchID);
     if (!entry?.hostUserId) return this.removeGuestRow(matchID);
     entry.dirty = true;
+    entry.updates += 1;
     if (!entry.writing) {
       entry.writing = this.drain(matchID, entry, endGameRetries).finally(() => {
         entry.writing = undefined;
@@ -535,6 +550,7 @@ export class MemberPostgresStore extends PostgresStore {
     await Promise.resolve();
     while (entry.dirty && entry.hostUserId) {
       entry.dirty = false;
+      const updatesAtStart = entry.updates;
       const row = this.toRow(matchID, entry);
       const finalState = row.is_gameover;
       entry.writeStartedAt = Date.now();
@@ -563,10 +579,12 @@ export class MemberPostgresStore extends PostgresStore {
           return;
         }
         this.failed('write', matchID, error, reportToSentry(entry.failures));
-        // A final state queued behind this failed write (moves no longer wait
-        // for their write) still needs its own attempt, end-game retries and
-        // the unsaved warning; anything else waits for the next update.
-        if (!isGameover(entry.state)) return;
+        // Moves no longer wait for their write, so newer moves, a final state
+        // or a lobby change may have queued behind this attempt: give that
+        // newer snapshot its own attempt (and a stale rejection to its
+        // caller). An unchanged snapshot waits for the next update, so a dead
+        // database is never hot-looped.
+        if (entry.updates === updatesAtStart) return;
       } finally {
         entry.writeStartedAt = undefined;
       }
@@ -693,9 +711,14 @@ export class MemberPostgresStore extends PostgresStore {
     } = row.metadata as RematchMetadata;
     if (osvRematch) metadata[REMATCH] = osvRematch;
     if (osvRematchDeclined) metadata[REMATCH_DECLINED] = true;
-    for (const player of Object.values(metadata.players ?? {})) {
-      // Nobody is connected to a freshly restarted server.
-      if (player.isConnected !== undefined) player.isConnected = false;
+    // After a restart nobody is connected. A reload after a late stale
+    // rejection happens while the match's sockets are still open, and no
+    // connection change will follow, so take the transport's live seats.
+    const live = this.liveSeats(matchID);
+    for (const [id, player] of Object.entries(metadata.players ?? {})) {
+      // boardgame.io's credential rule: a seat without credentials admits anyone.
+      const connected = live.some((seat) => seat.playerID === id && (!player.credentials || seat.credentials === player.credentials));
+      if (connected || player.isConnected !== undefined) player.isConnected = connected;
     }
     const entry: Entry = {
       hostUserId: row.host_user_id,
@@ -707,6 +730,7 @@ export class MemberPostgresStore extends PostgresStore {
       hasSnapshot: true,
       endGameUnsaved: false,
       failures: 0,
+      updates: 0,
     };
     this.entries.set(matchID, entry);
     return entry;

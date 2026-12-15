@@ -379,8 +379,11 @@ member-hosted matches (`src/server/persistence/`):
   published and the moving client gets an authoritative sync. A gameplay move
   waits for its write for at most 300 ms (a sleeping database must not stall
   the table); if a write still pending then is later rejected as stale, every
-  client of the match is resynced to the state in PostgreSQL. Lobby routes
-  (join, leave, update player, play again) always wait for the write.
+  client of the match is resynced to the state in PostgreSQL (retried with
+  backoff and on the match's next move until it succeeds; seats with open
+  sockets stay connected). Updates queued behind a failed write get their
+  own attempt; an unchanged failed snapshot waits for the next update. Lobby
+  routes (join, leave, update player, play again) always wait for the write.
 - If a member match's final state still fails after the end-game write and
   its retry, `GET /games/:name/:matchID/persistence` returns
   `{ "endGameUnsaved": true }` until a background retry lands; the 遊戲結束

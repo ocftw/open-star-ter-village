@@ -505,4 +505,84 @@ describe('MemberPostgresStore: slow or sleeping database on the move path', () =
     expect(store.endGameUnsaved('m1')).toBe(false);
     expect(sql.rows.get('m1')).toMatchObject({ state_id: 2, is_gameover: true });
   });
+
+  it('writes newer moves queued behind a failed background write, without retrying an unchanged snapshot', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const open = gate(sql);
+    const [late] = await inMove(() => store.setState('m1', makeState(1)));
+    await inMove(() => store.setState('m1', makeState(2)));
+    sql.failNext(1);
+    open();
+    await late;
+    expect(sql.rows.get('m1')!.state_id).toBe(2);
+    expect(store.unsavedMatchIDs()).toEqual([]);
+  });
+
+  it('gives a queued snapshot one attempt on a dead database, then waits for the next update', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const open = gate(sql);
+    const before = sql.transactionAttempts;
+    const [late] = await inMove(() => store.setState('m1', makeState(1)));
+    await inMove(() => store.setState('m1', makeState(2)));
+    sql.failAll = true;
+    open();
+    await late;
+    await wait(50);
+    expect(sql.transactionAttempts - before).toBe(2); // state 1, then the queued state 2; no loop
+    expect(store.unsavedMatchIDs()).toEqual(['m1']);
+  });
+
+  it('writes a lobby leave queued behind a failed move write before reporting success', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const open = gate(sql);
+    const [late] = await inMove(() => store.setState('m1', makeState(1)));
+    const metadata = makeMetadata();
+    delete (metadata.players as Record<number, unknown>)[1];
+    const leave = store.setMetadata('m1', metadata);
+    sql.failNext(1);
+    open();
+    await late;
+    await expect(leave).resolves.toBeUndefined();
+    expect(Object.keys((sql.rows.get('m1')!.metadata as { players: object }).players)).toEqual(['0']);
+    expect(sql.rows.get('m1')!.state_id).toBe(1);
+  });
+
+  it('rejects a queued lobby leave whose own snapshot is then refused as stale', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const open = gate(sql);
+    await inMove(() => store.setState('m1', makeState(1)));
+    const metadata = makeMetadata();
+    delete (metadata.players as Record<number, unknown>)[1];
+    const leave = store.setMetadata('m1', metadata);
+    sql.failNext(1);
+    dbAheadAt(sql, 'm1', 9);
+    open();
+    await expect(leave).rejects.toBeInstanceOf(StaleStateError);
+    expect(Object.keys((await store.fetch('m1', { metadata: true })).metadata.players)).toEqual(['0', '1']);
+  });
+
+  it('marks seats connected on reload when the transport still holds their authenticated sockets', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    store.liveSeats = (matchID) => (matchID === 'm1'
+      ? [{ playerID: '0', credentials: `${SEAT_SECRET}-0` }, { playerID: '1', credentials: 'not-the-seat-credential' }]
+      : []);
+    const open = gate(sql);
+    const [late] = await inMove(() => store.setState('m1', makeState(1)));
+    dbAheadAt(sql, 'm1', 9);
+    open();
+    await expect(late).rejects.toBeInstanceOf(StaleStateError);
+    const { players } = (await store.fetch('m1', { metadata: true })).metadata;
+    expect(players[0].isConnected).toBe(true);
+    expect(players[1].isConnected).toBe(false);
+  });
 });
