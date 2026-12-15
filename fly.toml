@@ -56,3 +56,5 @@ primary_region = "sin"
   cpu_kind = "shared"
   cpus = 1
   memory_mb = 512
+
+# Deploy trigger: re-run CI after GitHub dropped the #541 merge push event.
