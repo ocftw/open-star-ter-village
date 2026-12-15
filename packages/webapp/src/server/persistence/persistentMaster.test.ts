@@ -6,7 +6,7 @@ import { createMatch } from 'boardgame.io/internal';
 import { FakeMatchesSql } from './fakeMatchesSql';
 import { hostIdentity } from './hostToken';
 import { MemberPostgresStore } from './memberStore';
-import { hasPendingResync, PersistentMaster } from './persistentMaster';
+import { hasPendingResync, PersistentMaster, PersistentSocketIO, queueUpdate, RESYNC_RETRY } from './persistentMaster';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
 
@@ -46,9 +46,13 @@ async function setup({ moveWriteWaitMs }: { moveWriteWaitMs?: number } = {}) {
     sendAll: jest.fn((payload: { type: string; args: unknown[] }) => { order.push(`broadcast:${payload.type}`); }),
   };
   const master = new PersistentMaster(counter, store, transport as never, undefined);
-  const bump = (stateID: number) =>
-    master.onUpdate({ type: 'MAKE_MOVE', payload: { type: 'bump', args: [], playerID: '0', credentials: `${SEAT_SECRET}-0` } } as never, stateID, 'm1', '0');
-  return { sql, store, transport, order, sent, bump };
+  const bumpArgs = (stateID: number) =>
+    [{ type: 'MAKE_MOVE', payload: { type: 'bump', args: [], playerID: '0', credentials: `${SEAT_SECRET}-0` } } as never, stateID, 'm1', '0'] as const;
+  const bump = (stateID: number) => master.onUpdate(...bumpArgs(stateID));
+  /** A move as the socket transport runs it: a fresh master, queued on the match's real queue. */
+  const queueBump = (queue: ReturnType<PersistentSocketIO['getMatchQueue']>, stateID: number) =>
+    queueUpdate(queue, new PersistentMaster(counter, store, transport as never, undefined), [...bumpArgs(stateID)]);
+  return { sql, store, transport, order, sent, bump, queueBump };
 }
 
 let logs: string[];
@@ -146,6 +150,35 @@ describe('a pending resync while the database wakes', () => {
     // Play continues from the stored state.
     await expect(bump(9)).resolves.toBeUndefined();
     expect(sql.rows.get('m1')!.state_id).toBe(10);
+  });
+
+  it('refuses moves queued together during one hanging reload within one wait window, not one window each', async () => {
+    const { bump, queueBump, sql } = await setup({ moveWriteWaitMs: 20 });
+    await bump(0);
+    let releaseWrite!: () => void;
+    sql.writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+    await bump(1);
+    const row = sql.rows.get('m1')!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
+    let wake!: () => void;
+    sql.readGate = new Promise((resolve) => { wake = resolve; });
+    sql.writeGate = undefined;
+    releaseWrite();
+    await until(() => hasPendingResync('m1'), 'stale rejection recorded');
+
+    // boardgame.io's own per-match queue (concurrency one), as the transport uses it.
+    const queue = new PersistentSocketIO().getMatchQueue('m1');
+    const started = Date.now();
+    const settled: number[] = [];
+    const results = await Promise.all([2, 3, 4].map((stateID) =>
+      queueBump(queue, stateID).then((result) => { settled.push(Date.now() - started); return result; })));
+    expect(results).toEqual(Array(3).fill({ error: 'match resync pending' }));
+    // One window for all three (it was ~300/600/900 ms when each waited its own).
+    expect(Math.max(...settled)).toBeLessThan(RESYNC_RETRY.moveWaitMs + 150);
+
+    wake();
+    await until(() => !hasPendingResync('m1'), 'resync landed');
   });
 });
 

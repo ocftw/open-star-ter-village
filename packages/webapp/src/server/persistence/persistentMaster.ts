@@ -63,6 +63,12 @@ function forgetResync(matchID: string): void {
 export class PersistentMaster extends Master {
   private readonly outbox: { held: Broadcast[] | null };
   private readonly downstream: MasterTransport;
+  /**
+   * When the move reached the server. The transport queues a match's moves
+   * one at a time, so the resync wait is measured from arrival, not from
+   * dispatch: moves queued behind a refused one must not each wait again.
+   */
+  arrivedAt?: number;
 
   constructor(game: MasterArgs[0], storage: Storage, transport: MasterTransport, auth?: Auth) {
     const outbox: { held: Broadcast[] | null } = { held: null };
@@ -83,7 +89,8 @@ export class PersistentMaster extends Master {
     // behind it. Give the resync a short window; past it the move is refused
     // at once and the resync carries on in the background (deduplicated, and
     // retried with backoff), sending the stored state when it lands.
-    if (pendingResyncs.has(matchID) && !(await this.resyncWithin(matchID, RESYNC_RETRY.moveWaitMs))) {
+    const waitMs = (this.arrivedAt ?? Date.now()) + RESYNC_RETRY.moveWaitMs - Date.now();
+    if (pendingResyncs.has(matchID) && !(await this.resyncWithin(matchID, waitMs))) {
       return { error: 'match resync pending' };
     }
     const held: Broadcast[] = [];
@@ -121,6 +128,11 @@ export class PersistentMaster extends Master {
 
   /** Start or join the pending resync; true once it has landed within `ms`. */
   private async resyncWithin(matchID: string, ms: number): Promise<boolean> {
+    if (ms <= 0) {
+      // Past the move's window already: still (re)start the reload, never wait on it.
+      void this.resync(matchID).catch(() => undefined);
+      return !pendingResyncs.has(matchID);
+    }
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
     try {
@@ -223,6 +235,16 @@ type SocketIOInternals = {
   clientInfo: Map<string, Client>;
 };
 type InitArgs = Parameters<SocketIO['init']>;
+type MatchQueue = { add<T>(task: () => Promise<T>): Promise<T> };
+
+/**
+ * Queue a move on its match's queue (concurrency one), stamping its arrival
+ * before it waits there so its resync window counts from arrival.
+ */
+export function queueUpdate(queue: MatchQueue, master: PersistentMaster, args: UpdateArgs) {
+  master.arrivedAt = Date.now();
+  return queue.add(() => ignoreUnavailable(master.onUpdate(...args)));
+}
 
 function ignoreUnavailable<T>(request: Promise<T>): Promise<T | { error: 'match unavailable' }> {
   return request.catch((error: unknown) => {
@@ -266,9 +288,7 @@ export class PersistentSocketIO extends SocketIO {
       nsp.on('connection', (socket: Socket) => {
         socket.on('update', async (...args: UpdateArgs) => {
           const [action, stateID, matchID, playerID] = args;
-          await this.getMatchQueue(matchID).add(() =>
-            ignoreUnavailable(master(matchID, socket).onUpdate(action, stateID, matchID, playerID)),
-          );
+          await queueUpdate(this.getMatchQueue(matchID), master(matchID, socket), [action, stateID, matchID, playerID]);
         });
         socket.on('sync', async (matchID: string, playerID: string, credentials?: string, numPlayers?: number) => {
           socket.join(matchID);
