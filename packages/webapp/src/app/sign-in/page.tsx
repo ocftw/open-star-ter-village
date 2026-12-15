@@ -6,6 +6,7 @@ import { AppHeader, PaperCard, StickerButton } from '@/components/design';
 import { MEMBER_NOTICE_COPY } from '@/components/lobby/LobbyNav';
 import { memberCallback, memberEntry } from '@/lib/memberCallback';
 import { currentMember, signIn, signOut } from '@/server/members/auth';
+import { MemberDatabaseWakingError } from '@/server/members/database';
 import { memberSignInOptions } from '@/server/members/providers';
 
 export const runtime = 'nodejs';
@@ -38,6 +39,11 @@ export default async function SignInPage({
     try {
       await signIn(provider, { redirectTo: memberEntry('/onboarding', destination) });
     } catch (error) {
+      // Auth.js loads its configuration, which opens the member database,
+      // before it starts OAuth. On a fresh process during a wake that gives
+      // up after the checkout wait; ask for a retry in a few seconds. Every
+      // other error, including Next.js's own NEXT_REDIRECT, is rethrown.
+      if (error instanceof MemberDatabaseWakingError) redirect(memberEntry('/sign-in', destination, 'waking'));
       if (error instanceof AuthError) redirect(memberEntry('/sign-in', destination, 'retry'));
       throw error;
     }
@@ -56,7 +62,11 @@ export default async function SignInPage({
       <AppHeader />
       <PaperCard className="member-card" padding={28}>
         <h1>會員登入 <span className="en-cap">Sign in</span></h1>
-        {searchParams.error && (
+        {searchParams.error === 'waking' ? (
+          <p className="member-error" role="alert">
+            會員資料庫正在啟動，請幾秒後再試一次。 The member database is waking up. Try again in a few seconds.
+          </p>
+        ) : searchParams.error && (
           <p className="member-error" role="alert">
             登入未完成，請再試一次。 Sign-in did not complete. Try again.
           </p>

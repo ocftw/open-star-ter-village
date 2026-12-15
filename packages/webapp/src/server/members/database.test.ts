@@ -109,6 +109,30 @@ testDb('a request during a wake fails fast, and the connect it started serves th
   }
 }, 10_000);
 
+testDb('a fresh process asks for a retry during a wake, and its migration still completes for the next request', async () => {
+  // The first request of a process runs the migration; this wake (4.5 s) is
+  // longer than the checkout wait (3 s).
+  const proxy = await startSlowConnectProxy(databaseUrl!, 4_500);
+  jest.replaceProperty(process, 'env', { ...process.env, DATABASE_URL: proxy.url, MATCH_PERSISTENCE: 'member' });
+  let fresh!: typeof import('./database');
+  jest.isolateModules(() => { fresh = jest.requireActual('./database'); });
+  try {
+    const started = Date.now();
+    await expect(fresh.memberDatabase()).rejects.toBeInstanceOf(fresh.MemberDatabaseWakingError);
+    expect(Date.now() - started).toBeLessThan(MEMBER_CHECKOUT_WAIT_MS + 1_000);
+    // The migration's connect rode out the wake in the background.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const warm = Date.now();
+    const pool = await fresh.memberDatabase();
+    expect(Date.now() - warm).toBeLessThan(1_000);
+    await expect(pool.query('select 1 from users limit 1')).resolves.toBeDefined();
+  } finally {
+    await (await fresh.memberDatabase().catch(() => undefined))?.end();
+    await proxy.close();
+    jest.restoreAllMocks();
+  }
+}, 20_000);
+
 testDb('connects through a slow database wake, then still fails a slow query fast', async () => {
   // The wake (4 s) is longer than the query and statement timeouts (2-2.5 s).
   const proxy = await startSlowConnectProxy(databaseUrl!, 4_000);

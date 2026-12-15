@@ -2,7 +2,7 @@ import { Pool, type PoolClient, type PoolConfig } from 'pg';
 import { readPersistenceConfig } from '@/server/persistence/config';
 import { applyMigrations } from '@/server/persistence/migrations';
 
-let pool: Pool | undefined;
+let pool: WakeTolerantPool | undefined;
 let schemaReady: Promise<void> | undefined;
 
 /**
@@ -65,6 +65,15 @@ export class WakeTolerantPool extends Pool {
     super(config);
   }
 
+  /**
+   * Checkout bounded only by the pool's own `connectionTimeoutMillis`, for
+   * work that should ride out a wake rather than give up (the schema
+   * migration). It still uses one of the pool's connections.
+   */
+  connectThroughWake(): Promise<PoolClient> {
+    return super.connect();
+  }
+
   connect(): Promise<PoolClient>;
   connect(callback: ConnectCallback): void;
   connect(callback?: ConnectCallback): Promise<PoolClient> | void {
@@ -96,8 +105,23 @@ export function memberFeaturesEnabled(): boolean {
   return readPersistenceConfig(process.env).mode === 'member';
 }
 
-async function migrate(pool: Pool): Promise<void> {
-  const client = await pool.connect();
+/** Waits for `work` up to `waitMs`, then rejects with {@link MemberDatabaseWakingError}; `work` goes on. */
+function waitThroughWake<T>(work: Promise<T>, waitMs: number): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new MemberDatabaseWakingError()), waitMs);
+    timer.unref?.();
+    work.then((value) => {
+      clearTimeout(timer);
+      resolve(value);
+    }, (error: unknown) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+  });
+}
+
+async function migrate(pool: WakeTolerantPool): Promise<void> {
+  const client = await pool.connectThroughWake();
   try {
     await client.query('begin');
     await applyMigrations(
@@ -120,10 +144,16 @@ export async function memberDatabase(): Promise<Pool> {
     pool = new WakeTolerantPool({ connectionString: databaseUrl, ...MEMBER_POOL_OPTIONS });
     pool.on('error', () => console.warn('Member database connection lost'));
   }
+  // The first request of a fresh process runs the migration. During a wake
+  // its connect takes 8-15 s, longer than a request may wait for a checkout.
+  // So the migration connects with the full connect limit and runs on in the
+  // background, while each caller waits only the checkout wait and then gets
+  // MemberDatabaseWakingError (a retry notice, not a migration failure); the
+  // next request after the wake finds the schema ready.
   schemaReady ??= migrate(pool).catch(() => {
     schemaReady = undefined;
     throw new Error('Member database migration failed');
   });
-  await schemaReady;
+  await waitThroughWake(schemaReady, MEMBER_CHECKOUT_WAIT_MS);
   return pool;
 }
