@@ -144,6 +144,44 @@ it('rejects invalid seat proofs and includes retry headers when link attempts hi
   expect(limited.headers.get('cache-control')).toBe('no-store');
 });
 
+it('keys the per-client seat link limit on Fly-Client-IP, ignores X-Forwarded-For and falls back to the socket address', async () => {
+  const { lobby, url } = await start([counter], MEMBER_ENV, new FakeMatchesSql());
+  jest.spyOn(Date, 'now').mockReturnValue(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
+  const host = { Authorization: `Bearer ${await issueTestHostToken(secretBytes, { sub: 'member-host' })}` };
+  const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: host });
+  await seatTwo(lobby, 'counter', matchID);
+  const endpoint = `${url}/games/counter/${matchID}/seats/1/link`;
+  let memberNumber = 0;
+  // Each member may try 10 times a minute; a client (IP bucket) 30 times.
+  const member = async () => `Bearer ${await issueTestHostToken(secretBytes, { sub: `member-${++memberNumber}` })}`;
+  const attempt = (authorization: string, headers: Record<string, string> = {}) => fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: authorization, ...headers },
+    body: JSON.stringify({ credentials: 'wrong-credential-fixture' }),
+  }).then((res) => res.status);
+  const fillBucket = async (headers: Record<string, string>, count: number) => {
+    let authorization = '';
+    for (let i = 0; i < count; i++) {
+      if (i % 10 === 0) authorization = await member();
+      expect(await attempt(authorization, headers)).toBe(403);
+    }
+  };
+  const probe = await member();
+
+  await fillBucket({ 'Fly-Client-IP': '203.0.113.1' }, 30);
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.1' })).toBe(429);
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.1', 'X-Forwarded-For': '198.51.100.9' })).toBe(429);
+  // A distinct Fly client, and the shared proxy address, each have their own bucket.
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.2' })).toBe(403);
+  expect(await attempt(probe)).toBe(403);
+
+  // Without Fly-Client-IP the socket address is the key; X-Forwarded-For cannot escape it.
+  await fillBucket({}, 29); // the probe above already used one attempt here
+  expect(await attempt(probe)).toBe(429);
+  expect(await attempt(probe, { 'X-Forwarded-For': '198.51.100.10' })).toBe(429);
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.3' })).toBe(403);
+});
+
 describe('member host on create (DB-A1, DB-C1)', () => {
   it('stores only a verified member host and ignores body identity', async () => {
     const sql = new FakeMatchesSql();

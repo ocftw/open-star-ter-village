@@ -109,6 +109,16 @@ async function readJson(req: NodeJS.ReadableStream, limit = 64 * 1024): Promise<
   return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
 }
 
+/**
+ * Rate-limit key for the requesting client. Koa's `app.proxy` stays off, so
+ * behind Fly's proxy `ctx.ip` is the proxy for everyone. Fly's edge sets
+ * `Fly-Client-IP` and overwrites any client-supplied value, so it is trusted;
+ * `X-Forwarded-For` is client-controllable and deliberately ignored. Without
+ * the header (local runs, direct connections) fall back to the socket address.
+ */
+export const clientIp = (ctx: { ip: string; get(field: string): string }) =>
+  ctx.get('Fly-Client-IP').trim() || ctx.ip;
+
 const isSeated = (player: PlayerMetadata | undefined) => Boolean(player?.name);
 
 export function createRematchRules(
@@ -297,14 +307,15 @@ export function createRematchRules(
       memberAttempts.clear();
       ipAttempts.clear();
     }
+    const client = clientIp(ctx);
     const memberCount = memberAttempts.get(member) ?? 0;
-    const ipCount = ipAttempts.get(ctx.ip) ?? 0;
+    const ipCount = ipAttempts.get(client) ?? 0;
     if (memberCount >= 10 || ipCount >= 30) {
       ctx.set('Retry-After', String(60 - seconds % 60));
       return reject(429, 'Too many seat link requests');
     }
     memberAttempts.set(member, memberCount + 1);
-    ipAttempts.set(ctx.ip, ipCount + 1);
+    ipAttempts.set(client, ipCount + 1);
 
     let credentials: unknown;
     try {
