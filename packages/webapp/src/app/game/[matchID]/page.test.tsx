@@ -5,6 +5,7 @@ import { LobbyClientError } from 'boardgame.io/client';
 import GameRoomPage from './page';
 import type { LobbyMatch } from '@/app/lobby/actions';
 import { loadCredentials, saveCredentials } from '@/lib/matchCredentials';
+import { GameMemberProvider } from '@/components/members/GameMemberContext';
 
 const mockGetMatch = jest.fn();
 const mockJoinRoom = jest.fn();
@@ -222,5 +223,70 @@ describe('seatless visitors picking an open seat (#373)', () => {
     const view = render(<GameRoomPage />);
     await waitFor(() => expect(view.getByText(/你的座位是 Seat 2/)).toBeTruthy());
     expect(view.queryByTestId('seat-1-sit')).toBeNull();
+  });
+});
+
+describe('replaying a signed-in seat join whose response was lost', () => {
+  const pendingKey = 'open-star-ter-village.join-request.room-1.1';
+  // The join committed, so the next poll shows the seat as taken.
+  const takenRoom = (): LobbyMatch => ({
+    ...room(false),
+    players: [{ id: 0, name: 'Alice' }, { id: 1, name: 'Dana' }, { id: 2 }],
+  });
+  const asMember = () => (
+    <GameMemberProvider value={{ available: true, nickname: 'Dana' }}><GameRoomPage /></GameMemberProvider>
+  );
+
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    mockGetMatch.mockReset();
+    mockJoinRoom.mockReset();
+  });
+
+  it('offers to recover the pending seat even though it now appears occupied', async () => {
+    sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000001');
+    mockGetMatch.mockResolvedValue(takenRoom());
+    mockJoinRoom.mockResolvedValue({ matchID: 'room-1', playerID: '1', credential: 'dana-secret', playerName: 'Dana' });
+    const view = render(asMember());
+    await waitFor(() => expect(view.getByTestId('seat-replay')).toBeTruthy());
+    expect(view.getByTestId('seat-replay-note').textContent).toContain('Seat 1');
+    const callsBeforeClick = mockGetMatch.mock.calls.length;
+
+    fireEvent.click(view.getByTestId('seat-replay'));
+    await waitFor(() => expect(view.getByText(/你的座位是 Seat 1/)).toBeTruthy());
+    expect(mockJoinRoom).toHaveBeenCalledWith('room-1', 'Dana', '1', undefined, true);
+    // No "seat is no longer open" pre-check: only the refresh after the attempt.
+    expect(mockGetMatch.mock.calls.length).toBe(callsBeforeClick + 1);
+    expect(loadCredentials('room-1')).toMatchObject({ playerID: '1', credential: 'dana-secret' });
+    expect(view.queryByTestId('seat-replay')).toBeNull();
+  });
+
+  it('drops the offer once the server refuses the replay', async () => {
+    sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000002');
+    mockGetMatch.mockResolvedValue(takenRoom());
+    // The real joinRoom clears the pending request on a 409.
+    mockJoinRoom.mockImplementation(async () => {
+      sessionStorage.removeItem(pendingKey);
+      throw new LobbyClientError('HTTP status 409', { status: 409 });
+    });
+    const view = render(asMember());
+    await waitFor(() => expect(view.getByTestId('seat-replay')).toBeTruthy());
+    fireEvent.click(view.getByTestId('seat-replay'));
+    await waitFor(() => expect(view.queryByTestId('seat-replay')).toBeNull());
+    expect(loadCredentials('room-1')).toBeNull();
+  });
+
+  it('offers nothing without a pending request, or to a guest', async () => {
+    mockGetMatch.mockResolvedValue(takenRoom());
+    const member = render(asMember());
+    await waitFor(() => expect(member.getByTestId('seat-grid')).toBeTruthy());
+    expect(member.queryByTestId('seat-replay')).toBeNull();
+    member.unmount();
+
+    sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000003');
+    const guest = render(<GameRoomPage />);
+    await waitFor(() => expect(guest.getByTestId('seat-grid')).toBeTruthy());
+    expect(guest.queryByTestId('seat-replay')).toBeNull();
   });
 });

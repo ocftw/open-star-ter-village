@@ -22,6 +22,7 @@ import {
   getLobbyErrorMessage,
   getMatch,
   hasHostStarted,
+  hasPendingJoin,
   hasPlayerName,
   isMatchNotFoundError,
   joinRoom,
@@ -189,6 +190,14 @@ export default function GameRoomPage() {
   const hostSeated = Boolean(match?.players.some((player) => player.id === 0 && hasPlayerName(player)));
   const hasOpenSeat = Boolean(match?.players.some((player) => player.id !== 0 && !hasPlayerName(player)));
   const canPickSeat = !credentials && !hasStarted && hostSeated && hasOpenSeat;
+  // A signed-in observer whose seat join committed but whose response was lost
+  // sees that seat as taken on the next poll. The browser kept the request, so
+  // offer to replay it even for an occupied seat: the server answers only with
+  // this member's own seat credential (matched against the seat's current one)
+  // and refuses anything else with 409, which drops the request.
+  const replaySeatID = !credentials && nickname && match
+    ? match.players.map((player) => String(player.id)).find((id) => id !== '0' && hasPendingJoin(matchID, id))
+    : undefined;
 
   // Poll for the whole room lifetime (not just the waiting room): mid-game it
   // detects leave-termination, and after game over it detects the TTL purge so
@@ -232,22 +241,26 @@ export default function GameRoomPage() {
     }
   };
 
-  const handleSit = async (seatID: string) => {
-    if (!isValidPlayerName(seatName)) {
+  /** `replay` re-sends a pending member join, which the room checks below would refuse. */
+  const handleSit = async (seatID: string, replay = false) => {
+    if (!replay && !isValidPlayerName(seatName)) {
       showSnackbar('Enter a player name between 1 and 20 characters before sitting down.', 'error');
       return;
     }
+    // A replay sends the name stored with the original request.
     const playerName = seatName.trim();
-    localStorage.setItem(PLAYER_NAME_STORAGE_KEY, playerName);
+    if (!replay) localStorage.setItem(PLAYER_NAME_STORAGE_KEY, playerName);
     setSittingSeatID(seatID);
 
     try {
       // The room may have changed since the last poll; the join endpoint does
-      // not check that the host is seated or the game has not started.
-      const latest = await getMatch(matchID);
-      const seatStillOpen = latest.players.some((player) => String(player.id) === seatID && !hasPlayerName(player));
-      const hostStillSeated = latest.players.some((player) => player.id === 0 && hasPlayerName(player));
-      if (hasHostStarted(latest) || !hostStillSeated || !seatStillOpen) {
+      // not check that the host is seated or the game has not started. A
+      // replay skips this: its seat is taken (most likely by this very join),
+      // and the server decides.
+      const latest = replay ? undefined : await getMatch(matchID);
+      const seatStillOpen = latest?.players.some((player) => String(player.id) === seatID && !hasPlayerName(player));
+      const hostStillSeated = latest?.players.some((player) => player.id === 0 && hasPlayerName(player));
+      if (latest && (hasHostStarted(latest) || !hostStillSeated || !seatStillOpen)) {
         showSnackbar('That seat is no longer open.', 'error');
         return;
       }
@@ -431,6 +444,23 @@ export default function GameRoomPage() {
                 <Note tone="info">
                   這個瀏覽器沒有座位，想入座請從大廳加入。 This browser has no saved seat for the room —
                   join from the lobby to claim one.
+                </Note>
+              )}
+              {replaySeatID !== undefined && (
+                <Note tone="warning">
+                  <span data-testid="seat-replay-note">
+                    剛才入座 Seat {replaySeatID} 的回應沒有收到，座位可能已經是你的。
+                    The reply to your Seat {replaySeatID} join was lost; the seat may already be yours.
+                  </span>{' '}
+                  <StickerButton
+                    variant="ghost"
+                    size="sm"
+                    data-testid="seat-replay"
+                    disabled={isMutating}
+                    onClick={() => void handleSit(replaySeatID, true)}
+                  >
+                    取回座位 · Recover seat {replaySeatID}
+                  </StickerButton>
                 </Note>
               )}
               {canPickSeat && (
