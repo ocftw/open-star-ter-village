@@ -1,6 +1,7 @@
-import { Client } from 'pg';
+import { Client, Pool } from 'pg';
 import { MIGRATION_LOCK_KEY } from '@/server/persistence/migrations';
-import { memberDatabase } from './database';
+import { startSlowConnectProxy } from '@/server/persistence/slowConnectProxy';
+import { MEMBER_POOL_OPTIONS, memberDatabase } from './database';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const testDb = databaseUrl ? test : test.skip;
@@ -47,3 +48,30 @@ testDb('bounds blocked member migrations and session reads, then recovers when l
     jest.restoreAllMocks();
   }
 }, 15_000);
+
+test('sizes the member pool for the 20-connection plan and gives only connecting time to a database wake', () => {
+  expect(MEMBER_POOL_OPTIONS).toEqual({
+    max: 5,
+    connectionTimeoutMillis: 30_000,
+    statement_timeout: 2_000,
+    query_timeout: 2_500,
+  });
+});
+
+testDb('connects through a slow database wake, then still fails a slow query fast', async () => {
+  // The wake (4 s) is longer than the query and statement timeouts (2-2.5 s).
+  const proxy = await startSlowConnectProxy(databaseUrl!, 4_000);
+  const pool = new Pool({ connectionString: proxy.url, ...MEMBER_POOL_OPTIONS });
+  try {
+    const started = Date.now();
+    await expect(pool.query('select 1 as ok')).resolves.toMatchObject({ rows: [{ ok: 1 }] });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(3_900);
+
+    const slow = Date.now();
+    await expect(pool.query('select pg_sleep(10)')).rejects.toMatchObject({ code: '57014' });
+    expect(Date.now() - slow).toBeLessThan(3_000);
+  } finally {
+    await pool.end();
+    await proxy.close();
+  }
+}, 20_000);

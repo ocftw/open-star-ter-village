@@ -9,6 +9,22 @@ import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from '
 import { reportPersistenceFailure } from './report';
 import { SeatConflictError, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
 
+/**
+ * Pool and timeouts for the game store; see `MEMBER_POOL_OPTIONS` in
+ * `members/database.ts` for the 20-connection budget (this pool: 5).
+ *
+ * The database may be asleep (8-15 s to wake), so connecting gets 30 s, and
+ * `acquire` (which in sequelize-pool includes creating the connection and its
+ * session setup queries) gets a little more. Once connected, `query_timeout`
+ * (armed per query on the open client) and the server-side
+ * `statement_timeout` keep a stuck query short. None of this is on the move
+ * path: writes run in the background behind the in-memory working copy.
+ */
+export const GAME_STORE_SEQUELIZE_OPTIONS = {
+  pool: { max: 5, min: 0, idle: 10_000, acquire: 35_000 },
+  dialectOptions: { connectionTimeoutMillis: 30_000, statement_timeout: 5_000, query_timeout: 5_000 },
+} satisfies Options;
+
 /** A conditional write found a newer `state_id` in PostgreSQL. Never retried. */
 export class StaleStateError extends Error {
   name = 'StaleStateError';
@@ -117,8 +133,7 @@ export class MemberPostgresStore extends PostgresStore {
       dialect: 'postgres',
       dialectModule: pg,
       logging: false,
-      pool: { max: 5, min: 0, idle: 10_000, acquire: 5_000 },
-      dialectOptions: { connectionTimeoutMillis: 3_000, statement_timeout: 5_000, query_timeout: 5_000 },
+      ...GAME_STORE_SEQUELIZE_OPTIONS,
       ...options.sequelizeOptions,
     });
     this.sql = options.sql ?? new SequelizeMatchesSql(this.sequelize);
