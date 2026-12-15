@@ -381,7 +381,9 @@ member-hosted matches (`src/server/persistence/`):
   the table); if a write still pending then is later rejected as stale, every
   client of the match is resynced to the state in PostgreSQL (retried with
   backoff and on the match's next move until it succeeds; seats with open
-  sockets stay connected). Updates queued behind a failed write get their
+  sockets stay connected). While that resync waits for a waking database, a
+  move of the match is refused after at most 300 ms instead of queueing behind
+  the reload. Updates queued behind a failed write get their
   own attempt; an unchanged failed snapshot waits for the next update. Lobby
   routes (join, leave, update player, play again) always wait for the write.
 - If a member match's final state still fails after the end-game write and

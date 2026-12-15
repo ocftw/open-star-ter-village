@@ -32,8 +32,11 @@ type UpdateArgs = Parameters<Master['onUpdate']>;
  */
 const lateWrites = new WeakSet<Promise<void>>();
 
-/** Timed retries of a failed resync; afterwards only the match's next update retries. */
-export const RESYNC_RETRY = { firstMs: 250, maxMs: 30_000, timedTries: 10 };
+/**
+ * Timed retries of a failed resync; afterwards only the match's next update
+ * retries. `moveWaitMs` bounds how long a move waits for a pending resync.
+ */
+export const RESYNC_RETRY = { firstMs: 250, maxMs: 30_000, timedTries: 10, moveWaitMs: 300 };
 
 interface PendingResync {
   /** Any master of the match: `sendAll` publishes to the match channel, not one socket. */
@@ -45,6 +48,17 @@ interface PendingResync {
 }
 /** Matches whose clients may still hold a state PostgreSQL rejected. */
 const pendingResyncs = new Map<string, PendingResync>();
+
+/** Test seam: whether a match still waits for a resync. */
+export const hasPendingResync = (matchID: string) => pendingResyncs.has(matchID);
+
+/** The match left memory for good (every player left): nothing is left to resync. */
+function forgetResync(matchID: string): void {
+  const pending = pendingResyncs.get(matchID);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingResyncs.delete(matchID);
+}
 
 export class PersistentMaster extends Master {
   private readonly outbox: { held: Broadcast[] | null };
@@ -62,8 +76,16 @@ export class PersistentMaster extends Master {
 
   async onUpdate(...args: UpdateArgs): Promise<Awaited<ReturnType<Master['onUpdate']>>> {
     const [credAction, , matchID, playerID] = args;
-    // Their clients are on a rejected state, so this move would fail on its state ID.
-    if (pendingResyncs.has(matchID)) await this.resync(matchID);
+    // Their clients are on a rejected state, so this move would fail on its
+    // state ID. The match was evicted, so the move itself (Master's fetch)
+    // would also wait for the reload, and a database waking from sleep can
+    // hold that for up to 30 s with every later move of the match queued
+    // behind it. Give the resync a short window; past it the move is refused
+    // at once and the resync carries on in the background (deduplicated, and
+    // retried with backoff), sending the stored state when it lands.
+    if (pendingResyncs.has(matchID) && !(await this.resyncWithin(matchID, RESYNC_RETRY.moveWaitMs))) {
+      return { error: 'match resync pending' };
+    }
     const held: Broadcast[] = [];
     this.outbox.held = held;
     const writes: MoveWriteScope = { late: [] };
@@ -97,6 +119,19 @@ export class PersistentMaster extends Master {
     });
   }
 
+  /** Start or join the pending resync; true once it has landed within `ms`. */
+  private async resyncWithin(matchID: string, ms: number): Promise<boolean> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+    try {
+      // resync() handles its own failures; never let one reach the move.
+      await Promise.race([this.resync(matchID).catch(() => undefined), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+    return !pendingResyncs.has(matchID);
+  }
+
   /**
    * Reload the match and send its stored state to every client. Stays pending
    * until that succeeds: a failed reload (the database is still waking) is
@@ -114,6 +149,7 @@ export class PersistentMaster extends Master {
         if (sync) this.downstream.sendAll(sync);
       } catch (error) {
         reportPersistenceFailure('stale-state-rejected', { matchID, error, sentry: pending.tries === 0 });
+        if (pendingResyncs.get(matchID) !== pending) return; // forgotten meanwhile (match wiped)
         pending.tries += 1;
         if (pending.tries >= RESYNC_RETRY.timedTries) return;
         const wait = pending.delayMs;
@@ -211,6 +247,7 @@ export class PersistentSocketIO extends SocketIO {
       db.liveSeats = (matchID) => Array.from(internals.clientInfo.values())
         .filter((client) => client.matchID === matchID && client.playerID != null)
         .map(({ playerID, credentials }) => ({ playerID: String(playerID), credentials }));
+      db.matchWiped = forgetResync;
     }
     for (const game of games) {
       const nsp = io.of(game.name!);

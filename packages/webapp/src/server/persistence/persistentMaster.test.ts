@@ -6,7 +6,7 @@ import { createMatch } from 'boardgame.io/internal';
 import { FakeMatchesSql } from './fakeMatchesSql';
 import { hostIdentity } from './hostToken';
 import { MemberPostgresStore } from './memberStore';
-import { PersistentMaster } from './persistentMaster';
+import { hasPendingResync, PersistentMaster } from './persistentMaster';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
 
@@ -18,12 +18,13 @@ const counter: Game<{ n: number }> = {
   moves: { bump: ({ G }) => { G.n += 1; } },
 };
 
-async function setup() {
+async function setup({ moveWriteWaitMs }: { moveWriteWaitMs?: number } = {}) {
   const sql = new FakeMatchesSql();
   const store = new MemberPostgresStore({
     databaseUrl: 'postgres://unused@127.0.0.1:1/unused',
     resumeWindowHours: 24,
     endGameRetryDelaysMs: [],
+    moveWriteWaitMs,
     sql,
   });
   await store.connect();
@@ -103,6 +104,48 @@ describe('PersistentMaster (DB-C7, DB-P9)', () => {
     expect(operations).toContain('stale-state-rejected');
     expect(JSON.stringify(jest.mocked(Sentry.captureException).mock.calls)).not.toContain(SEAT_SECRET);
     expect(logs.join('\n')).not.toContain(SEAT_SECRET);
+  });
+});
+
+describe('a pending resync while the database wakes', () => {
+  const until = async (check: () => boolean, label: string) => {
+    const deadline = Date.now() + 2_000;
+    while (!check()) {
+      if (Date.now() > deadline) throw new Error(`Timed out: ${label}`);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+  };
+
+  it('refuses a move at once instead of queueing it behind a hanging reload, then resyncs when it lands', async () => {
+    const { bump, sql, transport } = await setup({ moveWriteWaitMs: 20 });
+    await bump(0);
+    // A move published past the write deadline...
+    let releaseWrite!: () => void;
+    sql.writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+    await expect(bump(1)).resolves.toBeUndefined();
+    // ...is rejected as stale once the write lands: another writer reached state 9.
+    const row = sql.rows.get('m1')!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
+    // The reload that follows meets a database that is still waking.
+    let wake!: () => void;
+    sql.readGate = new Promise((resolve) => { wake = resolve; });
+    sql.writeGate = undefined;
+    releaseWrite();
+    await until(() => hasPendingResync('m1'), 'stale rejection recorded');
+    transport.sendAll.mockClear();
+
+    const started = Date.now();
+    await expect(bump(2)).resolves.toEqual({ error: 'match resync pending' });
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect(transport.sendAll).not.toHaveBeenCalled();
+
+    wake();
+    await until(() => !hasPendingResync('m1'), 'resync landed');
+    expect(transport.sendAll).toHaveBeenCalledWith(expect.objectContaining({ type: 'sync' }));
+    // Play continues from the stored state.
+    await expect(bump(9)).resolves.toBeUndefined();
+    expect(sql.rows.get('m1')!.state_id).toBe(10);
   });
 });
 

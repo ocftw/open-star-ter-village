@@ -162,6 +162,8 @@ export class MemberPostgresStore extends PostgresStore {
    * open (a late stale rejection evicted it) keeps those seats connected.
    */
   liveSeats: (matchID: string) => LiveSeat[] = () => [];
+  /** Set by the socket transport: the match was wiped, so drop its pending resync. */
+  matchWiped: (matchID: string) => void = () => undefined;
 
   constructor(options: MemberStoreOptions) {
     super(options.databaseUrl, {
@@ -421,6 +423,7 @@ export class MemberPostgresStore extends PostgresStore {
   async wipe(matchID: string): Promise<void> {
     const entry = this.entries.get(matchID);
     this.entries.delete(matchID);
+    this.matchWiped(matchID);
     if (entry?.retryTimer) clearTimeout(entry.retryTimer);
     if (entry && !entry.hostUserId) return;
     if (!this.ready) return;
