@@ -301,6 +301,25 @@ describe('replaying a signed-in seat join whose response was lost', () => {
     expect(view.getByTestId('final-board')).toBeTruthy();
   });
 
+  it('reports a refused recovery on the spectator board', async () => {
+    sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000005');
+    mockGetMatch.mockResolvedValue({
+      ...room(false),
+      players: [{ id: 0, name: 'Alice', data: { started: true } }, { id: 1, name: 'Dana' }, { id: 2, name: 'Carol' }],
+    });
+    mockRecoverSeat.mockImplementation(async () => {
+      sessionStorage.removeItem(pendingKey);
+      throw new LobbyClientError('HTTP status 409', { status: 409 });
+    });
+    const view = render(asMember());
+    await waitFor(() => expect(view.getByTestId('final-board')).toBeTruthy());
+    fireEvent.click(view.getByTestId('seat-replay'));
+    // The offer disappears, and the board says why.
+    await waitFor(() => expect(view.queryByTestId('seat-replay')).toBeNull());
+    expect(view.getByRole('alert').textContent).toContain('That seat was taken just now');
+    expect(view.getByTestId('final-board')).toBeTruthy();
+  });
+
   it('offers nothing without a pending request, or to a guest', async () => {
     mockGetMatch.mockResolvedValue(takenRoom());
     const member = render(asMember());

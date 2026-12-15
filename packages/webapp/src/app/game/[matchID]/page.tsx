@@ -376,6 +376,18 @@ export default function GameRoomPage() {
     );
   }
 
+  // Both the waiting room and the board report through it (e.g. a refused seat recovery).
+  const snackbarNotice = (
+    <Snackbar
+      open={snackbar.open}
+      autoHideDuration={5000}
+      onClose={closeSnackbar}
+    >
+      <Alert severity={snackbar.severity} onClose={closeSnackbar}>
+        {snackbar.message}
+      </Alert>
+    </Snackbar>
+  );
   const memberPanel = credentials && (
     <MemberSeatPanel key={`${matchID}:${credentials.playerID}:${credentials.credential}`} seat={credentials} />
   );
@@ -385,12 +397,18 @@ export default function GameRoomPage() {
         {/* The host may start the game before a lost seat join is recovered. */}
         <div className="game-member-panel">{memberPanel}{seatRecovery}</div>
         <GameView
+          // A seat recovered on the spectator board must mount a new client.
+          // boardgame.io's updatePlayerID re-renders the spectator snapshot
+          // (hands stripped by playerView) as the new seat before that seat's
+          // own sync arrives, and the hand panel crashes on it.
+          boardKey={credentials ? `seat:${credentials.playerID}:${credentials.credential}` : 'spectator'}
           isLocal={false}
           matchID={matchID}
           playerID={credentials?.playerID}
           credentials={credentials?.credential}
           numPlayers={match.players.length}
         />
+        {snackbarNotice}
       </>
     );
   }
@@ -576,15 +594,7 @@ export default function GameRoomPage() {
         </div>
       </div>
 
-      <Snackbar
-        open={snackbar.open}
-        autoHideDuration={5000}
-        onClose={closeSnackbar}
-      >
-        <Alert severity={snackbar.severity} onClose={closeSnackbar}>
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
+      {snackbarNotice}
     </main>
   );
 }
