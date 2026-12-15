@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { PostgresStore } from 'bgio-postgres';
 import type { LogEntry, Server, State, StorageAPI } from 'boardgame.io';
 import pg from 'pg';
@@ -43,6 +44,20 @@ export class MatchUnavailableError extends Error {
 
 export type MemberStoreStatus = 'on' | 'degraded';
 
+/**
+ * Set by PersistentMaster around one gameplay update. Only inside it do
+ * setState/setMetadata stop waiting for their write after `moveWriteWaitMs`;
+ * a write still pending then is added to `late` so the caller can reconcile
+ * clients if PostgreSQL later rejects it as stale. Lobby routes (join, leave,
+ * update player, play again) and connection changes run outside this scope
+ * and keep waiting for, and propagating, the write's outcome.
+ */
+export interface MoveWriteScope {
+  late: Promise<void>[];
+}
+const moveWriteScope = new AsyncLocalStorage<MoveWriteScope>();
+export const runMoveWrites = <T>(scope: MoveWriteScope, fn: () => Promise<T>): Promise<T> => moveWriteScope.run(scope, fn);
+
 export interface MemberStoreOptions {
   databaseUrl: string;
   resumeWindowHours: number;
@@ -80,6 +95,8 @@ interface Entry {
   /** Cleared when a seat transaction succeeds, independently of snapshot writes. */
   seatWriteFailed?: boolean;
   writing?: Promise<void>;
+  /** When the current write transaction started; /health degrades once it exceeds `moveWriteWaitMs`. */
+  writeStartedAt?: number;
   endGameUnsaved: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
   retryDelayMs?: number;
@@ -188,8 +205,11 @@ export class MemberPostgresStore extends PostgresStore {
 
   status(): MemberStoreStatus {
     if (!this.ready || this.lastOperationFailed || this.guestRowRemovals.size > 0) return 'degraded';
+    const overdue = Date.now() - this.opts.moveWriteWaitMs;
     for (const entry of Array.from(this.entries.values())) {
       if (entry.seatWriteFailed || (entry.hostUserId && entry.dirty)) return 'degraded';
+      // drain() clears `dirty` before its SQL runs: a write past the move deadline is not landed yet.
+      if (entry.writeStartedAt !== undefined && entry.writeStartedAt <= overdue) return 'degraded';
     }
     return 'on';
   }
@@ -233,9 +253,12 @@ export class MemberPostgresStore extends PostgresStore {
         players: { ...entry.metadata.players, [playerID]: joinedPlayer },
       },
     } : entry);
+    entry.writeStartedAt = Date.now();
     const write = this.sql.transaction(async (tx) => {
       await this.writeRow(tx, row);
       await this.seats.link(tx, matchID, playerID, userID, joinRequest);
+    }).finally(() => {
+      entry.writeStartedAt = undefined;
     }).then(() => {
       entry.hostUserId = hostUserId;
       if (staged && joinedPlayer) {
@@ -344,21 +367,25 @@ export class MemberPostgresStore extends PostgresStore {
    * connection the write settles well within the bound, so a stale-state
    * rejection still stops the broadcast (DB-P9). Past the bound the move is
    * published from memory and the write finishes in the background, like a
-   * transient failure (DB-C8): the entry stays dirty/writing and a late stale
-   * rejection still drops the diverged copy from memory.
+   * transient failure (DB-C8); the pending write is handed to the
+   * {@link MoveWriteScope} so a late stale rejection resyncs the clients.
+   * Outside a gameplay update the full write is awaited.
    */
   private async boundedWrite(write: Promise<void>): Promise<void> {
-    // A rejection that lands after the bound has nobody awaiting it.
-    write.catch(() => undefined);
+    const scope = moveWriteScope.getStore();
+    if (!scope) return write;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const bound = new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, this.opts.moveWriteWaitMs);
+    const bound = new Promise<'overdue'>((resolve) => {
+      timer = setTimeout(() => resolve('overdue'), this.opts.moveWriteWaitMs);
     });
     try {
-      await Promise.race([write, bound]);
+      if ((await Promise.race([write, bound])) !== 'overdue') return;
     } finally {
       clearTimeout(timer);
     }
+    // A rejection that lands after the bound has nobody awaiting it here.
+    write.catch(() => undefined);
+    scope.late.push(write);
   }
 
   async fetch<O extends StorageAPI.FetchOpts>(matchID: string, opts: O): Promise<StorageAPI.FetchResult<O>> {
@@ -510,6 +537,7 @@ export class MemberPostgresStore extends PostgresStore {
       entry.dirty = false;
       const row = this.toRow(matchID, entry);
       const finalState = row.is_gameover;
+      entry.writeStartedAt = Date.now();
       try {
         await this.writeWithRetry(row, finalState && endGameRetries ? this.opts.endGameRetryDelaysMs : []);
         entry.hasSnapshot = true;
@@ -532,10 +560,15 @@ export class MemberPostgresStore extends PostgresStore {
           entry.endGameUnsaved = true;
           this.failed('end-game-write', matchID, error);
           this.scheduleEndGameRetry(matchID, entry);
-        } else {
-          this.failed('write', matchID, error, reportToSentry(entry.failures));
+          return;
         }
-        return;
+        this.failed('write', matchID, error, reportToSentry(entry.failures));
+        // A final state queued behind this failed write (moves no longer wait
+        // for their write) still needs its own attempt, end-game retries and
+        // the unsaved warning; anything else waits for the next update.
+        if (!isGameover(entry.state)) return;
+      } finally {
+        entry.writeStartedAt = undefined;
       }
     }
   }

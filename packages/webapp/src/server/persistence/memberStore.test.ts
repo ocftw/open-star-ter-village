@@ -3,7 +3,7 @@ import * as Sentry from '@sentry/node';
 import { GAME_VERSION } from '@/game/gameVersion';
 import { FakeMatchesSql } from './fakeMatchesSql';
 import { hostIdentity } from './hostToken';
-import { MemberPostgresStore, StaleStateError } from './memberStore';
+import { MemberPostgresStore, type MoveWriteScope, runMoveWrites, StaleStateError } from './memberStore';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
 
@@ -404,28 +404,105 @@ describe('MemberPostgresStore: host changes and wipe (DB-P4, DB-A3)', () => {
 });
 
 describe('MemberPostgresStore: slow or sleeping database on the move path', () => {
-  it('returns from a move write after the bound and lets a late write land or reject in the background', async () => {
+  const gate = (sql: FakeMatchesSql) => {
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    return () => { sql.writeGate = undefined; wake(); };
+  };
+  const inMove = async (fn: () => Promise<void>) => {
+    const scope: MoveWriteScope = { late: [] };
+    await runMoveWrites(scope, fn);
+    return scope.late;
+  };
+  const dbAheadAt = (sql: FakeMatchesSql, matchID: string, stateID: number) => {
+    const row = sql.rows.get(matchID)!;
+    row.state_id = stateID;
+    row.state = { ...(row.state as object), _stateID: stateID } as never;
+  };
+
+  it('returns from a move write after the bound and hands the late write to the move for reconciliation', async () => {
     const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
     await store.connect();
     await asMember('member-1', () => create(store, 'm1'));
-    let wake!: () => void;
-    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    const open = gate(sql);
     const started = Date.now();
-    await expect(store.setState('m1', makeState(1))).resolves.toBeUndefined();
-    await expect(store.setState('m1', makeState(2))).resolves.toBeUndefined();
+    const late1 = await inMove(() => store.setState('m1', makeState(1)));
+    const late2 = await inMove(() => store.setState('m1', makeState(2)));
     expect(Date.now() - started).toBeLessThan(1_000);
+    expect(late1).toHaveLength(1);
+    expect(late2).toEqual(late1); // folded into the same in-flight write
     expect((await store.fetch('m1', { state: true })).state._stateID).toBe(2);
     expect(store.unsavedMatchIDs()).toEqual(['m1']);
 
-    // PostgreSQL turns out to be ahead: the late rejection drops the diverged
-    // copy from memory instead of surfacing as an unhandled rejection.
-    const row = sql.rows.get('m1')!;
-    row.state_id = 50;
-    Object.assign(row.state as object, { _stateID: 50 });
-    sql.writeGate = undefined;
-    wake();
-    await wait(20);
+    // PostgreSQL turns out to be ahead: the late write rejects to the move
+    // that published it, and memory reloads from the database.
+    dbAheadAt(sql, 'm1', 50);
+    open();
+    await expect(late1[0]).rejects.toBeInstanceOf(StaleStateError);
     expect(store.unsavedMatchIDs()).toEqual([]);
     expect((await store.fetch('m1', { state: true })).state._stateID).toBe(50);
+  });
+
+  it('keeps waiting for, and propagates, the write outside a gameplay update (lobby join/leave/update, play again)', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const open = gate(sql);
+    const metadata = makeMetadata();
+    delete (metadata.players as Record<number, unknown>)[1];
+    let settled = false;
+    const leave = store.setMetadata('m1', metadata).finally(() => { settled = true; });
+    await wait(100);
+    expect(settled).toBe(false);
+    dbAheadAt(sql, 'm1', 9);
+    open();
+    await expect(leave).rejects.toBeInstanceOf(StaleStateError);
+    expect(Object.keys((await store.fetch('m1', { metadata: true })).metadata.players)).toEqual(['0', '1']);
+  });
+
+  it('reports degraded while a single move write is past the deadline, and on once it lands', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    expect(store.status()).toBe('on');
+    const open = gate(sql);
+    const [late] = await inMove(() => store.setState('m1', makeState(1)));
+    expect(store.status()).toBe('degraded');
+    open();
+    await late;
+    expect(store.status()).toBe('on');
+    expect(sql.rows.get('m1')!.state_id).toBe(1);
+  });
+
+  it('still writes a final state queued behind a failed background write', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const open = gate(sql);
+    const [late] = await inMove(() => store.setState('m1', makeState(1)));
+    await inMove(() => store.setState('m1', makeState(2, { winner: '0' })));
+    sql.failNext(1);
+    open();
+    await late;
+    expect(sql.rows.get('m1')).toMatchObject({ state_id: 2, is_gameover: true });
+    expect(store.endGameUnsaved('m1')).toBe(false);
+    expect(store.unsavedMatchIDs()).toEqual([]);
+  });
+
+  it('warns and retries in the background when that queued final state also fails', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20, backgroundRetryMs: 30 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const open = gate(sql);
+    const [late] = await inMove(() => store.setState('m1', makeState(1)));
+    await inMove(() => store.setState('m1', makeState(2, { winner: '0' })));
+    sql.failNext(3); // the earlier write, the final write and its one retry
+    open();
+    await late;
+    expect(store.endGameUnsaved('m1')).toBe(true);
+    expect(sql.rows.get('m1')!.state_id).toBe(0);
+    for (let i = 0; i < 50 && store.endGameUnsaved('m1'); i++) await wait(10);
+    expect(store.endGameUnsaved('m1')).toBe(false);
+    expect(sql.rows.get('m1')).toMatchObject({ state_id: 2, is_gameover: true });
   });
 });

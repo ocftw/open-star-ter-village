@@ -2,7 +2,7 @@ import type { Game } from 'boardgame.io';
 import { getFilterPlayerView } from 'boardgame.io/internal';
 import { Master } from 'boardgame.io/master';
 import { SocketIO } from 'boardgame.io/server';
-import { MatchUnavailableError, StaleStateError } from './memberStore';
+import { MatchUnavailableError, type MoveWriteScope, runMoveWrites, StaleStateError } from './memberStore';
 import { reportPersistenceFailure } from './report';
 
 type MasterArgs = ConstructorParameters<typeof Master>;
@@ -23,7 +23,13 @@ type UpdateArgs = Parameters<Master['onUpdate']>;
  * - Hard `_stateID` reject: the held broadcast is dropped, never published as
  *   success; the moving client gets an authoritative `sync` to reconcile, and
  *   the reject is logged and reported without seat credentials (DB-P9).
+ * - Slow database: the store stops waiting after its move deadline, so the
+ *   move is published while the write is still pending. If that write is
+ *   later rejected as stale, the store has already reloaded from PostgreSQL;
+ *   every client of the match gets an authoritative `sync` of that state.
  */
+const lateWrites = new WeakSet<Promise<void>>();
+
 export class PersistentMaster extends Master {
   private readonly outbox: { held: Broadcast[] | null };
   private readonly downstream: MasterTransport;
@@ -42,9 +48,10 @@ export class PersistentMaster extends Master {
     const [credAction, , matchID, playerID] = args;
     const held: Broadcast[] = [];
     this.outbox.held = held;
+    const writes: MoveWriteScope = { late: [] };
     let result: Awaited<ReturnType<Master['onUpdate']>>;
     try {
-      result = await super.onUpdate(...args);
+      result = await runMoveWrites(writes, () => super.onUpdate(...args));
     } catch (error) {
       this.outbox.held = null;
       if (!(error instanceof StaleStateError)) throw error;
@@ -54,7 +61,23 @@ export class PersistentMaster extends Master {
     this.outbox.held = null;
     // The write attempt has settled: publish.
     for (const payload of held) this.downstream.sendAll(payload);
+    for (const write of writes.late) this.reconcileLateStale(matchID, write);
     return result;
+  }
+
+  private reconcileLateStale(matchID: string, write: Promise<void>): void {
+    // setState and setMetadata share one write; resync once per write.
+    if (lateWrites.has(write)) return;
+    lateWrites.add(write);
+    write.catch(async (error: unknown) => {
+      if (!(error instanceof StaleStateError)) return;
+      console.warn('Stale match state rejected after the move was published; resyncing clients', { matchID });
+      reportPersistenceFailure('stale-state-rejected', { matchID });
+      const sync = await this.authoritativeSync(matchID);
+      if (sync) this.downstream.sendAll(sync);
+    }).catch((error: unknown) => {
+      reportPersistenceFailure('stale-state-rejected', { matchID, error });
+    });
   }
 
   async onConnectionChange(
@@ -78,20 +101,23 @@ export class PersistentMaster extends Master {
       action: typeof actionType === 'string' ? actionType : undefined,
     });
     reportPersistenceFailure('stale-state-rejected', { matchID });
+    const sync = await this.authoritativeSync(matchID);
+    if (!sync || playerID === undefined) return;
+    this.downstream.send({ ...sync, playerID: playerID as string });
+  }
+
+  /** The stored state as a `sync` payload, seat credentials stripped. */
+  private async authoritativeSync(matchID: string): Promise<SyncPayload | undefined> {
     const { state, metadata, initialState } = await this.storageAPI.fetch(matchID, {
       state: true,
       metadata: true,
       initialState: true,
     });
-    if (!state || playerID === undefined) return;
+    if (!state) return undefined;
     const filteredMetadata = Object.values(metadata?.players ?? {}).map(
       ({ credentials: _credentials, ...player }) => player,
     );
-    const sync: SyncPayload = {
-      type: 'sync',
-      args: [matchID, { state, filteredMetadata, initialState, log: [] }],
-    };
-    this.downstream.send({ ...sync, playerID: playerID as string });
+    return { type: 'sync', args: [matchID, { state, filteredMetadata, initialState, log: [] }] };
   }
 }
 

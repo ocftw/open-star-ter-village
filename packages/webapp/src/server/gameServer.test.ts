@@ -435,6 +435,64 @@ describe('sleeping or hanging database', () => {
     await until(() => sql.rows.get(matchID)?.state_id === 3);
     expect(running.persistence.store!.unsavedMatchIDs()).toEqual([]);
   });
+
+  it('resyncs every client when a move published past the deadline is later rejected as stale', async () => {
+    const sql = new FakeMatchesSql();
+    const { url, lobby } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [credA, credB] = await seatTwo(lobby, 'counter', matchID);
+    const alice = connect(url, counter, matchID, '0', credA);
+    const bob = connect(url, counter, matchID, '1', credB);
+    await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+    await until(() => sql.rows.get(matchID) !== undefined);
+
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 1, 2_000, 'move reaches the other seat');
+
+    // Meanwhile another writer moved the stored match to state 9.
+    const row = sql.rows.get(matchID)!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
+    sql.writeGate = undefined;
+    wake();
+
+    for (const client of [alice, bob]) {
+      await until(() => client.getState()!._stateID === 9 && client.getState()!.G.n === 42, 2_000, 'client resynced');
+    }
+    // Play continues from the authoritative state.
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 43, 2_000, 'next move after resync');
+    await until(() => sql.rows.get(matchID)!.state_id === 10);
+  });
+
+  it('keeps lobby leave waiting for the write, so a stale rejection is not reported as success', async () => {
+    const sql = new FakeMatchesSql();
+    const { lobby } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [, credB] = await seatTwo(lobby, 'counter', matchID);
+    await until(() => sql.rows.get(matchID) !== undefined);
+
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    let settled = false;
+    const leave = lobby.leaveMatch('counter', matchID, { playerID: '1', credentials: credB }).finally(() => { settled = true; });
+    leave.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 1_000)); // well past the 300 ms move deadline
+    expect(settled).toBe(false);
+
+    const row = sql.rows.get(matchID)!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9 } as never;
+    sql.writeGate = undefined;
+    wake();
+    await expect(leave).rejects.toThrow();
+    const players = (await lobby.getMatch('counter', matchID)).players;
+    expect(players.find((p) => p.id === 1)?.name).toBe('Bob');
+  });
 });
 
 describe('end-game persistence status (DB-C9)', () => {
