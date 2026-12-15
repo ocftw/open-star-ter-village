@@ -128,10 +128,19 @@ const isSeated = (player: PlayerMetadata | undefined) => Boolean(player?.name);
 
 export function createRematchRules(
   db: MatchStore & HostAwareStore,
-  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store, trustFlyClientIp = false }: {
+  {
+    hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store, trustFlyClientIp = false,
+    onSeatsChanged = () => undefined,
+  }: {
     hostGraceMs?: number; now?: () => number; store?: MemberPostgresStore;
     /** Key the seat-link client limit on `Fly-Client-IP` (see {@link clientIp}). */
     trustFlyClientIp?: boolean;
+    /**
+     * Lobby invalidation for a committed member seat join. Those joins write
+     * through `store.saveMemberSeat`, not the `db.setMetadata` that the lobby
+     * updates wrap, so they would otherwise publish nothing.
+     */
+    onSeatsChanged?: () => void;
   } = {},
 ) {
   const creatingRematch = new AsyncLocalStorage<Rematch>();
@@ -286,6 +295,9 @@ export function createRematchRules(
       } catch (error) {
         seatError(ctx, error);
       }
+      // Only after the transaction committed: a refused or rolled-back join
+      // changed nothing a lobby client could see.
+      onSeatsChanged();
     } else {
       await db.setMetadata(matchID, metadata);
     }

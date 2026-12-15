@@ -6,7 +6,7 @@ const gameName = 'live-lobby-test';
 
 test('two lobby clients receive room lifecycle changes and reconnect resynchronizes', async () => {
   const server = Server({ games: [{ name: gameName, setup: () => ({}) }], origins: ['http://localhost'] });
-  const dispose = registerLobbyUpdates(server);
+  const dispose = registerLobbyUpdates(server).close;
   const running = await server.run(0);
   const base = `http://localhost:${(running.appServer.address() as AddressInfo).port}`;
   const aborts: AbortController[] = [];
@@ -66,7 +66,7 @@ test('two lobby clients receive room lifecycle changes and reconnect resynchroni
 
 test('dispose() closes an open lobby stream so the HTTP server can shut down', async () => {
   const server = Server({ games: [{ name: gameName, setup: () => ({}) }], origins: ['http://localhost'] });
-  const dispose = registerLobbyUpdates(server);
+  const dispose = registerLobbyUpdates(server).close;
   const running = await server.run(0);
   const base = `http://localhost:${(running.appServer.address() as AddressInfo).port}`;
   try {

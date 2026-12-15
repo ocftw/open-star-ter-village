@@ -4,8 +4,18 @@ import type { Server } from 'boardgame.io/server';
 
 type GameServer = ReturnType<typeof Server>;
 
+export interface LobbyUpdates {
+  /**
+   * Publish an invalidation for a change made outside the wrapped storage
+   * methods (a member seat transaction). Call it only after the change is
+   * committed.
+   */
+  notify(): void;
+  close(): void;
+}
+
 /** Public invalidations only: clients fetch the normal filtered lobby API. */
-export function registerLobbyUpdates(server: GameServer): () => void {
+export function registerLobbyUpdates(server: GameServer): LobbyUpdates {
   const clients = new Set<PassThrough>();
   const sockets = new Set<Socket>();
   const heartbeats = new Set<ReturnType<typeof setInterval>>();
@@ -56,7 +66,7 @@ export function registerLobbyUpdates(server: GameServer): () => void {
     });
   });
 
-  return () => {
+  const close = () => {
     db.createMatch = createMatch;
     db.setMetadata = setMetadata;
     db.wipe = wipe;
@@ -74,4 +84,5 @@ export function registerLobbyUpdates(server: GameServer): () => void {
     });
     sockets.clear();
   };
+  return { notify, close };
 }

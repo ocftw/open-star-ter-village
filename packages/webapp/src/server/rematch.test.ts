@@ -160,3 +160,57 @@ describe('host succession when the original host declines (DB-P4)', () => {
     expect(await seatsOf(nextMatchID)).toEqual({ 0: 'Bob' });
   });
 });
+
+describe('lobby updates for member seat joins', () => {
+  /** Reads `/lobby/updates` frames; resolves false if none arrives within `ms`. */
+  async function lobbyStream() {
+    const controller = new AbortController();
+    const response = await fetch(`${url}/lobby/updates`, { signal: controller.signal });
+    const reader = response.body!.getReader();
+    let buffered = '';
+    let reading: Promise<ReadableStreamReadResult<Uint8Array>> | undefined;
+    const next = async (ms = 1_000): Promise<boolean> => {
+      const deadline = Date.now() + ms;
+      while (!buffered.includes('\n\n')) {
+        reading ??= reader.read();
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const part = await Promise.race([
+          reading,
+          new Promise<'timeout'>((resolve) => { timer = setTimeout(() => resolve('timeout'), Math.max(0, deadline - Date.now())); }),
+        ]);
+        clearTimeout(timer);
+        if (part === 'timeout') return false;
+        reading = undefined;
+        if (part.done) return false;
+        buffered += new TextDecoder().decode(part.value);
+      }
+      const index = buffered.indexOf('\n\n');
+      const frame = buffered.slice(0, index);
+      buffered = buffered.slice(index + 2);
+      // Heartbeats are comments; only invalidations count.
+      return frame.includes('data: changed') || next(Math.max(0, deadline - Date.now()));
+    };
+    return { next, close: () => controller.abort() };
+  }
+
+  it('publishes a member join to lobby clients once its seat transaction commits', async () => {
+    await boot();
+    const stream = await lobbyStream();
+    try {
+      expect(await stream.next()).toBe(true); // initial frame on connect
+      const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+      expect(await stream.next()).toBe(true);
+      await lobby.joinMatch(GAME, matchID, {
+        playerID: '0', playerName: 'Alice', joinRequestID: '00000000-0000-4000-8000-0000000000a1',
+      }, await bearer('member-1'));
+      expect(seatSql.rows.get(matchID)).toEqual([expect.objectContaining({ player_id: '0', user_id: 'member-1' })]);
+      expect(await stream.next()).toBe(true);
+      // A refused member join (already seated) publishes nothing.
+      await expect(lobby.joinMatch(GAME, matchID, { playerID: '1', playerName: 'Alice' }, await bearer('member-1')))
+        .rejects.toThrow(/409/);
+      expect(await stream.next(300)).toBe(false);
+    } finally {
+      stream.close();
+    }
+  });
+});

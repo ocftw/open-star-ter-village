@@ -143,7 +143,8 @@ describe('member join replay', () => {
     });
     await db.connect();
     const posts = new Map<string, Handler>();
-    createRematchRules(db, { store: db }).register({
+    const onSeatsChanged = jest.fn();
+    createRematchRules(db, { store: db, onSeatsChanged }).register({
       post: (path, handler) => posts.set(path, handler),
       get: () => undefined,
     });
@@ -172,8 +173,26 @@ describe('member join replay', () => {
     };
     await hostIdentity.run({ userId: 'host-member' }, () =>
       db.createMatch(memberMatch, newMatch({ 0: { id: 0 }, 1: { id: 1 }, 2: { id: 2 } })));
-    return { db, seats, join, asMember: <T>(run: () => Promise<T>) => hostIdentity.run({ userId: 'lagging-member' }, run) };
+    return {
+      db, seats, join, onSeatsChanged,
+      asMember: <T>(run: () => Promise<T>, userId = 'lagging-member') => hostIdentity.run({ userId }, run),
+    };
   }
+
+  it('publishes a lobby update only after a member seat transaction commits', async () => {
+    const { db, seats, join, asMember, onSeatsChanged } = await bootMember();
+    jest.spyOn(seats, 'link').mockRejectedValueOnce(new Error('Connection terminated'));
+    await expect(asMember(() => join({ playerID: '1', playerName: 'Bob' }))).rejects.toMatchObject({ status: 503 });
+    expect(onSeatsChanged).not.toHaveBeenCalled();
+
+    await asMember(() => join({ playerID: '1', playerName: 'Bob' }));
+    expect(onSeatsChanged).toHaveBeenCalledTimes(1);
+
+    // Refused: this member already holds a seat.
+    await expect(asMember(() => join({ playerID: '2', playerName: 'Bob' }))).rejects.toMatchObject({ status: 409 });
+    expect(onSeatsChanged).toHaveBeenCalledTimes(1);
+    await db.flushAndClose();
+  });
 
   it('replays the seat credential issued to the same member join', async () => {
     const { db, join, asMember } = await bootMember();
