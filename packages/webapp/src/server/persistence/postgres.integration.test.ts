@@ -185,6 +185,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     await second.flushAndClose();
     expect(await q('select id from osv_schema_migrations order by id')).toEqual([
       { id: '0001_matches' }, { id: '0002_member_accounts' }, { id: '0003_match_seats' },
+      { id: '0004_match_seat_credential_hash' },
     ]);
 
     const columns = await q<{ column_name: string; data_type: string; is_nullable: string }>(
@@ -318,6 +319,30 @@ describeDb('PostgreSQL persistence (real database)', () => {
     expect((await post(`${url}/games/counter/${guest.matchID}/join`, hostBody, headers)).status).toBe(200);
     expect(await links(guest.matchID)).toEqual([]);
     expect(await q('select 1 from matches where match_id = $1', [guest.matchID])).toEqual([]);
+  });
+
+  it('replays a member join after a restart only while the seat keeps the credential the link was made for', async () => {
+    const first = await start(memberEnv());
+    const headers = await bearer('member-1');
+    const { matchID } = await first.lobby.createMatch('counter', { numPlayers: 3 }, { headers });
+    const hostBody = { playerID: '0', playerName: 'Alice', joinRequestID: randomUUID() };
+    const host = await (await post(`${first.url}/games/counter/${matchID}/join`, hostBody, headers)).json();
+    expect(await q('select credential_hash from match_seats where match_id = $1', [matchID]))
+      .toEqual([{ credential_hash: expect.stringMatching(/^[0-9a-f]{64}$/) }]);
+    expect(JSON.stringify(await q('select * from match_seats where match_id = $1', [matchID])))
+      .not.toContain(host.playerCredentials);
+    expect(await first.running.stop(2_000)).toBe(true);
+
+    // The restarted server reloads the match from PostgreSQL: the response
+    // was lost, so the same join request recovers the same seat.
+    const second = await start(memberEnv());
+    const match = `${second.url}/games/counter/${matchID}`;
+    const replay = await post(`${match}/join`, hostBody, headers);
+    expect(replay.status).toBe(200);
+    const replaySeat = await replay.json();
+    expect(replaySeat.playerID).toBe('0');
+    expect(replaySeat.playerCredentials === host.playerCredentials).toBe(true);
+    expect((await post(`${match}/join`, { ...hostBody, joinRequestID: randomUUID() }, headers)).status).toBe(409);
   });
 
   it('allows the token-unavailable fallback only in a guest-hosted match', async () => {

@@ -132,13 +132,14 @@ it('recovers only the promoted host credential after the old seat is refilled', 
 
 describe('member join replay', () => {
   const memberMatch = 'member-match';
+  let boots = 0;
 
-  async function bootMember() {
-    const seats = new FakeSeatsSql();
+  /** Pass the previous boot's `sql` and `seats` to model a restart on the same database. */
+  async function bootMember({ sql = new FakeMatchesSql(), seats = new FakeSeatsSql(), create = true } = {}) {
     const db = new MemberPostgresStore({
       databaseUrl: 'postgres://unused@127.0.0.1:1/unused',
       resumeWindowHours: 24,
-      sql: new FakeMatchesSql(),
+      sql,
       seats,
     });
     await db.connect();
@@ -149,6 +150,7 @@ describe('member join replay', () => {
       get: () => undefined,
     });
     let credentialNumber = 0;
+    const bootNumber = ++boots;
     const join = async (body: object) => {
       const ctx = {
         params: { id: memberMatch, name: 'counter' },
@@ -163,7 +165,7 @@ describe('member join replay', () => {
           context: {
             auth: {
               authenticateCredentials: () => false,
-              generateCredentials: () => `issued-fixture-${++credentialNumber}`,
+              generateCredentials: () => `issued-fixture-${bootNumber}-${++credentialNumber}`,
             },
           },
         },
@@ -171,10 +173,12 @@ describe('member join replay', () => {
       await posts.get('/games/:name/:id/join')!(ctx as Parameters<Handler>[0], async () => undefined);
       return ctx.body as { playerID: string; playerCredentials: string };
     };
-    await hostIdentity.run({ userId: 'host-member' }, () =>
-      db.createMatch(memberMatch, newMatch({ 0: { id: 0 }, 1: { id: 1 }, 2: { id: 2 } })));
+    if (create) {
+      await hostIdentity.run({ userId: 'host-member' }, () =>
+        db.createMatch(memberMatch, newMatch({ 0: { id: 0 }, 1: { id: 1 }, 2: { id: 2 } })));
+    }
     return {
-      db, seats, join, onSeatsChanged,
+      db, sql, seats, join, onSeatsChanged,
       asMember: <T>(run: () => Promise<T>, userId = 'lagging-member') => hostIdentity.run({ userId }, run),
     };
   }
@@ -223,6 +227,54 @@ describe('member join replay', () => {
     const replay = asMember(() => join(body));
     await expect(replay).rejects.toMatchObject({ status: 409 });
     expect(JSON.stringify(await replay.catch((error: unknown) => error))).not.toContain('guest-secret-fixture');
+    await db.flushAndClose();
+  });
+
+  it('replays after a restart reloads the seat from PostgreSQL, where an in-memory claim would be lost', async () => {
+    const first = await bootMember();
+    const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000003' };
+    const seat = await first.asMember(() => first.join(body));
+    // The link stores only a hash of the credential, never the credential.
+    expect(JSON.stringify(await first.seats.find(memberMatch, 'lagging-member'))).not.toContain(seat.playerCredentials);
+    await first.db.flushAndClose();
+
+    const second = await bootMember({ sql: first.sql, seats: first.seats, create: false });
+    await expect(second.asMember(() => second.join(body))).resolves.toEqual(seat);
+    // Same member, but a different join request: refused.
+    await expect(second.asMember(() => second.join({ ...body, joinRequestID: '00000000-0000-4000-8000-000000000004' })))
+      .rejects.toMatchObject({ status: 409 });
+    // Another member sending the same request ID has no link: an ordinary join, refused for the taken seat.
+    const other = second.asMember(() => second.join(body), 'other-member');
+    await expect(other).rejects.toMatchObject({ status: 409 });
+    expect(JSON.stringify(await other.catch((error: unknown) => error))).not.toContain(seat.playerCredentials);
+    await second.db.flushAndClose();
+  });
+
+  it('refuses a replay after reload once the seat holds a different credential', async () => {
+    const first = await bootMember();
+    const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000005' };
+    await first.asMember(() => first.join(body));
+    // The member's seat was later refilled (a leave and a guest join, same
+    // name) while the link row survived, e.g. because the trigger that drops
+    // it never ran on this database copy.
+    const { metadata } = await first.db.fetch(memberMatch, { metadata: true });
+    metadata.players[1] = { ...metadata.players[1], name: 'Bob', credentials: 'guest-secret-fixture' };
+    await first.db.setMetadata(memberMatch, metadata);
+    await first.db.flushAndClose();
+
+    const second = await bootMember({ sql: first.sql, seats: first.seats, create: false });
+    const replay = second.asMember(() => second.join(body));
+    await expect(replay).rejects.toMatchObject({ status: 409 });
+    expect(JSON.stringify(await replay.catch((error: unknown) => error))).not.toContain('guest-secret-fixture');
+    await second.db.flushAndClose();
+  });
+
+  it('keeps refusing links made before credential hashes existed (recovery is the seat-link route)', async () => {
+    const { db, seats, join, asMember } = await bootMember();
+    const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000006' };
+    await asMember(() => join(body));
+    seats.rows.get(memberMatch)!.forEach((row) => { row.credential_hash = null; });
+    await expect(asMember(() => join(body))).rejects.toMatchObject({ status: 409 });
     await db.flushAndClose();
   });
 });

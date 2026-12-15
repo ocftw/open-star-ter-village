@@ -8,7 +8,7 @@ import { REMATCH, REMATCH_DECLINED, REMATCH_HOST_CHANGE, type Rematch, type Rema
 import { currentHostUserId } from './hostToken';
 import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from './matchesSql';
 import { reportPersistenceFailure } from './report';
-import { SeatConflictError, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
+import { SeatConflictError, seatCredentialHash, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
 
 /**
  * Pool and timeouts for the game store; see `MEMBER_POOL_OPTIONS` in
@@ -266,10 +266,14 @@ export class MemberPostgresStore extends PostgresStore {
         players: { ...entry.metadata.players, [playerID]: joinedPlayer },
       },
     } : entry);
+    // Bind the link to the credential written in this same transaction, so a
+    // join replay can verify it against the seat's current credential later.
+    const credential = (row.metadata as RematchMetadata).players?.[Number(playerID)]?.credentials;
+    const credentialHash = credential ? seatCredentialHash(credential) : undefined;
     entry.writeStartedAt = Date.now();
     const write = this.sql.transaction(async (tx) => {
       await this.writeRow(tx, row);
-      await this.seats.link(tx, matchID, playerID, userID, joinRequest);
+      await this.seats.link(tx, matchID, playerID, userID, { joinRequest, credentialHash });
     }).finally(() => {
       entry.writeStartedAt = undefined;
     }).then(() => {

@@ -9,11 +9,16 @@ export class FakeSeatsSql implements SeatsSql {
     return (this.rows.get(matchID) ?? []).filter((row) => row.user_id === userID);
   }
 
-  async link(_tx: Tx, matchID: string, playerID: string, userID: string, joinRequest?: string): Promise<void> {
+  async link(
+    _tx: Tx, matchID: string, playerID: string, userID: string,
+    { joinRequest, credentialHash }: { joinRequest?: string; credentialHash?: string } = {},
+  ): Promise<void> {
     const rows = this.rows.get(matchID) ?? [];
     if (rows.some((row) => row.player_id === playerID && row.user_id === userID)) return;
     if (rows.some((row) => row.user_id === userID)) throw new SeatConflictError('member-seated');
     if (rows.some((row) => row.player_id === playerID)) throw new SeatConflictError('seat-taken');
-    this.rows.set(matchID, [...rows, { player_id: playerID, user_id: userID, join_request_hash: joinRequest ?? null }]);
+    this.rows.set(matchID, [...rows, {
+      player_id: playerID, user_id: userID, join_request_hash: joinRequest ?? null, credential_hash: credentialHash ?? null,
+    }]);
   }
 }

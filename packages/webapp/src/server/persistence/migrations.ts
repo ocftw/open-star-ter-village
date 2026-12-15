@@ -145,6 +145,14 @@ end;
 $$;
 `,
   },
+  {
+    // Member join replay: the hash of the seat credential a link was made
+    // for, so a replay after a restart or reload can check that the seat's
+    // current credential is still that one (see rematch.ts). Older links stay
+    // null and are never replayed; the seat-link route still recovers them.
+    id: '0004_match_seat_credential_hash',
+    sql: `alter table match_seats add column credential_hash text;`,
+  },
 ];
 
 /** Run inside a transaction so concurrent web and game server starts share the same lock. */

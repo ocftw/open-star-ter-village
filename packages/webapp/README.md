@@ -432,7 +432,14 @@ and timestamp. The database keeps the provider's contact email in
 A verified member joining a stored match gets a `match_seats` row. The join
 writes the game seat and account link in one transaction. On the game page, a
 guest can sign in and link the seat using its existing browser credential.
-Guest-hosted matches stay in memory. The game page reads host storage status
+Guest-hosted matches stay in memory. If a member's join response is lost, the
+browser replays the same join request. The server returns the seat credential
+only when the link row belongs to that member, records that join request, and
+holds the hash of the seat's current credential (`0004`; the credential itself
+is never stored there). The replay therefore also works after a game-server
+restart. A link made before `0004` is refused with 409; the player can recover
+it from the game page with the saved browser credential (seat link).
+The game page reads host storage status
 from the game server and warns when a signed-in player has created a
 memory-only room.
 
