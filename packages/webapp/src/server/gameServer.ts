@@ -1,3 +1,5 @@
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import type { Game } from 'boardgame.io';
 import { Origins, Server } from 'boardgame.io/server';
 import packageJson from '../../package.json';
@@ -73,6 +75,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   });
 
   const servers = await server.run({ port: options.port, callback: options.callback });
+  const closeConnections = closeConnectionsWhenIdle(servers.appServer);
   const address = servers.appServer.address();
   const port = typeof address === 'object' && address ? address.port : options.port;
 
@@ -89,7 +92,9 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
       stopAccepting: async () => {
         closeLobbyUpdates();
         const io = (server.app as unknown as { _io?: { close(callback?: () => void): void } })._io;
-        await new Promise<void>((resolve) => (io ? io.close(() => resolve()) : resolve()));
+        const closed = new Promise<void>((resolve) => (io ? io.close(() => resolve()) : resolve()));
+        closeConnections();
+        await closed;
         server.kill(servers);
         // Let disconnect handlers enqueue their metadata writes.
         await new Promise<void>((resolve) => setImmediate(resolve));
@@ -103,6 +108,40 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   };
 
   return { server, persistence, port, stop };
+}
+
+/**
+ * Node's server.close() only drops keep-alive connections that are idle at that
+ * moment. A connection still serving a request stays open afterwards (and can
+ * carry a new one, such as a lobby event stream reconnect), and one that never
+ * sent a request is not dropped at all. Either keeps close() from settling until
+ * the shutdown deadline. Once the returned function runs, idle connections close
+ * at once and busy ones right after their response.
+ */
+function closeConnectionsWhenIdle(http: HttpServer): () => void {
+  const connections = new Set<Socket>();
+  const busy = new Set<Socket>();
+  let closing = false;
+  http.on('connection', (socket: Socket) => {
+    connections.add(socket);
+    socket.once('close', () => {
+      connections.delete(socket);
+      busy.delete(socket);
+    });
+  });
+  http.on('request', ({ socket }: IncomingMessage, res: ServerResponse) => {
+    busy.add(socket);
+    res.once('close', () => {
+      busy.delete(socket);
+      if (closing) socket.destroy();
+    });
+  });
+  return () => {
+    closing = true;
+    connections.forEach((socket) => {
+      if (!busy.has(socket)) socket.destroy();
+    });
+  };
 }
 
 /**

@@ -1,4 +1,6 @@
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
+import { connect as connectTcp } from 'node:net';
 import type { Game } from 'boardgame.io';
 import { Client, LobbyClient } from 'boardgame.io/client';
 import { SocketIO } from 'boardgame.io/multiplayer';
@@ -235,6 +237,31 @@ it('closes an open lobby event stream before flushing pending writes', async () 
   } finally {
     abort.abort();
   }
+});
+
+it('stops in time while a browser holds an unused or a busy keep-alive connection', async () => {
+  const { running } = await start([counter], {});
+  let started = false;
+  let release = () => {};
+  const released = new Promise<void>((resolve) => { release = resolve; });
+  running.server.router.get('/slow', async (ctx) => {
+    started = true;
+    await released;
+    ctx.body = 'ok';
+  });
+  const unused = connectTcp(running.port, 'localhost');
+  const busy = connectTcp(running.port, 'localhost');
+  let response = '';
+  busy.on('data', (data) => { response += data; });
+  await Promise.all([once(unused, 'connect'), once(busy, 'connect')]);
+  busy.write('GET /slow HTTP/1.1\r\nHost: localhost\r\nConnection: keep-alive\r\n\r\n');
+  await until(() => started);
+
+  const stopped = running.stop(1_000);
+  release();
+  await expect(stopped).resolves.toBe(true);
+  expect(response).toMatch(/^HTTP\/1\.1 200[\s\S]*ok$/);
+  await Promise.all([unused, busy].map((socket) => socket.closed || once(socket, 'close')));
 });
 
 describe('client prediction and reconciliation (DB-C5, DB-C7)', () => {
