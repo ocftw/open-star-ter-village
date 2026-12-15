@@ -8,7 +8,7 @@ import type { LobbyStatus, VisibleMatch } from '@/app/lobby/actions';
 
 const match = { matchID: 'room-1', createdAt: 1700000000000, updatedAt: 1700000000000 } as VisibleMatch['match'];
 
-const renderRow = (status: LobbyStatus, hasSeat: boolean) => {
+const renderRow = (status: LobbyStatus, hasSeat: boolean, retrying = false) => {
   const onJoin = jest.fn();
   const onOpen = jest.fn();
   const utils = render(
@@ -18,6 +18,7 @@ const renderRow = (status: LobbyStatus, hasSeat: boolean) => {
       totalSeats={3}
       status={status}
       hasSeat={hasSeat}
+      retrying={retrying}
       joining={false}
       busy={false}
       onJoin={onJoin}
@@ -64,5 +65,11 @@ describe('MatchRow actions', () => {
 
     const full = renderRow('Full', false);
     expect((full.getByTestId('match-join') as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it.each(['Full', 'In Progress'] as const)('can retry a pending join for a %s room', (status) => {
+    const row = renderRow(status, false, true);
+    fireEvent.click(row.getByRole('button', { name: /retry join/i }));
+    expect(row.onJoin).toHaveBeenCalledTimes(1);
   });
 });

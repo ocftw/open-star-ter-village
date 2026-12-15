@@ -103,9 +103,12 @@ export class FakeMatchesSql implements MatchesSql {
     return count;
   }
 
-  async deleteRow(matchID: string): Promise<void> {
-    this.maybeFail();
+  async deleteRow(_tx: Tx, matchID: string, expectedStateID: number): Promise<number> {
+    this.statements.push('delete');
+    const row = this.rows.get(matchID);
+    if (!row || row.state_id > expectedStateID) return 0;
     this.rows.delete(matchID);
+    return 1;
   }
 
   async close(): Promise<void> {

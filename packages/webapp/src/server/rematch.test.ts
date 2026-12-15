@@ -2,6 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Game } from 'boardgame.io';
 import { LobbyClient } from 'boardgame.io/client';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
+import { FakeSeatsSql } from './persistence/fakeSeatsSql';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
 
@@ -17,10 +18,12 @@ let running: RunningGameServer;
 let url: string;
 let lobby: LobbyClient;
 let sql: FakeMatchesSql;
+let seatSql: FakeSeatsSql;
 
 async function boot(hostGraceMs = 60_000) {
   sql = new FakeMatchesSql();
-  running = await startGameServer({ games: [counter], port: 0, origins: [], env: ENV, storeOverrides: { sql }, rematchHostGraceMs: hostGraceMs });
+  seatSql = new FakeSeatsSql();
+  running = await startGameServer({ games: [counter], port: 0, origins: [], env: ENV, storeOverrides: { sql, seats: seatSql }, rematchHostGraceMs: hostGraceMs });
   url = `http://localhost:${running.port}`;
   lobby = new LobbyClient({ server: url });
 }
@@ -135,6 +138,7 @@ describe('host succession when the original host declines (DB-P4)', () => {
     const { nextMatchID } = await playAgain(matchID, '2', seats['2']);
     expect((await rejoin(nextMatchID, 'Carol', '2', await bearer('member-3'))).playerID).toBe('0');
     expect(sql.rows.get(nextMatchID)?.host_user_id).toBe('member-3');
+    expect(seatSql.rows.get(nextMatchID)).toEqual([expect.objectContaining({ player_id: '0', user_id: 'member-3' })]);
   });
 
   it('only the original host can decline', async () => {

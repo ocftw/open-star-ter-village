@@ -36,8 +36,11 @@ async function boot(sql: FakeMatchesSql) {
   let credentialNumber = 0;
   async function post<T = unknown>(action: string, id: string, body: object, next?: () => Promise<T>) {
     const ctx: Parameters<Handler>[0] = {
-      params: { id },
+      params: { id, name: 'counter' },
       status: 200,
+      ip: '127.0.0.1',
+      get: () => '',
+      set: jest.fn(),
       body: undefined,
       req: Readable.from([JSON.stringify(body)]),
       throw: (status) => { throw Object.assign(new Error('HTTP request rejected'), { status }); },

@@ -1,4 +1,5 @@
-import { getLobbyStatus, toVisibleMatch, type LobbyMatch } from './actions';
+import { lobbyClient } from '@/lib/lobbyClient';
+import { createRoom, getLobbyStatus, joinRoom, toVisibleMatch, type LobbyMatch } from './actions';
 
 type LobbyPlayer = LobbyMatch['players'][number];
 
@@ -42,5 +43,71 @@ describe('getLobbyStatus / toVisibleMatch (#420 abandoned-match lobby filter)', 
     });
     expect(getLobbyStatus(match)).toBe('Finished');
     expect(toVisibleMatch(match)).toBeNull();
+  });
+});
+
+describe('join authentication', () => {
+  const slots = new Map<string, string>();
+
+  beforeEach(() => {
+    slots.clear();
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => slots.get(key) ?? null,
+        setItem: (key: string, value: string) => slots.set(key, value),
+        removeItem: (key: string) => slots.delete(key),
+      },
+    });
+  });
+
+  afterEach(() => {
+    Reflect.deleteProperty(globalThis, 'sessionStorage');
+    jest.restoreAllMocks();
+  });
+
+  it('joins as a guest without asking for a token', async () => {
+    const tokenRequest = jest.spyOn(globalThis, 'fetch');
+    const join = jest.spyOn(lobbyClient, 'joinMatch').mockResolvedValue({ playerID: '1', playerCredentials: 'fixture' });
+    await joinRoom('room-1', 'Guest');
+    expect(tokenRequest).not.toHaveBeenCalled();
+    expect(join.mock.calls[0][3]).toBeUndefined();
+  });
+
+  it('forwards a member token and reuses its request ID after a failed join', async () => {
+    const tokenRequest = jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ token: 'member-fixture' }));
+    const join = jest.spyOn(lobbyClient, 'joinMatch').mockRejectedValueOnce(new Error('response lost'))
+      .mockResolvedValueOnce({ playerID: '1', playerCredentials: 'fixture' });
+    await expect(joinRoom('room-1', 'Member', '1', undefined, true)).rejects.toThrow('response lost');
+    const recovered = await joinRoom('room-1', 'Edited name', '1', undefined, true);
+
+    expect(tokenRequest.mock.calls.map(([url]) => url)).toEqual(['/api/game-token', '/api/game-token']);
+    expect(join.mock.calls[0][3]).toEqual({ headers: { Authorization: 'Bearer member-fixture' } });
+    expect(join.mock.calls[0][2]).toMatchObject({ playerName: 'Member', joinRequestID: expect.any(String) });
+    expect(join.mock.calls[1][2]).toEqual(join.mock.calls[0][2]);
+    expect(recovered.playerName).toBe('Member');
+    expect(slots.size).toBe(0);
+  });
+
+  it('replays the host seat join with the original name and room after a lost response', async () => {
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ token: 'member-fixture' }));
+    const create = jest.spyOn(lobbyClient, 'createMatch').mockResolvedValue({ matchID: 'room-1' });
+    const join = jest.spyOn(lobbyClient, 'joinMatch').mockRejectedValueOnce(new Error('response lost'))
+      .mockResolvedValueOnce({ playerID: '0', playerCredentials: 'fixture' });
+    await expect(createRoom('Original host', 3, true)).rejects.toMatchObject({ matchID: 'room-1' });
+    await expect(createRoom('Edited host', 3, true, 'room-1')).resolves.toMatchObject({
+      matchID: 'room-1', playerName: 'Original host',
+    });
+    expect(join.mock.calls[1][2]).toEqual(join.mock.calls[0][2]);
+    expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('requests a guest-hosted-only join without a bearer when token issuance fails', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(null, { status: 503 }));
+    const join = jest.spyOn(lobbyClient, 'joinMatch').mockResolvedValue({ playerID: '1', playerCredentials: 'fixture' });
+    await joinRoom('room-1', 'Member', '1', undefined, true);
+    expect(join.mock.calls[0][3]).toEqual({ headers: { 'X-OSV-Guest-Join': '1' } });
+    expect(join.mock.calls[0][2].joinRequestID).toBeUndefined();
+    expect(slots.size).toBe(0);
   });
 });

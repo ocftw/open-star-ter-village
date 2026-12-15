@@ -11,6 +11,7 @@ export type PersistenceOperation =
   | 'restore'
   | 'list'
   | 'write'
+  | 'seat-write'
   | 'end-game-write'
   | 'stale-state-rejected'
   | 'unknown-game-version'

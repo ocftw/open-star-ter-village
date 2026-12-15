@@ -117,6 +117,23 @@ describe('MemberPostgresStore: _stateID guard (DB-C4)', () => {
     expect(sql.rows.get('m1')!.state_id).toBe(5);
   });
 
+  it('ignores an equal-_stateID setState (invalid move replay): state, log and row unchanged, no SQL', async () => {
+    const { store, sql } = makeStore();
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const committed = makeState(1);
+    await store.setState('m1', committed, [{ action: { type: 'MAKE_MOVE', payload: { type: 'first' } } } as never]);
+    const row = JSON.parse(JSON.stringify(sql.rows.get('m1')));
+    sql.statements = [];
+    const replay = { ...makeState(1), G: { round: 'different' } } as unknown as State;
+    await store.setState('m1', replay, [{ action: { type: 'MAKE_MOVE', payload: { type: 'replayed' } } } as never]);
+    const after = await store.fetch('m1', { state: true, log: true });
+    expect(after.state).toBe(committed);
+    expect(after.log).toHaveLength(1);
+    expect(sql.statements).toEqual([]);
+    expect(JSON.parse(JSON.stringify(sql.rows.get('m1')))).toEqual(row);
+  });
+
   it('issues only the row lock and the update in the write transaction (no lease or owner query)', async () => {
     const { store, sql } = makeStore();
     await store.connect();
@@ -339,6 +356,41 @@ describe('MemberPostgresStore: host changes and wipe (DB-P4, DB-A3)', () => {
     expect(sql.rows.has('m1')).toBe(false);
     await store.setHost('m1', 'member-2');
     expect(sql.rows.get('m1')).toMatchObject({ host_user_id: 'member-2', state_id: 1 });
+  });
+
+  it('does not delete a newer row on a guest takeover and rejects it as stale', async () => {
+    const { store, sql } = makeStore();
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    await store.setState('m1', makeState(1));
+    // Another writer moved the row ahead of this process's copy.
+    Object.assign(sql.rows.get('m1')!, { state_id: 3, state: makeState(3) });
+    await expect(store.setHost('m1', undefined)).rejects.toBeInstanceOf(StaleStateError);
+    expect(sql.rows.get('m1')).toMatchObject({ state_id: 3, host_user_id: 'member-1' });
+    expect(sql.statements.slice(-2)).toEqual(['begin', 'lockStateId']);
+    // The diverged copy and its host change are dropped; the next lookup reloads the row.
+    expect(store.hostUserId('m1')).toBeUndefined();
+    expect(store.status()).toBe('on');
+    expect((await store.fetch('m1', { state: true })).state._stateID).toBe(3);
+    expect(store.hostUserId('m1')).toBe('member-1');
+  });
+
+  it('keeps the takeover version across delete retries and keeps a row written after it', async () => {
+    // No background retry during the test: the next move is the retry.
+    const { store, sql } = makeStore(undefined, { reconnectMs: 60_000 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    await store.setState('m1', makeState(1));
+    sql.failAll = true;
+    await store.setHost('m1', undefined);
+    await store.setState('m1', makeState(2));
+    await store.setState('m1', makeState(3));
+    // A newer row than the takeover (1), but older than memory (3).
+    Object.assign(sql.rows.get('m1')!, { state_id: 2, state: makeState(2) });
+    sql.failAll = false;
+    await expect(store.setState('m1', makeState(4))).rejects.toBeInstanceOf(StaleStateError);
+    expect(sql.rows.get('m1')).toMatchObject({ state_id: 2, host_user_id: 'member-1' });
+    expect((await store.fetch('m1', { state: true })).state._stateID).toBe(2);
   });
 
   it('marks a wiped member match abandoned and keeps the row', async () => {

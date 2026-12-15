@@ -7,6 +7,7 @@ export interface MatchCredentials {
   playerID: string;
   credential: string;
   playerName?: string;
+  memberCreate?: boolean;
 }
 
 function getStorageKey(matchID: string): string {
@@ -50,4 +51,14 @@ export function loadCredentials(matchID: string): MatchCredentials | null {
 
 export function clearCredentials(matchID: string): void {
   localStorage.removeItem(getStorageKey(matchID));
+}
+
+export function listSavedSeats(): MatchCredentials[] {
+  const prefix = `${STORAGE_KEY_PREFIX}.`;
+  const keys = Array.from({ length: localStorage.length }, (_, index) => localStorage.key(index));
+  return keys.flatMap((key) => {
+    if (!key?.startsWith(prefix)) return [];
+    const seat = loadCredentials(key.slice(prefix.length));
+    return seat ? [seat] : [];
+  });
 }
