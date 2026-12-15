@@ -12,15 +12,25 @@ export class FakeMatchesSql implements MatchesSql {
   statements: string[] = [];
   writes: MatchWrite[] = [];
   private failures = 0;
+  private readFailures = 0;
+  /** Write transactions attempted, including failed ones. */
+  transactionAttempts = 0;
   failAll = false;
   migrateFails = false;
   /** Delay applied to every write transaction (ms). */
   writeDelayMs = 0;
+  /** When set, every write transaction waits for it: a hanging pool or sleeping database. */
+  writeGate?: Promise<void>;
   now = () => Date.now();
 
   /** Fail the next `n` write transactions with a connection-style error. */
   failNext(n = 1): void {
     this.failures += n;
+  }
+
+  /** Fail the next `n` restore lookups (`findRestorable`). */
+  failReadsNext(n = 1): void {
+    this.readFailures += n;
   }
 
   private maybeFail(): void {
@@ -36,7 +46,9 @@ export class FakeMatchesSql implements MatchesSql {
   }
 
   async transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
+    this.transactionAttempts += 1;
     if (this.writeDelayMs) await new Promise((resolve) => setTimeout(resolve, this.writeDelayMs));
+    if (this.writeGate) await this.writeGate;
     this.maybeFail();
     this.statements.push('begin');
     const result = await fn('tx');
@@ -68,6 +80,10 @@ export class FakeMatchesSql implements MatchesSql {
 
   async findRestorable(matchID: string, hours: number): Promise<MatchRow | undefined> {
     this.maybeFailReads();
+    if (this.readFailures > 0) {
+      this.readFailures -= 1;
+      throw Object.assign(new Error('fake read failure'), { code: '08006' });
+    }
     const row = this.rows.get(matchID);
     return row && this.restorable(row, hours) ? clone(row) : undefined;
   }

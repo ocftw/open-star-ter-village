@@ -32,6 +32,16 @@ export const DEFAULT_HOST_GRACE_MS = 2 * 60 * 1000;
 export const REMATCH = Symbol('rematch');
 export const REMATCH_DECLINED = Symbol('rematch declined');
 export const REMATCH_HOST_CHANGE = Symbol('rematch host change');
+/**
+ * Server-only proof of which member join issued a seat's current credential.
+ * It lives on the in-memory player entry (the authoritative seat state), so a
+ * join replay can be checked against it instead of a possibly stale
+ * `match_seats` row. JSON drops symbols, so it is never sent or persisted; after
+ * a restart a replay cannot be confirmed and is refused.
+ */
+export const MEMBER_SEAT = Symbol('member seat');
+interface MemberSeatClaim { userId: string; joinRequest?: string; credentials: string }
+type ClaimedPlayer = { [MEMBER_SEAT]?: MemberSeatClaim };
 export type RematchMetadata = BgioServer.MatchData & {
   [REMATCH]?: Rematch;
   [REMATCH_DECLINED]?: true;
@@ -99,12 +109,29 @@ async function readJson(req: NodeJS.ReadableStream, limit = 64 * 1024): Promise<
   return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
 }
 
+/**
+ * Rate-limit key for the requesting client. Koa's `app.proxy` stays off, so
+ * behind Fly's proxy `ctx.ip` is the proxy for everyone. Fly's proxy (the
+ * game server port has an `http` handler in fly.toml) sets `Fly-Client-IP`
+ * and overwrites any client-supplied value, so it is trusted only when
+ * `trustFly` says this process runs behind it; elsewhere (local runs, other
+ * hosts, direct connections) anyone can send the header and the socket
+ * address is the key. `X-Forwarded-For` is client-controllable and ignored.
+ */
+export const clientIp = (ctx: { ip: string; get(field: string): string }, trustFly: boolean) =>
+  (trustFly && ctx.get('Fly-Client-IP').trim()) || ctx.ip;
+
+/** Fly sets `FLY_APP_NAME` in every Machine's environment; read once at startup. */
+export const runsBehindFlyProxy = (env: Record<string, string | undefined>) => Boolean(env.FLY_APP_NAME);
+
 const isSeated = (player: PlayerMetadata | undefined) => Boolean(player?.name);
 
 export function createRematchRules(
   db: MatchStore & HostAwareStore,
-  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store }: {
+  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store, trustFlyClientIp = false }: {
     hostGraceMs?: number; now?: () => number; store?: MemberPostgresStore;
+    /** Key the seat-link client limit on `Fly-Client-IP` (see {@link clientIp}). */
+    trustFlyClientIp?: boolean;
   } = {},
 ) {
   const creatingRematch = new AsyncLocalStorage<Rematch>();
@@ -188,9 +215,15 @@ export function createRematchRules(
         const [link] = await store.seats.find(matchID, member);
         if (link) {
           const player = metadata.players[Number(link.player_id)];
+          const claim = (player as ClaimedPlayer | undefined)?.[MEMBER_SEAT];
+          // The link row can be ahead of memory (its transaction committed after
+          // the join already failed) or outlive the seat, so only answer when
+          // the seat's current credential was issued to this same member join.
           if (joinRequest && joinRequest === link.join_request_hash &&
               (requested === undefined || requested === link.player_id) &&
-              player?.name === playerName && player.credentials) {
+              player?.name === playerName && player.credentials &&
+              claim?.userId === member && claim.joinRequest === joinRequest &&
+              claim.credentials === player.credentials) {
             ctx.body = { playerID: link.player_id, playerCredentials: player.credentials };
             return;
           }
@@ -232,6 +265,8 @@ export function createRematchRules(
     player.name = playerName;
     const playerCredentials = await ctx.app.context.auth.generateCredentials(ctx);
     player.credentials = playerCredentials;
+    if (member) (player as ClaimedPlayer)[MEMBER_SEAT] = { userId: member, joinRequest, credentials: playerCredentials };
+    else delete (player as ClaimedPlayer)[MEMBER_SEAT];
     if (seat === REMATCH_HOST_SEAT && rematch?.hostDeclined) {
       metadata[REMATCH_HOST_CHANGE] = { userId: currentHostUserId() };
     }
@@ -279,14 +314,15 @@ export function createRematchRules(
       memberAttempts.clear();
       ipAttempts.clear();
     }
+    const client = clientIp(ctx, trustFlyClientIp);
     const memberCount = memberAttempts.get(member) ?? 0;
-    const ipCount = ipAttempts.get(ctx.ip) ?? 0;
+    const ipCount = ipAttempts.get(client) ?? 0;
     if (memberCount >= 10 || ipCount >= 30) {
       ctx.set('Retry-After', String(60 - seconds % 60));
       return reject(429, 'Too many seat link requests');
     }
     memberAttempts.set(member, memberCount + 1);
-    ipAttempts.set(ctx.ip, ipCount + 1);
+    ipAttempts.set(client, ipCount + 1);
 
     let credentials: unknown;
     try {

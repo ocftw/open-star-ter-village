@@ -8,7 +8,7 @@ import { createPersistence, type Persistence } from './persistence';
 import type { MemberStoreOptions } from './persistence/memberStore';
 import { shutdownGracefully } from './persistence/shutdown';
 import { registerLobbyUpdates } from './lobbyUpdates';
-import { createRematchRules } from './rematch';
+import { createRematchRules, runsBehindFlyProxy } from './rematch';
 
 export interface GameServerOptions {
   games: Game[];
@@ -35,7 +35,8 @@ export interface MatchPersistenceStatus {
 }
 
 export async function startGameServer(options: GameServerOptions): Promise<RunningGameServer> {
-  const persistence = createPersistence(options.env ?? process.env, options.storeOverrides);
+  const env = options.env ?? process.env;
+  const persistence = createPersistence(env, options.storeOverrides);
   const gameName = options.games[0]?.name;
 
   const server = Server({
@@ -54,7 +55,11 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   // boardgame.io's playAgain read-check-create-write is not atomic. The
   // rematch rules serialize playAgain (so concurrent players receive the same
   // next match), joins into rematch rooms, and host declines.
-  createRematchRules(server.db, { hostGraceMs: options.rematchHostGraceMs, store: persistence.store })
+  createRematchRules(server.db, {
+    hostGraceMs: options.rematchHostGraceMs,
+    store: persistence.store,
+    trustFlyClientIp: runsBehindFlyProxy(env),
+  })
     .register(server.router as unknown as Parameters<ReturnType<typeof createRematchRules>['register']>[0]);
   const closeLobbyUpdates = registerLobbyUpdates(server);
 

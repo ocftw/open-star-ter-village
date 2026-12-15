@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { PostgresStore } from 'bgio-postgres';
 import type { LogEntry, Server, State, StorageAPI } from 'boardgame.io';
 import pg from 'pg';
@@ -8,6 +9,22 @@ import { currentHostUserId } from './hostToken';
 import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from './matchesSql';
 import { reportPersistenceFailure } from './report';
 import { SeatConflictError, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
+
+/**
+ * Pool and timeouts for the game store; see `MEMBER_POOL_OPTIONS` in
+ * `members/database.ts` for the 20-connection budget (this pool: 5).
+ *
+ * The database may be asleep (8-15 s to wake), so connecting gets 30 s, and
+ * `acquire` (which in sequelize-pool includes creating the connection and its
+ * session setup queries) gets a little more. Once connected, `query_timeout`
+ * (armed per query on the open client) and the server-side
+ * `statement_timeout` keep a stuck query short. A move waits for its write
+ * for at most `moveWriteWaitMs` (see `boundedWrite`), never for a wake.
+ */
+export const GAME_STORE_SEQUELIZE_OPTIONS = {
+  pool: { max: 5, min: 0, idle: 10_000, acquire: 35_000 },
+  dialectOptions: { connectionTimeoutMillis: 30_000, statement_timeout: 5_000, query_timeout: 5_000 },
+} satisfies Options;
 
 /** A conditional write found a newer `state_id` in PostgreSQL. Never retried. */
 export class StaleStateError extends Error {
@@ -27,6 +44,20 @@ export class MatchUnavailableError extends Error {
 
 export type MemberStoreStatus = 'on' | 'degraded';
 
+/**
+ * Set by PersistentMaster around one gameplay update. Only inside it do
+ * setState/setMetadata stop waiting for their write after `moveWriteWaitMs`;
+ * a write still pending then is added to `late` so the caller can reconcile
+ * clients if PostgreSQL later rejects it as stale. Lobby routes (join, leave,
+ * update player, play again) and connection changes run outside this scope
+ * and keep waiting for, and propagating, the write's outcome.
+ */
+export interface MoveWriteScope {
+  late: Promise<void>[];
+}
+const moveWriteScope = new AsyncLocalStorage<MoveWriteScope>();
+export const runMoveWrites = <T>(scope: MoveWriteScope, fn: () => Promise<T>): Promise<T> => moveWriteScope.run(scope, fn);
+
 export interface MemberStoreOptions {
   databaseUrl: string;
   resumeWindowHours: number;
@@ -39,6 +70,11 @@ export interface MemberStoreOptions {
   reconnectMs?: number;
   /** How often stale unfinished matches are marked abandoned. */
   abandonSweepMs?: number;
+  /**
+   * Longest a move's setState/setMetadata waits for its database write before
+   * returning; the write itself keeps running in the background.
+   */
+  moveWriteWaitMs?: number;
   sequelizeOptions?: Options;
   /** Test seam: replace the SQL layer. */
   sql?: MatchesSql;
@@ -59,11 +95,15 @@ interface Entry {
   /** Cleared when a seat transaction succeeds, independently of snapshot writes. */
   seatWriteFailed?: boolean;
   writing?: Promise<void>;
+  /** When the current write transaction started; /health degrades once it exceeds `moveWriteWaitMs`. */
+  writeStartedAt?: number;
   endGameUnsaved: boolean;
   retryTimer?: ReturnType<typeof setTimeout>;
   retryDelayMs?: number;
   /** Consecutive failed writes; mid-game failures reach Sentry once repeated. */
   failures: number;
+  /** Bumped by every persist() call: tells drain() a newer snapshot arrived during a write. */
+  updates: number;
 }
 
 interface GuestRowRemoval {
@@ -75,6 +115,12 @@ interface GuestRowRemoval {
 
 /** A mid-game write failure is reported to Sentry when it repeats (2nd, then every 20th). */
 const reportToSentry = (failures: number) => failures === 2 || (failures > 2 && failures % 20 === 0);
+
+/** A seat a socket is synced to right now, with the credentials it presented. */
+export interface LiveSeat {
+  playerID: string;
+  credentials: string | undefined;
+}
 
 const isGameover = (state: State) => state.ctx.gameover !== undefined;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -111,14 +157,18 @@ export class MemberPostgresStore extends PostgresStore {
   private closed = false;
   private timers = new Set<ReturnType<typeof setTimeout>>();
   private sweep?: ReturnType<typeof setInterval>;
+  /**
+   * Set by the socket transport. A match reloaded while its sockets are still
+   * open (a late stale rejection evicted it) keeps those seats connected.
+   */
+  liveSeats: (matchID: string) => LiveSeat[] = () => [];
 
   constructor(options: MemberStoreOptions) {
     super(options.databaseUrl, {
       dialect: 'postgres',
       dialectModule: pg,
       logging: false,
-      pool: { max: 5, min: 0, idle: 10_000, acquire: 5_000 },
-      dialectOptions: { connectionTimeoutMillis: 3_000, statement_timeout: 5_000, query_timeout: 5_000 },
+      ...GAME_STORE_SEQUELIZE_OPTIONS,
       ...options.sequelizeOptions,
     });
     this.sql = options.sql ?? new SequelizeMatchesSql(this.sequelize);
@@ -130,6 +180,7 @@ export class MemberPostgresStore extends PostgresStore {
       backgroundRetryMaxMs: options.backgroundRetryMaxMs ?? 60_000,
       reconnectMs: options.reconnectMs ?? 10_000,
       abandonSweepMs: options.abandonSweepMs ?? 60 * 60 * 1_000,
+      moveWriteWaitMs: options.moveWriteWaitMs ?? 300,
     };
   }
 
@@ -167,8 +218,11 @@ export class MemberPostgresStore extends PostgresStore {
 
   status(): MemberStoreStatus {
     if (!this.ready || this.lastOperationFailed || this.guestRowRemovals.size > 0) return 'degraded';
+    const overdue = Date.now() - this.opts.moveWriteWaitMs;
     for (const entry of Array.from(this.entries.values())) {
       if (entry.seatWriteFailed || (entry.hostUserId && entry.dirty)) return 'degraded';
+      // drain() clears `dirty` before its SQL runs: a write past the move deadline is not landed yet.
+      if (entry.writeStartedAt !== undefined && entry.writeStartedAt <= overdue) return 'degraded';
     }
     return 'on';
   }
@@ -212,9 +266,12 @@ export class MemberPostgresStore extends PostgresStore {
         players: { ...entry.metadata.players, [playerID]: joinedPlayer },
       },
     } : entry);
+    entry.writeStartedAt = Date.now();
     const write = this.sql.transaction(async (tx) => {
       await this.writeRow(tx, row);
       await this.seats.link(tx, matchID, playerID, userID, joinRequest);
+    }).finally(() => {
+      entry.writeStartedAt = undefined;
     }).then(() => {
       entry.hostUserId = hostUserId;
       if (staged && joinedPlayer) {
@@ -287,6 +344,7 @@ export class MemberPostgresStore extends PostgresStore {
       hasSnapshot: false,
       endGameUnsaved: false,
       failures: 0,
+      updates: 0,
     });
     // Guest-hosted (DB-C1): nothing is written, in any table.
     if (hostUserId) await this.persist(matchID);
@@ -303,7 +361,7 @@ export class MemberPostgresStore extends PostgresStore {
     if (state._stateID === entry.state._stateID) return;
     entry.state = state;
     if (deltalog?.length) entry.log = [...entry.log, ...deltalog];
-    await this.persist(matchID);
+    await this.boundedWrite(this.persist(matchID));
   }
 
   async setMetadata(matchID: string, metadata: RematchMetadata): Promise<void> {
@@ -313,7 +371,35 @@ export class MemberPostgresStore extends PostgresStore {
     delete metadata[REMATCH_HOST_CHANGE];
     entry.metadata = metadata;
     if (hostChange && hostChange.userId !== entry.hostUserId) await this.setHost(matchID, hostChange.userId);
-    else await this.persist(matchID);
+    else await this.boundedWrite(this.persist(matchID));
+  }
+
+  /**
+   * Keep a sleeping or slow database off the move path. boardgame.io's Master
+   * awaits setState/setMetadata, and PersistentMaster holds the move's
+   * broadcast until they settle, inside a per-match queue. With a warm
+   * connection the write settles well within the bound, so a stale-state
+   * rejection still stops the broadcast (DB-P9). Past the bound the move is
+   * published from memory and the write finishes in the background, like a
+   * transient failure (DB-C8); the pending write is handed to the
+   * {@link MoveWriteScope} so a late stale rejection resyncs the clients.
+   * Outside a gameplay update the full write is awaited.
+   */
+  private async boundedWrite(write: Promise<void>): Promise<void> {
+    const scope = moveWriteScope.getStore();
+    if (!scope) return write;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<'overdue'>((resolve) => {
+      timer = setTimeout(() => resolve('overdue'), this.opts.moveWriteWaitMs);
+    });
+    try {
+      if ((await Promise.race([write, bound])) !== 'overdue') return;
+    } finally {
+      clearTimeout(timer);
+    }
+    // A rejection that lands after the bound has nobody awaiting it here.
+    write.catch(() => undefined);
+    scope.late.push(write);
   }
 
   async fetch<O extends StorageAPI.FetchOpts>(matchID: string, opts: O): Promise<StorageAPI.FetchResult<O>> {
@@ -450,6 +536,7 @@ export class MemberPostgresStore extends PostgresStore {
     const entry = this.entries.get(matchID);
     if (!entry?.hostUserId) return this.removeGuestRow(matchID);
     entry.dirty = true;
+    entry.updates += 1;
     if (!entry.writing) {
       entry.writing = this.drain(matchID, entry, endGameRetries).finally(() => {
         entry.writing = undefined;
@@ -463,8 +550,10 @@ export class MemberPostgresStore extends PostgresStore {
     await Promise.resolve();
     while (entry.dirty && entry.hostUserId) {
       entry.dirty = false;
+      const updatesAtStart = entry.updates;
       const row = this.toRow(matchID, entry);
       const finalState = row.is_gameover;
+      entry.writeStartedAt = Date.now();
       try {
         await this.writeWithRetry(row, finalState && endGameRetries ? this.opts.endGameRetryDelaysMs : []);
         entry.hasSnapshot = true;
@@ -487,10 +576,17 @@ export class MemberPostgresStore extends PostgresStore {
           entry.endGameUnsaved = true;
           this.failed('end-game-write', matchID, error);
           this.scheduleEndGameRetry(matchID, entry);
-        } else {
-          this.failed('write', matchID, error, reportToSentry(entry.failures));
+          return;
         }
-        return;
+        this.failed('write', matchID, error, reportToSentry(entry.failures));
+        // Moves no longer wait for their write, so newer moves, a final state
+        // or a lobby change may have queued behind this attempt: give that
+        // newer snapshot its own attempt (and a stale rejection to its
+        // caller). An unchanged snapshot waits for the next update, so a dead
+        // database is never hot-looped.
+        if (entry.updates === updatesAtStart) return;
+      } finally {
+        entry.writeStartedAt = undefined;
       }
     }
   }
@@ -615,9 +711,14 @@ export class MemberPostgresStore extends PostgresStore {
     } = row.metadata as RematchMetadata;
     if (osvRematch) metadata[REMATCH] = osvRematch;
     if (osvRematchDeclined) metadata[REMATCH_DECLINED] = true;
-    for (const player of Object.values(metadata.players ?? {})) {
-      // Nobody is connected to a freshly restarted server.
-      if (player.isConnected !== undefined) player.isConnected = false;
+    // After a restart nobody is connected. A reload after a late stale
+    // rejection happens while the match's sockets are still open, and no
+    // connection change will follow, so take the transport's live seats.
+    const live = this.liveSeats(matchID);
+    for (const [id, player] of Object.entries(metadata.players ?? {})) {
+      // boardgame.io's credential rule: a seat without credentials admits anyone.
+      const connected = live.some((seat) => seat.playerID === id && (!player.credentials || seat.credentials === player.credentials));
+      if (connected || player.isConnected !== undefined) player.isConnected = connected;
     }
     const entry: Entry = {
       hostUserId: row.host_user_id,
@@ -629,6 +730,7 @@ export class MemberPostgresStore extends PostgresStore {
       hasSnapshot: true,
       endGameUnsaved: false,
       failures: 0,
+      updates: 0,
     };
     this.entries.set(matchID, entry);
     return entry;

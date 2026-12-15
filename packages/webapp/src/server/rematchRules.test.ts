@@ -2,6 +2,7 @@ import { Readable } from 'node:stream';
 import type { Server } from 'boardgame.io';
 import { InitializeGame } from 'boardgame.io/internal';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
+import { FakeSeatsSql } from './persistence/fakeSeatsSql';
 import { hostIdentity } from './persistence/hostToken';
 import { MemberPostgresStore } from './persistence/memberStore';
 import { createRematchRules } from './rematch';
@@ -127,4 +128,82 @@ it('recovers only the promoted host credential after the old seat is refilled', 
   await expect(server.post('rematchSeat', nextMatch, { playerID: '1', credentials: promoted.playerCredentials }))
     .resolves.toEqual({ playerID: '0' });
   await server.db.flushAndClose();
+});
+
+describe('member join replay', () => {
+  const memberMatch = 'member-match';
+
+  async function bootMember() {
+    const seats = new FakeSeatsSql();
+    const db = new MemberPostgresStore({
+      databaseUrl: 'postgres://unused@127.0.0.1:1/unused',
+      resumeWindowHours: 24,
+      sql: new FakeMatchesSql(),
+      seats,
+    });
+    await db.connect();
+    const posts = new Map<string, Handler>();
+    createRematchRules(db, { store: db }).register({
+      post: (path, handler) => posts.set(path, handler),
+      get: () => undefined,
+    });
+    let credentialNumber = 0;
+    const join = async (body: object) => {
+      const ctx = {
+        params: { id: memberMatch, name: 'counter' },
+        status: 200,
+        ip: '127.0.0.1',
+        get: () => '',
+        set: jest.fn(),
+        body: undefined as unknown,
+        req: Readable.from([JSON.stringify(body)]),
+        throw: (status: number) => { throw Object.assign(new Error('HTTP request rejected'), { status }); },
+        app: {
+          context: {
+            auth: {
+              authenticateCredentials: () => false,
+              generateCredentials: () => `issued-fixture-${++credentialNumber}`,
+            },
+          },
+        },
+      };
+      await posts.get('/games/:name/:id/join')!(ctx as Parameters<Handler>[0], async () => undefined);
+      return ctx.body as { playerID: string; playerCredentials: string };
+    };
+    await hostIdentity.run({ userId: 'host-member' }, () =>
+      db.createMatch(memberMatch, newMatch({ 0: { id: 0 }, 1: { id: 1 }, 2: { id: 2 } })));
+    return { db, seats, join, asMember: <T>(run: () => Promise<T>) => hostIdentity.run({ userId: 'lagging-member' }, run) };
+  }
+
+  it('replays the seat credential issued to the same member join', async () => {
+    const { db, join, asMember } = await bootMember();
+    const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000001' };
+    const first = await asMember(() => join(body));
+    await expect(asMember(() => join(body))).resolves.toEqual(first);
+    await db.flushAndClose();
+  });
+
+  it('never returns another occupant credential when the seat link committed after the join failed', async () => {
+    const { db, seats, join, asMember } = await bootMember();
+    // Postgres lag: the link INSERT commits, but the client-side query timeout
+    // fires first, so the join fails and the seat stays open in memory.
+    const link = seats.link.bind(seats);
+    jest.spyOn(seats, 'link').mockImplementationOnce(async (...args) => {
+      await link(...args);
+      throw new Error('Query read timeout');
+    });
+    const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000002' };
+    await expect(asMember(() => join(body))).rejects.toMatchObject({ status: 503 });
+    expect(await seats.find(memberMatch, 'lagging-member')).toHaveLength(1);
+
+    // A guest takes the open seat through the stock join route, with the same name.
+    const { metadata } = await db.fetch(memberMatch, { metadata: true });
+    metadata.players[1] = { ...metadata.players[1], name: 'Bob', credentials: 'guest-secret-fixture' };
+    await db.setMetadata(memberMatch, metadata);
+
+    const replay = asMember(() => join(body));
+    await expect(replay).rejects.toMatchObject({ status: 409 });
+    expect(JSON.stringify(await replay.catch((error: unknown) => error))).not.toContain('guest-secret-fixture');
+    await db.flushAndClose();
+  });
 });

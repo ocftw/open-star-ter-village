@@ -16,6 +16,7 @@ import { MIGRATIONS } from './migrations';
 import { hostIdentity } from './hostToken';
 import { MemberPostgresStore, StaleStateError } from './memberStore';
 import { issueTestHostToken } from './testHostToken';
+import { startSlowConnectProxy } from './slowConnectProxy';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn(), init: jest.fn(), flush: jest.fn() }));
 jest.setTimeout(60_000);
@@ -231,6 +232,23 @@ describeDb('PostgreSQL persistence (real database)', () => {
     await q('delete from matches where match_id = $1', [matchID]);
     expect(await q('select 1 from match_seats where match_id = $1', [matchID])).toEqual([]);
   });
+
+  it('waits out a slow database wake when connecting, then fails a slow query fast', async () => {
+    // 6 s: longer than the old 3 s connect and 5 s pool-acquire limits.
+    const proxy = await startSlowConnectProxy(appUrl, 6_000);
+    const store = new MemberPostgresStore({ databaseUrl: proxy.url, resumeWindowHours: 24 });
+    try {
+      await store.connect();
+      expect(store.status()).toBe('on');
+      const slow = Date.now();
+      // query_timeout and statement_timeout are both 5 s; whichever fires first is fine.
+      await expect(store.sequelize.query('select pg_sleep(10)')).rejects.toThrow();
+      expect(Date.now() - slow).toBeLessThan(6_500);
+    } finally {
+      await store.flushAndClose();
+      await proxy.close();
+    }
+  }, 30_000);
 
   const bearer = async (sub: string, claims = {}) => ({
     Authorization: `Bearer ${await issueTestHostToken(new TextEncoder().encode(SECRET), { sub, ...claims })}`,

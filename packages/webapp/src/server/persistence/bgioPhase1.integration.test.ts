@@ -301,6 +301,10 @@ describeDb('plans #14 Phase 1: wrapped bgio-postgres (real database)', () => {
     const statements: Statement[] = [];
     const { running, url, lobby } = await start(statements);
     const { matchID, alice, bob } = await memberMatch(url, lobby, 'member-p2');
+    // The row can show both seats connected while the second connect's own
+    // metadata write is still queued (the first write serialized the shared
+    // players object late): let it land before the gameplay window opens.
+    await until(() => running.persistence.store!.unsavedMatchIDs().length === 0);
     // Gameplay window only: startup (migrations take an advisory lock), create, joins and connects are excluded.
     statements.length = 0;
 

@@ -7,6 +7,7 @@ import { SocketIO } from 'boardgame.io/multiplayer';
 import game from '@/game';
 import { playerView } from '@/game/core/playerView';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
+import { RESYNC_RETRY } from './persistence/persistentMaster';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
 
@@ -142,6 +143,57 @@ it('rejects invalid seat proofs and includes retry headers when link attempts hi
   expect(limited.status).toBe(429);
   expect(Number(limited.headers.get('retry-after'))).toBeGreaterThan(0);
   expect(limited.headers.get('cache-control')).toBe('no-store');
+});
+
+async function seatLinkAttempts(env: Record<string, string | undefined>) {
+  const { lobby, url } = await start([counter], env, new FakeMatchesSql());
+  jest.spyOn(Date, 'now').mockReturnValue(Math.floor(Date.now() / 60_000) * 60_000 + 1_000);
+  const host = { Authorization: `Bearer ${await issueTestHostToken(secretBytes, { sub: 'member-host' })}` };
+  const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: host });
+  await seatTwo(lobby, 'counter', matchID);
+  const endpoint = `${url}/games/counter/${matchID}/seats/1/link`;
+  let memberNumber = 0;
+  // Each member may try 10 times a minute; a client (IP bucket) 30 times.
+  const member = async () => `Bearer ${await issueTestHostToken(secretBytes, { sub: `member-${++memberNumber}` })}`;
+  const attempt = (authorization: string, headers: Record<string, string> = {}) => fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: authorization, ...headers },
+    body: JSON.stringify({ credentials: 'wrong-credential-fixture' }),
+  }).then((res) => res.status);
+  const fillBucket = async (headers: Record<string, string>, count: number) => {
+    let authorization = '';
+    for (let i = 0; i < count; i++) {
+      if (i % 10 === 0) authorization = await member();
+      expect(await attempt(authorization, headers)).toBe(403);
+    }
+  };
+  return { attempt, fillBucket, probe: await member() };
+}
+
+it('on Fly, keys the per-client seat link limit on Fly-Client-IP, ignores X-Forwarded-For and falls back to the socket address', async () => {
+  const { attempt, fillBucket, probe } = await seatLinkAttempts({ ...MEMBER_ENV, FLY_APP_NAME: 'osv-test' });
+
+  await fillBucket({ 'Fly-Client-IP': '203.0.113.1' }, 30);
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.1' })).toBe(429);
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.1', 'X-Forwarded-For': '198.51.100.9' })).toBe(429);
+  // A distinct Fly client, and the shared proxy address, each have their own bucket.
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.2' })).toBe(403);
+  expect(await attempt(probe)).toBe(403);
+
+  // Without Fly-Client-IP the socket address is the key; X-Forwarded-For cannot escape it.
+  await fillBucket({}, 29); // the probe above already used one attempt here
+  expect(await attempt(probe)).toBe(429);
+  expect(await attempt(probe, { 'X-Forwarded-For': '198.51.100.10' })).toBe(429);
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.3' })).toBe(403);
+});
+
+it('off Fly, ignores a client-supplied Fly-Client-IP and keys the limit on the socket address', async () => {
+  const { attempt, fillBucket, probe } = await seatLinkAttempts(MEMBER_ENV);
+
+  // Rotating the header does not give a client fresh buckets.
+  for (let i = 0; i < 3; i++) await fillBucket({ 'Fly-Client-IP': `203.0.113.${i * 10 + 1}` }, 10);
+  expect(await attempt(probe)).toBe(429);
+  expect(await attempt(probe, { 'Fly-Client-IP': '203.0.113.99' })).toBe(429);
 });
 
 describe('member host on create (DB-A1, DB-C1)', () => {
@@ -351,6 +403,183 @@ describe('client prediction and reconciliation (DB-C5, DB-C7)', () => {
       expect((client.getState()!.G as { players: Record<string, { hand?: unknown }> }).players[other].hand).toBeUndefined();
       expect((client.getState()!.G as { decks?: unknown }).decks).toBeUndefined();
     }
+  });
+});
+
+describe('sleeping or hanging database', () => {
+  it('publishes moves promptly while every database write hangs, then saves the latest state once it wakes', async () => {
+    const sql = new FakeMatchesSql();
+    const { url, lobby, running } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [credA, credB] = await seatTwo(lobby, 'counter', matchID);
+    const alice = connect(url, counter, matchID, '0', credA);
+    const bob = connect(url, counter, matchID, '1', credB);
+    await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+
+    // Every write now waits on a database that does not answer (asleep, or a
+    // pool whose connect takes far longer than a move should).
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    const started = Date.now();
+    for (let n = 1; n <= 3; n++) {
+      alice.moves.bump();
+      await until(() => bob.getState()!.G.n === n, 2_000, `move ${n} reaches the other seat`);
+    }
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(alice.getState()!.G.n).toBe(3);
+    expect(sql.rows.get(matchID)!.state_id).toBe(0);
+    expect(await health(url)).toBe('degraded');
+
+    wake();
+    sql.writeGate = undefined;
+    await until(() => sql.rows.get(matchID)?.state_id === 3);
+    expect(running.persistence.store!.unsavedMatchIDs()).toEqual([]);
+  });
+
+  it('resyncs every client when a move published past the deadline is later rejected as stale', async () => {
+    const sql = new FakeMatchesSql();
+    const { url, lobby } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [credA, credB] = await seatTwo(lobby, 'counter', matchID);
+    const alice = connect(url, counter, matchID, '0', credA);
+    const bob = connect(url, counter, matchID, '1', credB);
+    await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+    await until(() => sql.rows.get(matchID) !== undefined);
+
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 1, 2_000, 'move reaches the other seat');
+
+    // Meanwhile another writer moved the stored match to state 9.
+    const row = sql.rows.get(matchID)!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
+    sql.writeGate = undefined;
+    wake();
+
+    for (const client of [alice, bob]) {
+      await until(() => client.getState()!._stateID === 9 && client.getState()!.G.n === 42, 2_000, 'client resynced');
+    }
+    // Play continues from the authoritative state.
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 43, 2_000, 'next move after resync');
+    await until(() => sql.rows.get(matchID)!.state_id === 10);
+  });
+
+  async function lateStaleTable() {
+    const sql = new FakeMatchesSql();
+    const { url, lobby } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [credA, credB] = await seatTwo(lobby, 'counter', matchID);
+    const alice = connect(url, counter, matchID, '0', credA);
+    const bob = connect(url, counter, matchID, '1', credB);
+    await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+    await until(() => sql.rows.get(matchID) !== undefined);
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 1, 2_000, 'move reaches the other seat');
+    // Meanwhile another writer moved the stored match to state 9.
+    const row = sql.rows.get(matchID)!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
+    const open = () => { sql.writeGate = undefined; wake(); };
+    return { sql, lobby, matchID, alice, bob, open };
+  }
+  const resynced = async (...players: ReturnType<typeof connect>[]) => {
+    for (const client of players) {
+      await until(() => client.getState()!._stateID === 9 && client.getState()!.G.n === 42, 2_000, 'client resynced');
+    }
+  };
+
+  it('retries the resync when reloading the rejected match fails once, and keeps live seats connected', async () => {
+    const { sql, lobby, matchID, alice, bob, open } = await lateStaleTable();
+    sql.failReadsNext(1); // the reload after the stale rejection hits one transient error
+    open();
+    await resynced(alice, bob);
+    // The reloaded seats still have open sockets: the lobby must not see an abandoned table.
+    const { players } = await lobby.getMatch('counter', matchID);
+    expect(players.map((p) => p.isConnected)).toEqual([true, true]);
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 43, 2_000, 'next move after resync');
+    await until(() => sql.rows.get(matchID)!.state_id === 10);
+  });
+
+  it('resyncs on the next update once timed resync retries are used up', async () => {
+    const tries = RESYNC_RETRY.timedTries;
+    RESYNC_RETRY.timedTries = 0;
+    try {
+      const { sql, alice, bob, open } = await lateStaleTable();
+      sql.failReadsNext(1);
+      open();
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(bob.getState()!._stateID).toBe(1); // still on the rejected state
+      alice.moves.bump(); // refused on its state ID, but brings the authoritative state
+      await resynced(alice, bob);
+      alice.moves.bump();
+      await until(() => bob.getState()!.G.n === 43, 2_000, 'next move after resync');
+    } finally {
+      RESYNC_RETRY.timedTries = tries;
+    }
+  });
+
+  it('writes moves and a lobby leave queued behind a failed background write', async () => {
+    const sql = new FakeMatchesSql();
+    const { url, lobby } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [credA, credB] = await seatTwo(lobby, 'counter', matchID);
+    const alice = connect(url, counter, matchID, '0', credA);
+    const bob = connect(url, counter, matchID, '1', credB);
+    await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+    await until(() => sql.rows.get(matchID) !== undefined);
+
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 1, 2_000, 'move 1');
+    alice.moves.bump();
+    await until(() => bob.getState()!.G.n === 2, 2_000, 'move 2');
+    const leave = lobby.leaveMatch('counter', matchID, { playerID: '1', credentials: credB });
+    leave.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    sql.failNext(1); // the write in flight (move 1) fails once
+    sql.writeGate = undefined;
+    wake();
+    await expect(leave).resolves.toBeUndefined();
+    const stored = sql.rows.get(matchID)!;
+    expect(stored.state_id).toBe(2);
+    expect((stored.metadata as { players: Record<string, { name?: string }> }).players[1].name).toBeUndefined();
+  });
+
+  it('keeps lobby leave waiting for the write, so a stale rejection is not reported as success', async () => {
+    const sql = new FakeMatchesSql();
+    const { lobby } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [, credB] = await seatTwo(lobby, 'counter', matchID);
+    await until(() => sql.rows.get(matchID) !== undefined);
+
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    let settled = false;
+    const leave = lobby.leaveMatch('counter', matchID, { playerID: '1', credentials: credB }).finally(() => { settled = true; });
+    leave.catch(() => undefined);
+    await new Promise((resolve) => setTimeout(resolve, 1_000)); // well past the 300 ms move deadline
+    expect(settled).toBe(false);
+
+    const row = sql.rows.get(matchID)!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9 } as never;
+    sql.writeGate = undefined;
+    wake();
+    await expect(leave).rejects.toThrow();
+    const players = (await lobby.getMatch('counter', matchID)).players;
+    expect(players.find((p) => p.id === 1)?.name).toBe('Bob');
   });
 });
 

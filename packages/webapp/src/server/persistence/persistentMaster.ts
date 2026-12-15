@@ -2,7 +2,7 @@ import type { Game } from 'boardgame.io';
 import { getFilterPlayerView } from 'boardgame.io/internal';
 import { Master } from 'boardgame.io/master';
 import { SocketIO } from 'boardgame.io/server';
-import { MatchUnavailableError, StaleStateError } from './memberStore';
+import { MatchUnavailableError, MemberPostgresStore, type MoveWriteScope, runMoveWrites, StaleStateError } from './memberStore';
 import { reportPersistenceFailure } from './report';
 
 type MasterArgs = ConstructorParameters<typeof Master>;
@@ -23,7 +23,29 @@ type UpdateArgs = Parameters<Master['onUpdate']>;
  * - Hard `_stateID` reject: the held broadcast is dropped, never published as
  *   success; the moving client gets an authoritative `sync` to reconcile, and
  *   the reject is logged and reported without seat credentials (DB-P9).
+ * - Slow database: the store stops waiting after its move deadline, so the
+ *   move is published while the write is still pending. If that write is
+ *   later rejected as stale, the store has evicted the match; every client
+ *   of the match gets an authoritative `sync` reloaded from PostgreSQL. If
+ *   that reload fails, it is retried with backoff and on the match's next
+ *   update until a sync is sent.
  */
+const lateWrites = new WeakSet<Promise<void>>();
+
+/** Timed retries of a failed resync; afterwards only the match's next update retries. */
+export const RESYNC_RETRY = { firstMs: 250, maxMs: 30_000, timedTries: 10 };
+
+interface PendingResync {
+  /** Any master of the match: `sendAll` publishes to the match channel, not one socket. */
+  master: PersistentMaster;
+  attempt?: Promise<void>;
+  timer?: ReturnType<typeof setTimeout>;
+  delayMs: number;
+  tries: number;
+}
+/** Matches whose clients may still hold a state PostgreSQL rejected. */
+const pendingResyncs = new Map<string, PendingResync>();
+
 export class PersistentMaster extends Master {
   private readonly outbox: { held: Broadcast[] | null };
   private readonly downstream: MasterTransport;
@@ -40,11 +62,14 @@ export class PersistentMaster extends Master {
 
   async onUpdate(...args: UpdateArgs): Promise<Awaited<ReturnType<Master['onUpdate']>>> {
     const [credAction, , matchID, playerID] = args;
+    // Their clients are on a rejected state, so this move would fail on its state ID.
+    if (pendingResyncs.has(matchID)) await this.resync(matchID);
     const held: Broadcast[] = [];
     this.outbox.held = held;
+    const writes: MoveWriteScope = { late: [] };
     let result: Awaited<ReturnType<Master['onUpdate']>>;
     try {
-      result = await super.onUpdate(...args);
+      result = await runMoveWrites(writes, () => super.onUpdate(...args));
     } catch (error) {
       this.outbox.held = null;
       if (!(error instanceof StaleStateError)) throw error;
@@ -54,7 +79,52 @@ export class PersistentMaster extends Master {
     this.outbox.held = null;
     // The write attempt has settled: publish.
     for (const payload of held) this.downstream.sendAll(payload);
+    for (const write of writes.late) this.reconcileLateStale(matchID, write);
     return result;
+  }
+
+  private reconcileLateStale(matchID: string, write: Promise<void>): void {
+    // setState and setMetadata share one write; resync once per write.
+    if (lateWrites.has(write)) return;
+    lateWrites.add(write);
+    write.catch((error: unknown) => {
+      if (!(error instanceof StaleStateError)) return;
+      console.warn('Stale match state rejected after the move was published; resyncing clients', { matchID });
+      reportPersistenceFailure('stale-state-rejected', { matchID });
+      const pending = pendingResyncs.get(matchID) ?? { master: this, delayMs: RESYNC_RETRY.firstMs, tries: 0 };
+      pendingResyncs.set(matchID, pending);
+      void this.resync(matchID);
+    });
+  }
+
+  /**
+   * Reload the match and send its stored state to every client. Stays pending
+   * until that succeeds: a failed reload (the database is still waking) is
+   * retried with backoff, and again on the match's next update.
+   */
+  private resync(matchID: string): Promise<void> {
+    const pending = pendingResyncs.get(matchID);
+    if (!pending) return Promise.resolve();
+    clearTimeout(pending.timer);
+    pending.timer = undefined;
+    pending.attempt ??= (async () => {
+      try {
+        const sync = await this.authoritativeSync(matchID);
+        if (pendingResyncs.get(matchID) === pending) pendingResyncs.delete(matchID);
+        if (sync) this.downstream.sendAll(sync);
+      } catch (error) {
+        reportPersistenceFailure('stale-state-rejected', { matchID, error, sentry: pending.tries === 0 });
+        pending.tries += 1;
+        if (pending.tries >= RESYNC_RETRY.timedTries) return;
+        const wait = pending.delayMs;
+        pending.delayMs = Math.min(wait * 2, RESYNC_RETRY.maxMs);
+        pending.timer = setTimeout(() => void pending.master.resync(matchID), wait);
+        pending.timer.unref?.();
+      } finally {
+        pending.attempt = undefined;
+      }
+    })();
+    return pending.attempt;
   }
 
   async onConnectionChange(
@@ -78,20 +148,23 @@ export class PersistentMaster extends Master {
       action: typeof actionType === 'string' ? actionType : undefined,
     });
     reportPersistenceFailure('stale-state-rejected', { matchID });
+    const sync = await this.authoritativeSync(matchID);
+    if (!sync || playerID === undefined) return;
+    this.downstream.send({ ...sync, playerID: playerID as string });
+  }
+
+  /** The stored state as a `sync` payload, seat credentials stripped. */
+  private async authoritativeSync(matchID: string): Promise<SyncPayload | undefined> {
     const { state, metadata, initialState } = await this.storageAPI.fetch(matchID, {
       state: true,
       metadata: true,
       initialState: true,
     });
-    if (!state || playerID === undefined) return;
+    if (!state) return undefined;
     const filteredMetadata = Object.values(metadata?.players ?? {}).map(
       ({ credentials: _credentials, ...player }) => player,
     );
-    const sync: SyncPayload = {
-      type: 'sync',
-      args: [matchID, { state, filteredMetadata, initialState, log: [] }],
-    };
-    this.downstream.send({ ...sync, playerID: playerID as string });
+    return { type: 'sync', args: [matchID, { state, filteredMetadata, initialState, log: [] }] };
   }
 }
 
@@ -134,6 +207,11 @@ export class PersistentSocketIO extends SocketIO {
     const internals = this as unknown as SocketIOInternals;
     const db = app.context.db as Storage;
     const auth = app.context.auth as Auth;
+    if (db instanceof MemberPostgresStore) {
+      db.liveSeats = (matchID) => Array.from(internals.clientInfo.values())
+        .filter((client) => client.matchID === matchID && client.playerID != null)
+        .map(({ playerID, credentials }) => ({ playerID: String(playerID), credentials }));
+    }
     for (const game of games) {
       const nsp = io.of(game.name!);
       nsp.removeAllListeners('connection');
