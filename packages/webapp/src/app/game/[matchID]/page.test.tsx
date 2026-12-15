@@ -9,6 +9,7 @@ import { GameMemberProvider } from '@/components/members/GameMemberContext';
 
 const mockGetMatch = jest.fn();
 const mockJoinRoom = jest.fn();
+const mockRecoverSeat = jest.fn();
 let mockPollMatch: () => Promise<void>;
 
 jest.mock('next/navigation', () => ({
@@ -19,6 +20,7 @@ jest.mock('@/app/lobby/actions', () => ({
   ...jest.requireActual('@/app/lobby/actions'),
   getMatch: (...args: unknown[]) => mockGetMatch(...args),
   joinRoom: (...args: unknown[]) => mockJoinRoom(...args),
+  recoverSeat: (...args: unknown[]) => mockRecoverSeat(...args),
 }));
 jest.mock('@/lib/usePolling', () => ({
   usePolling: (callback: () => Promise<void>, _interval: number, enabled: boolean) => {
@@ -242,12 +244,13 @@ describe('replaying a signed-in seat join whose response was lost', () => {
     sessionStorage.clear();
     mockGetMatch.mockReset();
     mockJoinRoom.mockReset();
+    mockRecoverSeat.mockReset();
   });
 
   it('offers to recover the pending seat even though it now appears occupied', async () => {
     sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000001');
     mockGetMatch.mockResolvedValue(takenRoom());
-    mockJoinRoom.mockResolvedValue({ matchID: 'room-1', playerID: '1', credential: 'dana-secret', playerName: 'Dana' });
+    mockRecoverSeat.mockResolvedValue({ matchID: 'room-1', playerID: '1', credential: 'dana-secret', playerName: 'Dana' });
     const view = render(asMember());
     await waitFor(() => expect(view.getByTestId('seat-replay')).toBeTruthy());
     expect(view.getByTestId('seat-replay-note').textContent).toContain('Seat 1');
@@ -255,7 +258,9 @@ describe('replaying a signed-in seat join whose response was lost', () => {
 
     fireEvent.click(view.getByTestId('seat-replay'));
     await waitFor(() => expect(view.getByText(/你的座位是 Seat 1/)).toBeTruthy());
-    expect(mockJoinRoom).toHaveBeenCalledWith('room-1', 'Dana', '1', undefined, true);
+    // Recovery only, never an ordinary join that could take a new seat.
+    expect(mockRecoverSeat).toHaveBeenCalledWith('room-1', '1');
+    expect(mockJoinRoom).not.toHaveBeenCalled();
     // No "seat is no longer open" pre-check: only the refresh after the attempt.
     expect(mockGetMatch.mock.calls.length).toBe(callsBeforeClick + 1);
     expect(loadCredentials('room-1')).toMatchObject({ playerID: '1', credential: 'dana-secret' });
@@ -265,8 +270,8 @@ describe('replaying a signed-in seat join whose response was lost', () => {
   it('drops the offer once the server refuses the replay', async () => {
     sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000002');
     mockGetMatch.mockResolvedValue(takenRoom());
-    // The real joinRoom clears the pending request on a 409.
-    mockJoinRoom.mockImplementation(async () => {
+    // The real recoverSeat clears the pending request on a 404/409.
+    mockRecoverSeat.mockImplementation(async () => {
       sessionStorage.removeItem(pendingKey);
       throw new LobbyClientError('HTTP status 409', { status: 409 });
     });
@@ -275,6 +280,25 @@ describe('replaying a signed-in seat join whose response was lost', () => {
     fireEvent.click(view.getByTestId('seat-replay'));
     await waitFor(() => expect(view.queryByTestId('seat-replay')).toBeNull());
     expect(loadCredentials('room-1')).toBeNull();
+  });
+
+  it('still offers recovery after the host started the game (spectator board)', async () => {
+    sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000004');
+    // Dana's join filled the last seat and the host started before Dana retried.
+    mockGetMatch.mockResolvedValue({
+      ...room(false),
+      players: [{ id: 0, name: 'Alice', data: { started: true } }, { id: 1, name: 'Dana' }, { id: 2, name: 'Carol' }],
+    });
+    mockRecoverSeat.mockResolvedValue({ matchID: 'room-1', playerID: '1', credential: 'dana-secret', playerName: 'Dana' });
+    const view = render(asMember());
+    await waitFor(() => expect(view.getByTestId('final-board')).toBeTruthy());
+    expect(view.getByTestId('seat-replay-note').textContent).toContain('Seat 1');
+
+    fireEvent.click(view.getByTestId('seat-replay'));
+    await waitFor(() => expect(loadCredentials('room-1')).toMatchObject({ playerID: '1', credential: 'dana-secret' }));
+    expect(mockRecoverSeat).toHaveBeenCalledWith('room-1', '1');
+    await waitFor(() => expect(view.queryByTestId('seat-replay')).toBeNull());
+    expect(view.getByTestId('final-board')).toBeTruthy();
   });
 
   it('offers nothing without a pending request, or to a guest', async () => {

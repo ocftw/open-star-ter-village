@@ -183,6 +183,20 @@ export async function joinRoom(
   return joinWithToken(matchID, playerName, preferredSeatID, rematchCredentials, tokenInit, signedIn);
 }
 
+/**
+ * "Recover seat": replay this browser's pending member join for `seatID`.
+ * The request may never have committed (its response was lost to a network
+ * error or a 503), so it is sent as recovery only: the server returns just
+ * the seat a committed join proved and refuses anything else (404/409, which
+ * drops the request); it never takes a new seat.
+ */
+export async function recoverSeat(matchID: string, seatID: string): Promise<MatchCredentials> {
+  if (!hasPendingJoin(matchID, seatID)) throw new Error('No pending join to recover');
+  const tokenInit = await hostTokenInit(true);
+  // The stored request carries the name it was sent with.
+  return joinWithToken(matchID, '', seatID, undefined, tokenInit, true, true);
+}
+
 function joinRequestKey(matchID: string, preferredSeatID?: string): string {
   return `open-star-ter-village.join-request.${matchID}.${preferredSeatID ?? 'open'}`;
 }
@@ -202,6 +216,7 @@ async function joinWithToken(
   matchID: string, playerName: string, preferredSeatID?: string, rematchCredentials?: string,
   tokenInit?: Awaited<ReturnType<typeof hostTokenInit>>,
   signedIn = false,
+  recovery = false,
 ): Promise<MatchCredentials> {
   const requestKey = joinRequestKey(matchID, preferredSeatID);
   const nameKey = `${requestKey}.name`;
@@ -221,8 +236,10 @@ async function joinWithToken(
     rematchCredentials,
     joinRequestID,
   };
+  const init = tokenInit ?? (signedIn ? guestJoinInit : undefined);
   const joinedMatch = await lobbyClient.joinMatch(
-    GAME_NAME, matchID, options, tokenInit ?? (signedIn ? guestJoinInit : undefined),
+    GAME_NAME, matchID, options,
+    recovery ? { headers: { ...init?.headers, 'X-OSV-Seat-Recovery': '1' } } : init,
   ).catch((error: unknown) => {
     // Keep the replay payload if the request may have committed.
     if (error instanceof LobbyClientError && /\b(403|404|409)\b/.test(error.message)) clearRequest();

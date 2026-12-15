@@ -26,6 +26,7 @@ import {
   hasPlayerName,
   isMatchNotFoundError,
   joinRoom,
+  recoverSeat,
   leaveRoom,
   startRoom,
   type LobbyMatch,
@@ -192,9 +193,10 @@ export default function GameRoomPage() {
   const canPickSeat = !credentials && !hasStarted && hostSeated && hasOpenSeat;
   // A signed-in observer whose seat join committed but whose response was lost
   // sees that seat as taken on the next poll. The browser kept the request, so
-  // offer to replay it even for an occupied seat: the server answers only with
-  // this member's own seat credential (matched against the seat's current one)
-  // and refuses anything else with 409, which drops the request.
+  // offer to replay it even for an occupied seat or a started game. The replay
+  // is recovery only: the server answers only with this member's own seat
+  // credential (matched against the seat's current one), refuses anything
+  // else with 404/409 (which drops the request) and never takes a new seat.
   const replaySeatID = !credentials && nickname && match
     ? match.players.map((player) => String(player.id)).find((id) => id !== '0' && hasPendingJoin(matchID, id))
     : undefined;
@@ -241,23 +243,19 @@ export default function GameRoomPage() {
     }
   };
 
-  /** `replay` re-sends a pending member join, which the room checks below would refuse. */
-  const handleSit = async (seatID: string, replay = false) => {
-    if (!replay && !isValidPlayerName(seatName)) {
+  const handleSit = async (seatID: string) => {
+    if (!isValidPlayerName(seatName)) {
       showSnackbar('Enter a player name between 1 and 20 characters before sitting down.', 'error');
       return;
     }
-    // A replay sends the name stored with the original request.
     const playerName = seatName.trim();
-    if (!replay) localStorage.setItem(PLAYER_NAME_STORAGE_KEY, playerName);
+    localStorage.setItem(PLAYER_NAME_STORAGE_KEY, playerName);
     setSittingSeatID(seatID);
 
     try {
       // The room may have changed since the last poll; the join endpoint does
-      // not check that the host is seated or the game has not started. A
-      // replay skips this: its seat is taken (most likely by this very join),
-      // and the server decides.
-      const latest = replay ? undefined : await getMatch(matchID);
+      // not check that the host is seated or the game has not started.
+      const latest = await getMatch(matchID);
       const seatStillOpen = latest?.players.some((player) => String(player.id) === seatID && !hasPlayerName(player));
       const hostStillSeated = latest?.players.some((player) => player.id === 0 && hasPlayerName(player));
       if (latest && (hasHostStarted(latest) || !hostStillSeated || !seatStillOpen)) {
@@ -276,6 +274,44 @@ export default function GameRoomPage() {
       setSittingSeatID(null);
     }
   };
+
+  /**
+   * Replays the pending join as recovery only. The room checks in handleSit
+   * would refuse it (its seat is taken, most likely by this very join, and
+   * the game may have started since); the server returns only the seat a
+   * committed join proved and never takes a new one.
+   */
+  const handleRecoverSeat = async (seatID: string) => {
+    setSittingSeatID(seatID);
+    try {
+      const joined = await recoverSeat(matchID, seatID);
+      saveCredentials(joined);
+      setCredentials(joined);
+    } catch (error) {
+      showSnackbar(getLobbyErrorMessage(error, 'Unable to recover that seat.'), 'error');
+    } finally {
+      await pollMatch();
+      setSittingSeatID(null);
+    }
+  };
+
+  const seatRecovery = replaySeatID !== undefined && (
+    <Note tone="warning">
+      <span data-testid="seat-replay-note">
+        剛才入座 Seat {replaySeatID} 的回應沒有收到，座位可能已經是你的。
+        The reply to your Seat {replaySeatID} join was lost; the seat may already be yours.
+      </span>{' '}
+      <StickerButton
+        variant="ghost"
+        size="sm"
+        data-testid="seat-replay"
+        disabled={isMutating}
+        onClick={() => void handleRecoverSeat(replaySeatID)}
+      >
+        取回座位 · Recover seat {replaySeatID}
+      </StickerButton>
+    </Note>
+  );
 
   const handleRefreshNow = async () => {
     setIsRefreshing(true);
@@ -346,7 +382,8 @@ export default function GameRoomPage() {
   if (match && shouldShowBoard) {
     return (
       <>
-        <div className="game-member-panel">{memberPanel}</div>
+        {/* The host may start the game before a lost seat join is recovered. */}
+        <div className="game-member-panel">{memberPanel}{seatRecovery}</div>
         <GameView
           isLocal={false}
           matchID={matchID}
@@ -446,23 +483,7 @@ export default function GameRoomPage() {
                   join from the lobby to claim one.
                 </Note>
               )}
-              {replaySeatID !== undefined && (
-                <Note tone="warning">
-                  <span data-testid="seat-replay-note">
-                    剛才入座 Seat {replaySeatID} 的回應沒有收到，座位可能已經是你的。
-                    The reply to your Seat {replaySeatID} join was lost; the seat may already be yours.
-                  </span>{' '}
-                  <StickerButton
-                    variant="ghost"
-                    size="sm"
-                    data-testid="seat-replay"
-                    disabled={isMutating}
-                    onClick={() => void handleSit(replaySeatID, true)}
-                  >
-                    取回座位 · Recover seat {replaySeatID}
-                  </StickerButton>
-                </Note>
-              )}
+              {seatRecovery}
               {canPickSeat && (
                 <Field
                   label="玩家名稱 · Player name"

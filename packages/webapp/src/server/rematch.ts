@@ -198,7 +198,7 @@ export function createRematchRules(
     ctx.throw(503, '暫時無法儲存座位，請再試一次 · Could not save the seat. Try again.');
   }
 
-  async function join(ctx: Ctx, matchID: string, metadata: Metadata, rematch?: Rematch) {
+  async function join(ctx: Ctx, matchID: string, metadata: Metadata, rematch?: Rematch, replayOnly = false) {
     const body = await readJson(ctx.req);
     const playerName = typeof body.playerName === 'string' ? body.playerName : '';
     if (!playerName) ctx.throw(403, 'playerName is required');
@@ -239,6 +239,8 @@ export function createRematchRules(
         seatError(ctx, error);
       }
     }
+    // Seat recovery may only return the seat the link above proves.
+    if (replayOnly) ctx.throw(404, 'No join to recover');
 
     let seat: string | undefined;
     if (!rematch) {
@@ -411,9 +413,17 @@ export function createRematchRules(
         if (!member && memberHosted && (ctx.get('authorization') || ctx.get('X-OSV-Guest-Join') === '1')) {
           return ctx.throw(401, '無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.');
         }
+        // Seat recovery ("Recover seat") replays a join the browser cannot
+        // prove committed: its response was lost, maybe to a network error or
+        // a 503 that rolled it back. It only ever returns the seat a member's
+        // link row proves; it never takes a new seat, which would bypass the
+        // room's own rules (host seated, game not started). A header, not a
+        // body field: the stock join below must never see such a request.
+        const recovery = ctx.get('X-OSV-Seat-Recovery') === '1';
         if (rematch || (memberHosted && member)) {
-          return join(ctx, ctx.params.id, metadata, rematch);
+          return join(ctx, ctx.params.id, metadata, rematch, recovery);
         }
+        if (recovery) return ctx.throw(404, 'No join to recover');
         return next();
       }));
       router.post('/games/:name/:id/leave', (_ctx, next) => serialize(next));

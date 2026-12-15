@@ -449,6 +449,11 @@ holds the hash of the seat's current credential (`0004`; the credential itself
 is never stored there). The replay therefore also works after a game-server
 restart. A link made before `0004` is refused with 409; the player can recover
 it from the game page with the saved browser credential (seat link).
+The game page's "Recover seat" button (also shown once the game has started)
+sends the pending request with `X-OSV-Seat-Recovery: 1`. Such a request only
+ever returns the seat its link proves: with no link it is refused with 404,
+and it never takes a new seat, because the lost request may never have
+committed (a network error or a 503).
 The game page reads host storage status
 from the game server and warns when a signed-in player has created a
 memory-only room.

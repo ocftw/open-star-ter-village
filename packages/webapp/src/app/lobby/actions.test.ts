@@ -1,5 +1,5 @@
 import { lobbyClient } from '@/lib/lobbyClient';
-import { createRoom, getLobbyStatus, joinRoom, toVisibleMatch, type LobbyMatch } from './actions';
+import { createRoom, getLobbyStatus, joinRoom, recoverSeat, toVisibleMatch, type LobbyMatch } from './actions';
 
 type LobbyPlayer = LobbyMatch['players'][number];
 
@@ -86,6 +86,22 @@ describe('join authentication', () => {
     expect(join.mock.calls[0][2]).toMatchObject({ playerName: 'Member', joinRequestID: expect.any(String) });
     expect(join.mock.calls[1][2]).toEqual(join.mock.calls[0][2]);
     expect(recovered.playerName).toBe('Member');
+    expect(slots.size).toBe(0);
+  });
+
+  it('recovers a seat only as a replay of the pending request, marked so the server never takes a new seat', async () => {
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ token: 'member-fixture' }));
+    const join = jest.spyOn(lobbyClient, 'joinMatch').mockRejectedValueOnce(new Error('response lost'))
+      .mockResolvedValueOnce({ playerID: '1', playerCredentials: 'fixture' });
+    await expect(recoverSeat('room-1', '1')).rejects.toThrow('No pending join to recover');
+    expect(join).not.toHaveBeenCalled();
+
+    await expect(joinRoom('room-1', 'Member', '1', undefined, true)).rejects.toThrow('response lost');
+    await expect(recoverSeat('room-1', '1')).resolves.toMatchObject({ playerID: '1', playerName: 'Member' });
+    expect(join.mock.calls[1][2]).toEqual(join.mock.calls[0][2]);
+    expect(join.mock.calls[1][3]).toEqual({
+      headers: { Authorization: 'Bearer member-fixture', 'X-OSV-Seat-Recovery': '1' },
+    });
     expect(slots.size).toBe(0);
   });
 

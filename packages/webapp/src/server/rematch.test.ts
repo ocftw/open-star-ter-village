@@ -214,3 +214,42 @@ describe('lobby updates for member seat joins', () => {
     }
   });
 });
+
+describe('seat recovery through the running server never takes a new seat', () => {
+  const recovery = { 'X-OSV-Seat-Recovery': '1' };
+  const withRecovery = (init: { headers: Record<string, string> }) => ({ headers: { ...init.headers, ...recovery } });
+
+  it('refuses a hostless member room with another player still seated, allocating nothing', async () => {
+    await boot();
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+    const host = await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' }, await bearer('member-1'));
+    await lobby.joinMatch(GAME, matchID, { playerID: '2', playerName: 'Carol' });
+    await lobby.leaveMatch(GAME, matchID, { playerID: '0', credentials: host.playerCredentials });
+    expect(await seatsOf(matchID)).toEqual({ 2: 'Carol' });
+
+    // The original join never committed: no link proves it.
+    await expect(lobby.joinMatch(GAME, matchID, {
+      playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000b1',
+    }, withRecovery(await bearer('member-2')))).rejects.toThrow(/404/);
+    expect(await seatsOf(matchID)).toEqual({ 2: 'Carol' });
+    expect((seatSql.rows.get(matchID) ?? []).filter((row) => row.user_id === 'member-2')).toEqual([]);
+  });
+
+  it('refuses a recovery that would reach the stock join (guest, memory-only room)', async () => {
+    await boot();
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 });
+    await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' });
+    await expect(lobby.joinMatch(GAME, matchID, { playerID: '1', playerName: 'Bob' }, { headers: recovery }))
+      .rejects.toThrow(/404/);
+    expect(await seatsOf(matchID)).toEqual({ 0: 'Alice' });
+  });
+
+  it('returns the member seat a committed join proved', async () => {
+    await boot();
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+    await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' }, await bearer('member-1'));
+    const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000b2' };
+    const seat = await lobby.joinMatch(GAME, matchID, body, await bearer('member-2'));
+    await expect(lobby.joinMatch(GAME, matchID, body, withRecovery(await bearer('member-2')))).resolves.toEqual(seat);
+  });
+});
