@@ -5,7 +5,7 @@ import { FakeMatchesSql } from './persistence/fakeMatchesSql';
 import { FakeSeatsSql } from './persistence/fakeSeatsSql';
 import { hostIdentity } from './persistence/hostToken';
 import { MemberPostgresStore } from './persistence/memberStore';
-import { createRematchRules } from './rematch';
+import { REMATCH, createRematchRules } from './rematch';
 
 type Router = Parameters<ReturnType<typeof createRematchRules>['register']>[0];
 type Handler = Parameters<Router['post']>[1];
@@ -278,6 +278,26 @@ describe('member join replay', () => {
       const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000011' };
       const seat = await asMember(() => join(body));
       await expect(asMember(() => join({ ...body, recovery: true }))).resolves.toEqual(seat);
+      await db.flushAndClose();
+    });
+
+    it('returns the seat a rematch assigned instead of the one the request asked for', async () => {
+      const { db, join, asMember } = await bootMember();
+      // An early host decline: the next joiner takes the host seat whatever seat it asked for.
+      const { metadata } = await db.fetch(memberMatch, { metadata: true });
+      await db.setMetadata(memberMatch, {
+        ...metadata,
+        [REMATCH]: { fromMatchID: 'previous', createdAt: Date.now(), hostDeclined: true, hostResolved: false, joins: [] },
+      });
+      const body = { playerID: '2', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000017' };
+      const seat = await asMember(() => join(body));
+      expect(seat.playerID).toBe('0');
+
+      // The browser replays its original request, preferred seat 2 included.
+      await expect(asMember(() => join({ ...body, recovery: true }))).resolves.toEqual(seat);
+      // The proof still has to match: another request from the same member is refused.
+      await expect(asMember(() => join({ ...body, joinRequestID: '00000000-0000-4000-8000-000000000018', recovery: true })))
+        .rejects.toMatchObject({ status: 409 });
       await db.flushAndClose();
     });
 

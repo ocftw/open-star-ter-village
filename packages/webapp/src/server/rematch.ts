@@ -226,8 +226,13 @@ export function createRematchRules(
           // survives a restart or a reload after a late stale rejection.
           // Links made before credential hashes existed stay refused (409);
           // the seat-link route recovers those.
+          // Seat recovery resends the original request, preferred seat
+          // included, but a rematch may have seated it elsewhere (after a host
+          // decline the next joiner takes the host seat). The request hash
+          // already proves it is that join, so recovery answers with the seat
+          // the link records; the credential checks below still apply.
           if (joinRequest && joinRequest === link.join_request_hash &&
-              (requested === undefined || requested === link.player_id) &&
+              (replayOnly || requested === undefined || requested === link.player_id) &&
               player?.name === playerName && player.credentials &&
               link.credential_hash && link.credential_hash === seatCredentialHash(player.credentials)) {
             ctx.body = { playerID: link.player_id, playerCredentials: player.credentials };
