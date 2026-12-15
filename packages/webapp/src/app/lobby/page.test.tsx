@@ -35,3 +35,14 @@ test('offers guest sign-in with a fully configured OAuth provider', async () => 
   expect(lobby).toContain('href="/sign-in"');
   expect(lobby).toContain('Sign in to keep this game safe');
 });
+
+test('a failed session lookup shows the unavailable notice and holds creation, never a guest lobby', async () => {
+  Object.assign(process.env, { AUTH_SECRET: 'configured', AUTH_GOOGLE_ID: 'configured', AUTH_GOOGLE_SECRET: 'configured' });
+  jest.mocked(currentMember).mockRejectedValue(new Error('The member database is waking up.'));
+  const lobby = renderToStaticMarkup(await LobbyPage({}));
+
+  expect(lobby).toContain('Member features are temporarily unavailable');
+  expect(lobby).toContain('We could not check your sign-in');
+  expect(lobby).not.toContain('Sign in to keep this game safe');
+  expect(lobby).toMatch(/<button[^>]*disabled=""[^>]*>建立房間 · Create/);
+});

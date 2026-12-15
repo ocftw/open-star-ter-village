@@ -73,3 +73,22 @@ describe('a room whose host-seat join was lost (guest)', () => {
     expect(sessionStorage.getItem(`${pendingKey}.name`)).toBeNull();
   });
 });
+
+describe('a session cookie whose lookup failed (the member database is asleep)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    sessionStorage.clear();
+    mockCreateRoom.mockReset();
+  });
+
+  it('never creates a guest room in its place', async () => {
+    const view = render(<Lobby memberAvailable={false} sessionUnavailable signOut={async () => undefined} />);
+    fireEvent.change(view.getByLabelText(/Player name/), { target: { value: 'Ann' } });
+    expect(view.getByTestId('session-unavailable').textContent).toContain('We could not check your sign-in');
+    const create = view.getByText('建立房間 · Create').closest('button')!;
+    expect(create.disabled).toBe(true);
+    fireEvent.click(create);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(mockCreateRoom).not.toHaveBeenCalled();
+  });
+});

@@ -72,8 +72,11 @@ function CardHeading({
   );
 }
 
+const SESSION_UNAVAILABLE_COPY = '暫時無法確認你的登入，請稍後重新整理 · We could not check your sign-in. Reload in a few seconds.';
+
 export default function Lobby({
   memberAvailable, memberNotice = 'unavailable', nickname, signOut, destination = '/lobby', pendingRoom,
+  sessionUnavailable = false,
 }: {
   memberAvailable: boolean;
   memberNotice?: MemberNotice;
@@ -81,6 +84,8 @@ export default function Lobby({
   signOut: () => Promise<void>;
   destination?: string;
   pendingRoom?: string;
+  /** The sign-in cookie's session could not be read (database asleep): create and join wait. */
+  sessionUnavailable?: boolean;
 }) {
   const router = useRouter();
   const [playerName, setPlayerName] = React.useState(nickname ?? '');
@@ -175,6 +180,7 @@ export default function Lobby({
   };
 
   const handleCreateMatch = async () => {
+    if (sessionUnavailable) return;
     const retrying = nickname && createdMatch.current && hasPendingJoin(createdMatch.current, '0');
     if (!retrying && !playerNameIsValid) {
       setShowNameError(true);
@@ -212,6 +218,10 @@ export default function Lobby({
   };
 
   const handleJoinMatch = async (matchID: string) => {
+    if (sessionUnavailable) {
+      showSnackbar(SESSION_UNAVAILABLE_COPY, 'error');
+      return;
+    }
     if (!playerNameIsValid && !(nickname && hasPendingJoin(matchID))) {
       setShowNameError(true);
       document.getElementById('lobby-player-name')?.focus();
@@ -263,6 +273,11 @@ export default function Lobby({
             </p>
 
             <div style={{ marginTop: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {sessionUnavailable && (
+                <Note tone="error" data-testid="session-unavailable">
+                  {SESSION_UNAVAILABLE_COPY}
+                </Note>
+              )}
               {memberAvailable && !nickname && (
                 <Note>
                   登入後，伺服器重啟也能接續這場遊戲。 Sign in to keep this game safe if the server restarts.
@@ -298,7 +313,7 @@ export default function Lobby({
             {createError && <p role="alert" className="member-error">{createError}</p>}
             <StickerButton
               onClick={() => void handleCreateMatch()}
-              disabled={isCreating}
+              disabled={isCreating || sessionUnavailable}
               style={{ marginTop: 22, width: '100%' }}
             >
               {isCreating ? '建立中… · Creating' : createError ? '重試建立房間 · Retry create' : '建立房間 · Create'}

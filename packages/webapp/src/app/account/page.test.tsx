@@ -73,3 +73,10 @@ test('validates nickname edits and refreshes the lobby after saving for the sign
   expect(revalidatePath).toHaveBeenCalledWith('/lobby');
   expect(redirect).toHaveBeenCalledWith('/account?saved=1');
 });
+
+test('a failed session lookup (database waking) shows the unavailable notice, not the sign-in redirect', async () => {
+  jest.mocked(currentMember).mockRejectedValue(new Error('The member database is waking up.'));
+  const markup = renderToStaticMarkup(await AccountPage({ searchParams: {} }));
+  expect(redirect).not.toHaveBeenCalled();
+  expect(markup).toContain('Member features are temporarily unavailable');
+});
