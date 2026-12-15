@@ -264,6 +264,35 @@ it('stops in time while a browser holds an unused or a busy keep-alive connectio
   await Promise.all([unused, busy].map((socket) => socket.closed || once(socket, 'close')));
 });
 
+it('answers every pipelined request on a connection before shutdown drops it', async () => {
+  const { running } = await start([counter], {});
+  const started: string[] = [];
+  const releases: Record<string, () => void> = {};
+  for (const name of ['a', 'b']) {
+    const gate = new Promise<void>((resolve) => { releases[name] = resolve; });
+    running.server.router.get('/pipe-' + name, async (ctx) => {
+      started.push(name);
+      await gate;
+      ctx.body = 'done-' + name;
+    });
+  }
+  const socket = connectTcp(running.port, 'localhost');
+  let response = '';
+  socket.on('data', (data) => { response += data; });
+  await once(socket, 'connect');
+  socket.write('GET /pipe-a HTTP/1.1\r\nHost: localhost\r\n\r\nGET /pipe-b HTTP/1.1\r\nHost: localhost\r\n\r\n');
+  await until(() => started.includes('a'));
+
+  const stopped = running.stop(2_000);
+  releases.a();
+  await until(() => response.includes('done-a'));
+  releases.b();
+  await expect(stopped).resolves.toBe(true);
+  await (socket.closed || once(socket, 'close'));
+  expect(response).toContain('done-a');
+  expect(response).toContain('done-b');
+});
+
 describe('client prediction and reconciliation (DB-C5, DB-C7)', () => {
   it('predicts a public move before the delayed server result, then matches the server', async () => {
     const sql = new FakeMatchesSql();

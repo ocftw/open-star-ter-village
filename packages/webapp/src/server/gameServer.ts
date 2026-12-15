@@ -120,26 +120,29 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
  */
 function closeConnectionsWhenIdle(http: HttpServer): () => void {
   const connections = new Set<Socket>();
-  const busy = new Set<Socket>();
+  // Pipelined requests overlap on one socket, so count the responses still open.
+  const open = new Map<Socket, number>();
   let closing = false;
   http.on('connection', (socket: Socket) => {
     connections.add(socket);
     socket.once('close', () => {
       connections.delete(socket);
-      busy.delete(socket);
+      open.delete(socket);
     });
   });
   http.on('request', ({ socket }: IncomingMessage, res: ServerResponse) => {
-    busy.add(socket);
+    open.set(socket, (open.get(socket) ?? 0) + 1);
     res.once('close', () => {
-      busy.delete(socket);
-      if (closing) socket.destroy();
+      const remaining = (open.get(socket) ?? 1) - 1;
+      if (remaining > 0) open.set(socket, remaining);
+      else open.delete(socket);
+      if (closing && remaining <= 0) socket.destroy();
     });
   });
   return () => {
     closing = true;
     connections.forEach((socket) => {
-      if (!busy.has(socket)) socket.destroy();
+      if (!open.has(socket)) socket.destroy();
     });
   };
 }
