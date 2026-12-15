@@ -71,7 +71,7 @@ export function currentHostUserId(): string | undefined {
 }
 
 const CREATE_PATH = /^\/games\/[^/]+\/create\/?$/;
-const JOIN_PATH = /^\/games\/[^/]+\/[^/]+\/join\/?$/;
+const JOIN_PATH = /^\/games\/[^/]+\/[^/]+\/(join|recoverSeat)\/?$/;
 const LINK_PATH = /^\/games\/[^/]+\/[^/]+\/seats\/[^/]+\/link\/?$/;
 const PLAY_AGAIN_PATH = /^\/games\/[^/]+\/[^/]+\/playAgain\/?$/;
 
@@ -83,7 +83,8 @@ interface IdentityCtx {
 
 /**
  * Koa middleware for the lobby routes that can create or take over a match
- * host (create, join, playAgain). It reads only `Authorization: Bearer`, never
+ * host (create, join, playAgain), plus seat link and seat recovery, which
+ * need the member. It reads only `Authorization: Bearer`, never
  * the request body, and binds the verified subject to this request alone, so
  * overlapping creates cannot borrow each other's identity. A missing or
  * invalid token falls back to a guest host (HTTP status unchanged).

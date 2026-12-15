@@ -184,17 +184,69 @@ export async function joinRoom(
 }
 
 /**
- * "Recover seat": replay this browser's pending member join for `seatID`.
- * The request may never have committed (its response was lost to a network
- * error or a 503), so it is sent as recovery only: the server returns just
- * the seat a committed join proved and refuses anything else (404/409, which
- * drops the request); it never takes a new seat.
+ * Why a seat recovery failed. Only `no-join` is definitive (the server found
+ * no committed join of this member to recover), so only it drops the pending
+ * request. `refused` (this account holds a seat the request does not match),
+ * `unavailable` (the game server has no recovery route yet, e.g. an old one
+ * during a deploy) and `failed` (network, 401, 5xx) keep it for a retry.
+ */
+export type SeatRecoveryFailure = 'no-join' | 'refused' | 'unavailable' | 'failed';
+
+export class SeatRecoveryError extends Error {
+  constructor(readonly reason: SeatRecoveryFailure, message: string) {
+    super(message);
+    this.name = 'SeatRecoveryError';
+  }
+}
+
+/** Refusal codes of the game server's recoverSeat route (server/rematch.ts SeatRecoveryCode). */
+const NO_JOIN_TO_RECOVER = 'NO_JOIN_TO_RECOVER';
+const MEMBER_SEATED = 'MEMBER_SEATED';
+
+/**
+ * "Recover seat": ask the game server for the seat this browser's pending
+ * member join for `seatID` committed. The request may never have committed
+ * (its response was lost to a network error or a 503), so it goes to the
+ * dedicated recoverSeat route, which returns only the seat the member's link
+ * and request prove (possibly not `seatID`: a rematch can seat a join
+ * elsewhere) and never takes a seat. A game server without that route
+ * answers a bare 404: that is "recovery unavailable", not proof that the
+ * join never happened, so the request is kept.
  */
 export async function recoverSeat(matchID: string, seatID: string): Promise<MatchCredentials> {
-  if (!hasPendingJoin(matchID, seatID)) throw new Error('No pending join to recover');
+  const requestKey = joinRequestKey(matchID, seatID);
+  const joinRequestID = sessionStorage.getItem(requestKey);
+  const playerName = sessionStorage.getItem(`${requestKey}.name`);
+  if (!joinRequestID || playerName === null) throw new Error('No pending join to recover');
   const tokenInit = await hostTokenInit(true);
-  // The stored request carries the name it was sent with.
-  return joinWithToken(matchID, '', seatID, undefined, tokenInit, true, true);
+  const retry = '無法取回座位，請再試一次 · Could not recover the seat. Try again.';
+  if (!tokenInit) throw new SeatRecoveryError('failed', retry);
+  let response: Response;
+  try {
+    response = await fetch(`${GAME_SERVER_URL}/games/${GAME_NAME}/${encodeURIComponent(matchID)}/recoverSeat`, {
+      method: 'POST',
+      headers: { ...tokenInit.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ playerName, joinRequestID }),
+    });
+  } catch {
+    throw new SeatRecoveryError('failed', retry);
+  }
+  const body = await response.json().catch(() => undefined) as Record<string, unknown> | undefined;
+  if (response.ok && typeof body?.playerID === 'string' && typeof body.playerCredentials === 'string') {
+    forgetPendingJoin(matchID, seatID);
+    return { matchID, playerID: body.playerID, credential: body.playerCredentials, playerName };
+  }
+  if (response.status === 404 && body?.code === NO_JOIN_TO_RECOVER) {
+    forgetPendingJoin(matchID, seatID);
+    throw new SeatRecoveryError('no-join', '沒有可取回的座位 · There is no seat to recover.');
+  }
+  if (response.status === 409 && body?.code === MEMBER_SEATED) {
+    throw new SeatRecoveryError('refused', '這個帳號已有其他座位 · This account already holds another seat.');
+  }
+  if (response.status === 404 || response.status === 405) {
+    throw new SeatRecoveryError('unavailable', '伺服器正在更新，請稍後再試 · The game server is updating. Try again in a minute.');
+  }
+  throw new SeatRecoveryError('failed', retry);
 }
 
 function joinRequestKey(matchID: string, preferredSeatID?: string): string {
@@ -216,7 +268,6 @@ async function joinWithToken(
   matchID: string, playerName: string, preferredSeatID?: string, rematchCredentials?: string,
   tokenInit?: Awaited<ReturnType<typeof hostTokenInit>>,
   signedIn = false,
-  recovery = false,
 ): Promise<MatchCredentials> {
   const requestKey = joinRequestKey(matchID, preferredSeatID);
   const nameKey = `${requestKey}.name`;
@@ -237,10 +288,7 @@ async function joinWithToken(
     joinRequestID,
   };
   const init = tokenInit ?? (signedIn ? guestJoinInit : undefined);
-  const joinedMatch = await lobbyClient.joinMatch(
-    GAME_NAME, matchID, options,
-    recovery ? { headers: { ...init?.headers, 'X-OSV-Seat-Recovery': '1' } } : init,
-  ).catch((error: unknown) => {
+  const joinedMatch = await lobbyClient.joinMatch(GAME_NAME, matchID, options, init).catch((error: unknown) => {
     // Keep the replay payload if the request may have committed.
     if (error instanceof LobbyClientError && /\b(403|404|409)\b/.test(error.message)) clearRequest();
     throw error;

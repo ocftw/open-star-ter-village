@@ -284,13 +284,13 @@ describe('replaying a signed-in seat join whose response was lost', () => {
     expect(view.queryByTestId('seat-replay')).toBeNull();
   });
 
-  it('drops the offer once the server refuses the replay', async () => {
+  it('drops the offer once the server proves there is no join to recover', async () => {
     sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000002');
     mockGetMatch.mockResolvedValue(takenRoom());
-    // The real recoverSeat clears the pending request on a 404/409.
+    // The real recoverSeat clears the pending request only on a definitive no-join 404.
     mockRecoverSeat.mockImplementation(async () => {
       sessionStorage.removeItem(pendingKey);
-      throw new LobbyClientError('HTTP status 409', { status: 409 });
+      throw new Error('There is no seat to recover.');
     });
     const view = render(asMember());
     await waitFor(() => expect(view.getByTestId('seat-replay')).toBeTruthy());

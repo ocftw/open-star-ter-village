@@ -450,10 +450,16 @@ is never stored there). The replay therefore also works after a game-server
 restart. A link made before `0004` is refused with 409; the player can recover
 it from the game page with the saved browser credential (seat link).
 The game page's "Recover seat" button (also shown once the game has started)
-sends the pending request with `X-OSV-Seat-Recovery: 1`. Such a request only
-ever returns the seat its link proves: with no link it is refused with 404,
-and it never takes a new seat, because the lost request may never have
-committed (a network error or a 503).
+and a retried "Play Again" send the pending request to
+`POST /games/:name/:id/recoverSeat`. That route only ever returns the seat the
+member's link proves, which can differ from the seat the request asked for (a
+rematch seats the next joiner in the host seat after a host decline). It never
+takes a new seat, because the lost request may never have committed (a network
+error or a 503). With no link it answers 404 `{"code":"NO_JOIN_TO_RECOVER"}`,
+the only answer that makes the browser drop the request; a link that does not
+match answers 409 `{"code":"MEMBER_SEATED"}`. A game server without the route
+(during a deploy) answers a bare 404, which the browser treats as "recovery
+unavailable" and keeps the request.
 The game page reads host storage status
 from the game server and warns when a signed-in player has created a
 memory-only room.

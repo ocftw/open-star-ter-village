@@ -216,8 +216,18 @@ describe('lobby updates for member seat joins', () => {
 });
 
 describe('seat recovery through the running server never takes a new seat', () => {
-  const recovery = { 'X-OSV-Seat-Recovery': '1' };
-  const withRecovery = (init: { headers: Record<string, string> }) => ({ headers: { ...init.headers, ...recovery } });
+  /** POST /recoverSeat as the browser sends it; returns the status and JSON (or text) body. */
+  const recoverSeat = async (matchID: string, body: Record<string, unknown>, init?: { headers: Record<string, string> }) => {
+    const response = await fetch(`${url}/games/${GAME}/${matchID}/recoverSeat`, {
+      method: 'POST',
+      headers: { ...init?.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const text = await response.text();
+    let parsed: unknown = text;
+    try { parsed = JSON.parse(text); } catch { /* plain text */ }
+    return { status: response.status, body: parsed };
+  };
 
   it('refuses a hostless member room with another player still seated, allocating nothing', async () => {
     await boot();
@@ -228,19 +238,20 @@ describe('seat recovery through the running server never takes a new seat', () =
     expect(await seatsOf(matchID)).toEqual({ 2: 'Carol' });
 
     // The original join never committed: no link proves it.
-    await expect(lobby.joinMatch(GAME, matchID, {
+    await expect(recoverSeat(matchID, {
       playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000b1',
-    }, withRecovery(await bearer('member-2')))).rejects.toThrow(/404/);
+    }, await bearer('member-2'))).resolves.toEqual({ status: 404, body: expect.objectContaining({ code: 'NO_JOIN_TO_RECOVER' }) });
     expect(await seatsOf(matchID)).toEqual({ 2: 'Carol' });
     expect((seatSql.rows.get(matchID) ?? []).filter((row) => row.user_id === 'member-2')).toEqual([]);
   });
 
-  it('refuses a recovery that would reach the stock join (guest, memory-only room)', async () => {
+  it('refuses a memory-only room with an open seat, allocating nothing', async () => {
     await boot();
     const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 });
     await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' });
-    await expect(lobby.joinMatch(GAME, matchID, { playerID: '1', playerName: 'Bob' }, { headers: recovery }))
-      .rejects.toThrow(/404/);
+    await expect(recoverSeat(matchID, {
+      playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000b3',
+    }, await bearer('member-2'))).resolves.toEqual({ status: 404, body: expect.objectContaining({ code: 'NO_JOIN_TO_RECOVER' }) });
     expect(await seatsOf(matchID)).toEqual({ 0: 'Alice' });
   });
 
@@ -250,6 +261,32 @@ describe('seat recovery through the running server never takes a new seat', () =
     await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' }, await bearer('member-1'));
     const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000b2' };
     const seat = await lobby.joinMatch(GAME, matchID, body, await bearer('member-2'));
-    await expect(lobby.joinMatch(GAME, matchID, body, withRecovery(await bearer('member-2')))).resolves.toEqual(seat);
+    await expect(recoverSeat(matchID, body, await bearer('member-2'))).resolves.toEqual({ status: 200, body: seat });
+  });
+
+  it('recovers a lost Play Again join at the seat the rematch assigned, not the seat it asked for', async () => {
+    await boot();
+    const { matchID, seats } = await finishedMatch();
+    const { nextMatchID } = await playAgain(matchID, '2', seats['2']);
+    // The host declines before anyone rejoins: the next joiner takes the host seat.
+    expect((await decline(matchID, seats['0'])).status).toBe(200);
+    const body = { playerID: '2', playerName: 'Carol', joinRequestID: '00000000-0000-4000-8000-0000000000b4' };
+    // This join commits, but its response is lost.
+    const seat = await lobby.joinMatch(GAME, nextMatchID, body, await bearer('member-3'));
+    expect(seat.playerID).toBe('0');
+    // A plain join replay asks for seat 2 and is refused...
+    await expect(lobby.joinMatch(GAME, nextMatchID, body, await bearer('member-3'))).rejects.toThrow(/409/);
+    // ...recovery answers with the assigned host seat and allocates nothing.
+    await expect(recoverSeat(nextMatchID, body, await bearer('member-3')))
+      .resolves.toEqual({ status: 200, body: { playerID: '0', playerCredentials: seat.playerCredentials } });
+    expect(await seatsOf(nextMatchID)).toEqual({ 0: 'Carol' });
+  });
+
+  it('a server without the route answers 404 with no code, which the browser must not read as "no join"', async () => {
+    await boot();
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+    const response = await fetch(`${url}/games/${GAME}/${matchID}/noSuchRoute`, { method: 'POST' });
+    expect(response.status).toBe(404);
+    expect(await response.text()).not.toContain('NO_JOIN_TO_RECOVER');
   });
 });

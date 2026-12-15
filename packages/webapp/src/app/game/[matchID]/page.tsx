@@ -194,9 +194,9 @@ export default function GameRoomPage() {
   // A signed-in observer whose seat join committed but whose response was lost
   // sees that seat as taken on the next poll. The browser kept the request, so
   // offer to replay it even for an occupied seat or a started game. The replay
-  // is recovery only: the server answers only with this member's own seat
-  // credential (matched against the seat's current one), refuses anything
-  // else with 404/409 (which drops the request) and never takes a new seat.
+  // is recovery only (its own route): the server answers only with this
+  // member's own seat credential (matched against the seat's current one) and
+  // never takes a new seat. Only a definitive "no join" drops the request.
   const replaySeatID = !credentials && nickname && match
     ? match.players.map((player) => String(player.id)).find((id) => id !== '0' && hasPendingJoin(matchID, id))
     : undefined;

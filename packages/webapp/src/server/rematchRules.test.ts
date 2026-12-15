@@ -156,7 +156,7 @@ describe('member join replay', () => {
         params: { id: memberMatch, name: 'counter' },
         status: 200,
         ip: '127.0.0.1',
-        get: (name: string) => (recovery && name === 'X-OSV-Seat-Recovery' ? '1' : ''),
+        get: () => '',
         set: jest.fn(),
         body: undefined as unknown,
         req: Readable.from([JSON.stringify(body)]),
@@ -170,7 +170,15 @@ describe('member join replay', () => {
           },
         },
       };
-      await posts.get('/games/:name/:id/join')!(ctx as Parameters<Handler>[0], async () => undefined);
+      if (!recovery) {
+        await posts.get('/games/:name/:id/join')!(ctx as Parameters<Handler>[0], async () => undefined);
+        return ctx.body as { playerID: string; playerCredentials: string };
+      }
+      // Seat recovery has its own route; its refusals are JSON bodies with a code.
+      await posts.get('/games/:name/:id/recoverSeat')!(ctx as Parameters<Handler>[0], async () => undefined);
+      if (ctx.status !== 200) {
+        throw Object.assign(new Error('HTTP request rejected'), { status: ctx.status, code: (ctx.body as { code: string }).code });
+      }
       return ctx.body as { playerID: string; playerCredentials: string };
     };
     if (create) {
@@ -269,7 +277,7 @@ describe('member join replay', () => {
     await second.db.flushAndClose();
   });
 
-  describe('seat recovery (X-OSV-Seat-Recovery) never creates a join', () => {
+  describe('seat recovery (recoverSeat route) never creates a join', () => {
     const seatOf = async (db: MemberPostgresStore, seat: number) =>
       (await db.fetch(memberMatch, { metadata: true })).metadata.players[seat];
 
@@ -297,7 +305,7 @@ describe('member join replay', () => {
       await expect(asMember(() => join({ ...body, recovery: true }))).resolves.toEqual(seat);
       // The proof still has to match: another request from the same member is refused.
       await expect(asMember(() => join({ ...body, joinRequestID: '00000000-0000-4000-8000-000000000018', recovery: true })))
-        .rejects.toMatchObject({ status: 409 });
+        .rejects.toMatchObject({ status: 409, code: 'MEMBER_SEATED' });
       await db.flushAndClose();
     });
 
@@ -307,7 +315,7 @@ describe('member join replay', () => {
       const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000012' };
       await expect(asMember(() => join(body))).rejects.toMatchObject({ status: 503 });
 
-      await expect(asMember(() => join({ ...body, recovery: true }))).rejects.toMatchObject({ status: 404 });
+      await expect(asMember(() => join({ ...body, recovery: true }))).rejects.toMatchObject({ status: 404, code: 'NO_JOIN_TO_RECOVER' });
       expect(await seatOf(db, 1)).toEqual({ id: 1 });
       expect(await seats.find(memberMatch, 'lagging-member')).toHaveLength(0);
       expect(onSeatsChanged).not.toHaveBeenCalled();
@@ -324,7 +332,7 @@ describe('member join replay', () => {
       const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000013' };
 
       const recovery = asMember(() => join({ ...body, recovery: true }));
-      await expect(recovery).rejects.toMatchObject({ status: 404 });
+      await expect(recovery).rejects.toMatchObject({ status: 404, code: 'NO_JOIN_TO_RECOVER' });
       expect(JSON.stringify(await recovery.catch((error: unknown) => error))).not.toContain('fixture');
       expect(await seatOf(db, 1)).toEqual({ id: 1 });
       expect(await seats.find(memberMatch, 'lagging-member')).toHaveLength(0);
@@ -332,10 +340,10 @@ describe('member join replay', () => {
       await db.flushAndClose();
     });
 
-    it('refuses a guest (no member) without reaching the stock join', async () => {
+    it('refuses a request without a verified member (401, retryable) and allocates nothing', async () => {
       const { db, join } = await bootMember();
       await expect(join({ playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000014', recovery: true }))
-        .rejects.toMatchObject({ status: 404 });
+        .rejects.toMatchObject({ status: 401 });
       expect(await seatOf(db, 1)).toEqual({ id: 1 });
       await db.flushAndClose();
     });
@@ -345,11 +353,11 @@ describe('member join replay', () => {
       const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-000000000015' };
       const seat = await asMember(() => join(body));
       const other = asMember(() => join({ ...body, recovery: true }), 'other-member');
-      await expect(other).rejects.toMatchObject({ status: 404 });
+      await expect(other).rejects.toMatchObject({ status: 404, code: 'NO_JOIN_TO_RECOVER' });
       expect(JSON.stringify(await other.catch((error: unknown) => error))).not.toContain(seat.playerCredentials);
       // Same member, different request: the link exists but does not match.
       await expect(asMember(() => join({ ...body, joinRequestID: '00000000-0000-4000-8000-000000000016', recovery: true })))
-        .rejects.toMatchObject({ status: 409 });
+        .rejects.toMatchObject({ status: 409, code: 'MEMBER_SEATED' });
       await db.flushAndClose();
     });
   });
