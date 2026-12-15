@@ -40,3 +40,15 @@ test('OAuth providers need both credentials and preserve only their account ID a
   expect(github.profile(githubProfile)).toEqual({ id: '42', contactEmail: email, email: null, name: null, image: null });
   expect(google.profile({ ...googleProfile, email_verified: false })).toMatchObject({ contactEmail: null });
 });
+
+test('a profile response without an account ID never becomes an account', () => {
+  const [google, github] = memberProviders(realProviders) as unknown as [
+    { profile: (profile: object) => unknown }, { profile: (profile: object) => unknown },
+  ];
+  const failure = { message: 'API rate limit exceeded', documentation_url: 'https://docs.github.com' };
+  expect(() => github.profile(failure)).toThrow('no account ID');
+  expect(() => github.profile({ ...failure, id: null })).toThrow('no account ID');
+  expect(() => github.profile({ id: 0 })).toThrow('no account ID');
+  expect(() => google.profile({ error: 'invalid_token' })).toThrow('no account ID');
+  expect(() => google.profile({ sub: '' })).toThrow('no account ID');
+});

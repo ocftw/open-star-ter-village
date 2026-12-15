@@ -7,8 +7,15 @@ export function isTestLoginEnabled(): boolean {
   return process.env.NODE_ENV !== 'production' && process.env.AUTH_TEST_LOGIN === '1';
 }
 
-function privateProfile(id: string, contactEmail?: string | null) {
-  return { id, name: null, email: null, image: null, contactEmail: contactEmail ?? null };
+/** Providers answer failed profile requests with an error body, so a missing ID must not become an account. */
+function accountId(value: unknown): string {
+  if (typeof value === 'string' && value !== '') return value;
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value > 0) return String(value);
+  throw new Error('The OAuth profile has no account ID');
+}
+
+function privateProfile(id: unknown, contactEmail?: string | null) {
+  return { id: accountId(id), name: null, email: null, image: null, contactEmail: contactEmail ?? null };
 }
 
 export function memberProviders(env = process.env): NextAuthConfig['providers'] {
@@ -25,7 +32,7 @@ export function memberProviders(env = process.env): NextAuthConfig['providers'] 
     providers.push(GitHub({
       clientId: env.AUTH_GITHUB_ID,
       clientSecret: env.AUTH_GITHUB_SECRET,
-      profile: ({ id, email }) => privateProfile(String(id), email),
+      profile: ({ id, email }) => privateProfile(id, email),
       account: () => ({}),
     }));
   }
