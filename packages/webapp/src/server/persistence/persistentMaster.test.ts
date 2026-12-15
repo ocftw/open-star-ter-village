@@ -180,6 +180,49 @@ describe('a pending resync while the database wakes', () => {
     wake();
     await until(() => !hasPendingResync('m1'), 'resync landed');
   });
+
+  it('never holds the match queue on the reload after a stale rejection inside the write bound', async () => {
+    // Review round 3 (P1): a move whose write was rejected as stale within
+    // the bound awaited the reload that builds the mover's sync inside the
+    // match queue. With the database waking, every later move of the match
+    // stayed queued past its deadline (650 ms in the reproduction).
+    const { bump, queueBump, sql, sent, transport } = await setup();
+    await bump(0);
+    const queue = new PersistentSocketIO().getMatchQueue('m1');
+    let releaseWrite!: () => void;
+    sql.writeGate = new Promise((resolve) => { releaseWrite = resolve; });
+    const arrivals: number[] = [];
+    const settled: number[] = [];
+    const queued = (stateID: number) => {
+      arrivals.push(Date.now());
+      const index = arrivals.length - 1;
+      return queueBump(queue, stateID).then((result) => { settled[index] = Date.now(); return result; });
+    };
+    const first = queued(1);
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    // Another writer reached state 9, and the reload meets a waking database.
+    const row = sql.rows.get('m1')!;
+    row.state_id = 9;
+    row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
+    let wake!: () => void;
+    sql.readGate = new Promise((resolve) => { wake = resolve; });
+    sql.writeGate = undefined;
+    releaseWrite();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const later = [queued(2), queued(3)];
+
+    await expect(first).resolves.toEqual({ error: 'stale state rejected' });
+    await expect(Promise.all(later)).resolves.toEqual(Array(2).fill({ error: 'match resync pending' }));
+    settled.forEach((at, index) => expect(at - arrivals[index]).toBeLessThan(RESYNC_RETRY.moveWaitMs + 150));
+
+    // Once the database wakes every client gets the stored state and play goes on.
+    wake();
+    await until(() => !hasPendingResync('m1'), 'resync landed');
+    expect([...transport.sendAll.mock.calls.map(([payload]) => payload), ...sent])
+      .toContainEqual(expect.objectContaining({ type: 'sync' }));
+    await expect(queued(9)).resolves.toBeUndefined();
+    expect(sql.rows.get('m1')!.state_id).toBe(10);
+  });
 });
 
 describe('no boardgame.io library patch (DB-C7)', () => {

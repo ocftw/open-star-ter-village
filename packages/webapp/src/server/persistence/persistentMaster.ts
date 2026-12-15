@@ -89,8 +89,7 @@ export class PersistentMaster extends Master {
     // behind it. Give the resync a short window; past it the move is refused
     // at once and the resync carries on in the background (deduplicated, and
     // retried with backoff), sending the stored state when it lands.
-    const waitMs = (this.arrivedAt ?? Date.now()) + RESYNC_RETRY.moveWaitMs - Date.now();
-    if (pendingResyncs.has(matchID) && !(await this.resyncWithin(matchID, waitMs))) {
+    if (pendingResyncs.has(matchID) && !(await this.resyncWithin(matchID, this.windowMs()))) {
       return { error: 'match resync pending' };
     }
     const held: Broadcast[] = [];
@@ -102,7 +101,7 @@ export class PersistentMaster extends Master {
     } catch (error) {
       this.outbox.held = null;
       if (!(error instanceof StaleStateError)) throw error;
-      await this.rejectStale(matchID, playerID, credAction?.payload?.type);
+      await this.rejectStale(matchID, playerID, credAction?.payload?.type, this.windowMs());
       return { error: 'stale state rejected' };
     }
     this.outbox.held = null;
@@ -110,6 +109,11 @@ export class PersistentMaster extends Master {
     for (const payload of held) this.downstream.sendAll(payload);
     for (const write of writes.late) this.reconcileLateStale(matchID, write);
     return result;
+  }
+
+  /** What is left of this move's wait window, counted from its arrival. */
+  private windowMs(): number {
+    return (this.arrivedAt ?? Date.now()) + RESYNC_RETRY.moveWaitMs - Date.now();
   }
 
   private reconcileLateStale(matchID: string, write: Promise<void>): void {
@@ -187,7 +191,16 @@ export class PersistentMaster extends Master {
     }
   }
 
-  private async rejectStale(matchID: string, playerID: string | null | undefined, actionType: unknown) {
+  /**
+   * Send the mover the stored state. The store evicted the match on the
+   * reject, so this reloads it, and a waking database can hold that reload
+   * for up to 30 s. This runs inside the match queue, so it waits only for
+   * the rest of the move's window: past that (or if the reload fails) the
+   * match becomes a pending resync, retried in the background and sent to
+   * every client when it lands, and later moves are bounded by their own
+   * window instead of queueing behind this reload.
+   */
+  private async rejectStale(matchID: string, playerID: string | null | undefined, actionType: unknown, waitMs: number) {
     // Only the match ID and the move name: never the action payload, which
     // carries the seat credentials.
     console.warn('Stale match state rejected; reconciling client', {
@@ -196,9 +209,20 @@ export class PersistentMaster extends Master {
       action: typeof actionType === 'string' ? actionType : undefined,
     });
     reportPersistenceFailure('stale-state-rejected', { matchID });
-    const sync = await this.authoritativeSync(matchID);
-    if (!sync || playerID === undefined) return;
-    this.downstream.send({ ...sync, playerID: playerID as string });
+    const reload = this.authoritativeSync(matchID).then((sync) => ({ sync }), () => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, Math.max(waitMs, 0)); });
+    const landed = await Promise.race([reload, deadline]).finally(() => clearTimeout(timer));
+    if (!landed) {
+      // The store deduplicates concurrent reloads, so the resync joins this one.
+      if (!pendingResyncs.has(matchID)) {
+        pendingResyncs.set(matchID, { master: this, delayMs: RESYNC_RETRY.firstMs, tries: 0 });
+      }
+      void this.resync(matchID);
+      return;
+    }
+    if (!landed.sync || playerID === undefined) return;
+    this.downstream.send({ ...landed.sync, playerID: playerID as string });
   }
 
   /** The stored state as a `sync` payload, seat credentials stripped. */
