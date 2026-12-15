@@ -32,6 +32,16 @@ export const DEFAULT_HOST_GRACE_MS = 2 * 60 * 1000;
 export const REMATCH = Symbol('rematch');
 export const REMATCH_DECLINED = Symbol('rematch declined');
 export const REMATCH_HOST_CHANGE = Symbol('rematch host change');
+/**
+ * Server-only proof of which member join issued a seat's current credential.
+ * It lives on the in-memory player entry (the authoritative seat state), so a
+ * join replay can be checked against it instead of a possibly stale
+ * `match_seats` row. JSON drops symbols, so it is never sent or persisted; after
+ * a restart a replay cannot be confirmed and is refused.
+ */
+export const MEMBER_SEAT = Symbol('member seat');
+interface MemberSeatClaim { userId: string; joinRequest?: string; credentials: string }
+type ClaimedPlayer = { [MEMBER_SEAT]?: MemberSeatClaim };
 export type RematchMetadata = BgioServer.MatchData & {
   [REMATCH]?: Rematch;
   [REMATCH_DECLINED]?: true;
@@ -188,9 +198,15 @@ export function createRematchRules(
         const [link] = await store.seats.find(matchID, member);
         if (link) {
           const player = metadata.players[Number(link.player_id)];
+          const claim = (player as ClaimedPlayer | undefined)?.[MEMBER_SEAT];
+          // The link row can be ahead of memory (its transaction committed after
+          // the join already failed) or outlive the seat, so only answer when
+          // the seat's current credential was issued to this same member join.
           if (joinRequest && joinRequest === link.join_request_hash &&
               (requested === undefined || requested === link.player_id) &&
-              player?.name === playerName && player.credentials) {
+              player?.name === playerName && player.credentials &&
+              claim?.userId === member && claim.joinRequest === joinRequest &&
+              claim.credentials === player.credentials) {
             ctx.body = { playerID: link.player_id, playerCredentials: player.credentials };
             return;
           }
@@ -232,6 +248,8 @@ export function createRematchRules(
     player.name = playerName;
     const playerCredentials = await ctx.app.context.auth.generateCredentials(ctx);
     player.credentials = playerCredentials;
+    if (member) (player as ClaimedPlayer)[MEMBER_SEAT] = { userId: member, joinRequest, credentials: playerCredentials };
+    else delete (player as ClaimedPlayer)[MEMBER_SEAT];
     if (seat === REMATCH_HOST_SEAT && rematch?.hostDeclined) {
       metadata[REMATCH_HOST_CHANGE] = { userId: currentHostUserId() };
     }
