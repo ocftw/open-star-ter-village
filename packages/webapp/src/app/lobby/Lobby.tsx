@@ -20,6 +20,7 @@ import type { MemberNotice } from '@/components/lobby/LobbyNav';
 import {
   createRoom,
   CreatedRoomJoinError,
+  forgetPendingJoin,
   getLobbyErrorMessage,
   hasPendingJoin,
   isMatchNotFoundError,
@@ -199,6 +200,17 @@ export default function Lobby({
     }
   };
 
+  // A host-seat join that committed but lost its response leaves the room
+  // half-made: a guest has no replay ID, so retrying it only gets 409s (and a
+  // member's replay can be refused too). Let the player drop that room and
+  // start a fresh one. The abandoned room is left as it is; its seat holder
+  // never connects to it.
+  const handleAbandonCreate = () => {
+    if (createdMatch.current) forgetPendingJoin(createdMatch.current, '0');
+    createdMatch.current = undefined;
+    setCreateError('');
+  };
+
   const handleJoinMatch = async (matchID: string) => {
     if (!playerNameIsValid && !(nickname && hasPendingJoin(matchID))) {
       setShowNameError(true);
@@ -291,6 +303,17 @@ export default function Lobby({
             >
               {isCreating ? '建立中… · Creating' : createError ? '重試建立房間 · Retry create' : '建立房間 · Create'}
             </StickerButton>
+            {createError && createdMatch.current && !isCreating && (
+              <StickerButton
+                variant="ghost"
+                size="sm"
+                data-testid="create-fresh-room"
+                onClick={handleAbandonCreate}
+                style={{ marginTop: 10, width: '100%' }}
+              >
+                改開新房間 · Start a new room instead
+              </StickerButton>
+            )}
           </PaperCard>
 
           {/* Open lobbies */}

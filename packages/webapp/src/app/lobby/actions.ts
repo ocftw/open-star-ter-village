@@ -191,6 +191,13 @@ export function hasPendingJoin(matchID: string, preferredSeatID?: string): boole
   return sessionStorage.getItem(joinRequestKey(matchID, preferredSeatID)) !== null;
 }
 
+/** Give up on a pending join (its replay would only ever be refused). */
+export function forgetPendingJoin(matchID: string, preferredSeatID?: string): void {
+  const requestKey = joinRequestKey(matchID, preferredSeatID);
+  sessionStorage.removeItem(requestKey);
+  sessionStorage.removeItem(`${requestKey}.name`);
+}
+
 async function joinWithToken(
   matchID: string, playerName: string, preferredSeatID?: string, rematchCredentials?: string,
   tokenInit?: Awaited<ReturnType<typeof hostTokenInit>>,
@@ -205,9 +212,7 @@ async function joinWithToken(
     sessionStorage.setItem(nameKey, playerName);
   }
   const clearRequest = () => {
-    if (!signedIn) return;
-    sessionStorage.removeItem(requestKey);
-    sessionStorage.removeItem(nameKey);
+    if (signedIn) forgetPendingJoin(matchID, preferredSeatID);
   };
   const options = {
     playerID: preferredSeatID,
