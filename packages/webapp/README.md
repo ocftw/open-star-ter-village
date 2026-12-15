@@ -393,7 +393,14 @@ member-hosted matches (`src/server/persistence/`):
 - `/health` reports `persistence`: `on`, `off`, or `degraded` (database
   unreachable or writes failing while play continues from memory).
 - SIGTERM finishes queued moves and in-flight and pending writes, then exits;
-  `scripts/start-production.sh` forwards signals to both processes.
+  `scripts/start-production.sh` forwards signals to both processes. The
+  shutdown deadline is 4 s, so if a deploy stops the server while the
+  database sleeps (a connect can take up to 30 s), moves not yet written are
+  lost; the server logs "Shutdown finished with unsaved match state".
+- The Next.js member pool waits at most 3 s for a connection. While the
+  database wakes, member pages show their unavailable notice and work again
+  on the next request; the connect started meanwhile finishes in the
+  background.
 - When a signed-in member with a nickname creates a room, the lobby requests a
   five-minute token from `/api/game-token` and sends it in `Authorization: Bearer`.
   The game server verifies it before storing the match. If the browser cannot

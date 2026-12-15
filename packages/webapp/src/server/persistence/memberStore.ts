@@ -392,6 +392,13 @@ export class MemberPostgresStore extends PostgresStore {
    * transient failure (DB-C8); the pending write is handed to the
    * {@link MoveWriteScope} so a late stale rejection resyncs the clients.
    * Outside a gameplay update the full write is awaited.
+   *
+   * The scope is an AsyncLocalStorage store, so anything started inside
+   * `runMoveWrites` inherits it, including work that outlives the move. A
+   * write issued from such a continuation after PersistentMaster has already
+   * reconciled `late` would push into a list nobody reads: a stale rejection
+   * would then be swallowed without a resync. No caller does this today; a
+   * new one must run outside the scope (or be awaited inside the move).
    */
   private async boundedWrite(write: Promise<void>): Promise<void> {
     const scope = moveWriteScope.getStore();
