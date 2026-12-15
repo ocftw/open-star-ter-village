@@ -402,3 +402,30 @@ describe('MemberPostgresStore: host changes and wipe (DB-P4, DB-A3)', () => {
     expect(await store.fetch('m1', { metadata: true })).toEqual({});
   });
 });
+
+describe('MemberPostgresStore: slow or sleeping database on the move path', () => {
+  it('returns from a move write after the bound and lets a late write land or reject in the background', async () => {
+    const { store, sql } = makeStore(undefined, { moveWriteWaitMs: 20 });
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    const started = Date.now();
+    await expect(store.setState('m1', makeState(1))).resolves.toBeUndefined();
+    await expect(store.setState('m1', makeState(2))).resolves.toBeUndefined();
+    expect(Date.now() - started).toBeLessThan(1_000);
+    expect((await store.fetch('m1', { state: true })).state._stateID).toBe(2);
+    expect(store.unsavedMatchIDs()).toEqual(['m1']);
+
+    // PostgreSQL turns out to be ahead: the late rejection drops the diverged
+    // copy from memory instead of surfacing as an unhandled rejection.
+    const row = sql.rows.get('m1')!;
+    row.state_id = 50;
+    Object.assign(row.state as object, { _stateID: 50 });
+    sql.writeGate = undefined;
+    wake();
+    await wait(20);
+    expect(store.unsavedMatchIDs()).toEqual([]);
+    expect((await store.fetch('m1', { state: true })).state._stateID).toBe(50);
+  });
+});

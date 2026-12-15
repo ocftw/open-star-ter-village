@@ -392,6 +392,38 @@ describe('client prediction and reconciliation (DB-C5, DB-C7)', () => {
   });
 });
 
+describe('sleeping or hanging database', () => {
+  it('publishes moves promptly while every database write hangs, then saves the latest state once it wakes', async () => {
+    const sql = new FakeMatchesSql();
+    const { url, lobby, running } = await start([counter], MEMBER_ENV, sql);
+    const token = await issueTestHostToken(secretBytes, { sub: 'member-1' });
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: { Authorization: `Bearer ${token}` } });
+    const [credA, credB] = await seatTwo(lobby, 'counter', matchID);
+    const alice = connect(url, counter, matchID, '0', credA);
+    const bob = connect(url, counter, matchID, '1', credB);
+    await until(() => Boolean(alice.getState()?.isConnected && bob.getState()?.isConnected));
+
+    // Every write now waits on a database that does not answer (asleep, or a
+    // pool whose connect takes far longer than a move should).
+    let wake!: () => void;
+    sql.writeGate = new Promise((resolve) => { wake = resolve; });
+    const started = Date.now();
+    for (let n = 1; n <= 3; n++) {
+      alice.moves.bump();
+      await until(() => bob.getState()!.G.n === n, 2_000, `move ${n} reaches the other seat`);
+    }
+    expect(Date.now() - started).toBeLessThan(3_000);
+    expect(alice.getState()!.G.n).toBe(3);
+    expect(sql.rows.get(matchID)!.state_id).toBe(0);
+    expect(await health(url)).toBe('degraded');
+
+    wake();
+    sql.writeGate = undefined;
+    await until(() => sql.rows.get(matchID)?.state_id === 3);
+    expect(running.persistence.store!.unsavedMatchIDs()).toEqual([]);
+  });
+});
+
 describe('end-game persistence status (DB-C9)', () => {
   it('reports an unsaved end-game state for a member table until a background retry lands', async () => {
     const sql = new FakeMatchesSql();

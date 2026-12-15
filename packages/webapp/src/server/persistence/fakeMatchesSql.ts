@@ -16,6 +16,8 @@ export class FakeMatchesSql implements MatchesSql {
   migrateFails = false;
   /** Delay applied to every write transaction (ms). */
   writeDelayMs = 0;
+  /** When set, every write transaction waits for it: a hanging pool or sleeping database. */
+  writeGate?: Promise<void>;
   now = () => Date.now();
 
   /** Fail the next `n` write transactions with a connection-style error. */
@@ -37,6 +39,7 @@ export class FakeMatchesSql implements MatchesSql {
 
   async transaction<T>(fn: (tx: Tx) => Promise<T>): Promise<T> {
     if (this.writeDelayMs) await new Promise((resolve) => setTimeout(resolve, this.writeDelayMs));
+    if (this.writeGate) await this.writeGate;
     this.maybeFail();
     this.statements.push('begin');
     const result = await fn('tx');

@@ -17,8 +17,8 @@ import { SeatConflictError, SequelizeSeatsSql, type SeatsSql } from './seatsSql'
  * `acquire` (which in sequelize-pool includes creating the connection and its
  * session setup queries) gets a little more. Once connected, `query_timeout`
  * (armed per query on the open client) and the server-side
- * `statement_timeout` keep a stuck query short. None of this is on the move
- * path: writes run in the background behind the in-memory working copy.
+ * `statement_timeout` keep a stuck query short. A move waits for its write
+ * for at most `moveWriteWaitMs` (see `boundedWrite`), never for a wake.
  */
 export const GAME_STORE_SEQUELIZE_OPTIONS = {
   pool: { max: 5, min: 0, idle: 10_000, acquire: 35_000 },
@@ -55,6 +55,11 @@ export interface MemberStoreOptions {
   reconnectMs?: number;
   /** How often stale unfinished matches are marked abandoned. */
   abandonSweepMs?: number;
+  /**
+   * Longest a move's setState/setMetadata waits for its database write before
+   * returning; the write itself keeps running in the background.
+   */
+  moveWriteWaitMs?: number;
   sequelizeOptions?: Options;
   /** Test seam: replace the SQL layer. */
   sql?: MatchesSql;
@@ -145,6 +150,7 @@ export class MemberPostgresStore extends PostgresStore {
       backgroundRetryMaxMs: options.backgroundRetryMaxMs ?? 60_000,
       reconnectMs: options.reconnectMs ?? 10_000,
       abandonSweepMs: options.abandonSweepMs ?? 60 * 60 * 1_000,
+      moveWriteWaitMs: options.moveWriteWaitMs ?? 300,
     };
   }
 
@@ -318,7 +324,7 @@ export class MemberPostgresStore extends PostgresStore {
     if (state._stateID === entry.state._stateID) return;
     entry.state = state;
     if (deltalog?.length) entry.log = [...entry.log, ...deltalog];
-    await this.persist(matchID);
+    await this.boundedWrite(this.persist(matchID));
   }
 
   async setMetadata(matchID: string, metadata: RematchMetadata): Promise<void> {
@@ -328,7 +334,31 @@ export class MemberPostgresStore extends PostgresStore {
     delete metadata[REMATCH_HOST_CHANGE];
     entry.metadata = metadata;
     if (hostChange && hostChange.userId !== entry.hostUserId) await this.setHost(matchID, hostChange.userId);
-    else await this.persist(matchID);
+    else await this.boundedWrite(this.persist(matchID));
+  }
+
+  /**
+   * Keep a sleeping or slow database off the move path. boardgame.io's Master
+   * awaits setState/setMetadata, and PersistentMaster holds the move's
+   * broadcast until they settle, inside a per-match queue. With a warm
+   * connection the write settles well within the bound, so a stale-state
+   * rejection still stops the broadcast (DB-P9). Past the bound the move is
+   * published from memory and the write finishes in the background, like a
+   * transient failure (DB-C8): the entry stays dirty/writing and a late stale
+   * rejection still drops the diverged copy from memory.
+   */
+  private async boundedWrite(write: Promise<void>): Promise<void> {
+    // A rejection that lands after the bound has nobody awaiting it.
+    write.catch(() => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const bound = new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, this.opts.moveWriteWaitMs);
+    });
+    try {
+      await Promise.race([write, bound]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   async fetch<O extends StorageAPI.FetchOpts>(matchID: string, opts: O): Promise<StorageAPI.FetchResult<O>> {
