@@ -6,7 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { Alert, Snackbar } from '@mui/material';
 import GameView from '@/components/GameView';
 import MemberSeatPanel from '@/components/members/MemberSeatPanel';
-import { useGameMember } from '@/components/members/GameMemberContext';
+import { SESSION_UNAVAILABLE_COPY, useGameMember } from '@/components/members/GameMemberContext';
 import { Modal, StickerButton } from '@/components/design';
 import LobbyNav from '@/components/lobby/LobbyNav';
 import Note from '@/components/lobby/Note';
@@ -67,7 +67,7 @@ export default function GameRoomPage() {
   const params = useParams<{ matchID: string }>();
   const router = useRouter();
   const matchID = Array.isArray(params.matchID) ? params.matchID[0] : params.matchID;
-  const { nickname } = useGameMember();
+  const { nickname, sessionUnavailable } = useGameMember();
   const hasLoaded = React.useRef(false);
   const [match, setMatch] = React.useState<LobbyMatch | null>(null);
   const [credentials, setCredentials] = React.useState<MatchCredentials | null>(null);
@@ -244,6 +244,10 @@ export default function GameRoomPage() {
   };
 
   const handleSit = async (seatID: string) => {
+    if (sessionUnavailable) {
+      showSnackbar(SESSION_UNAVAILABLE_COPY, 'error');
+      return;
+    }
     if (!isValidPlayerName(seatName)) {
       showSnackbar('Enter a player name between 1 and 20 characters before sitting down.', 'error');
       return;
@@ -309,6 +313,16 @@ export default function GameRoomPage() {
         onClick={() => void handleRecoverSeat(replaySeatID)}
       >
         取回座位 · Recover seat {replaySeatID}
+      </StickerButton>
+    </Note>
+  );
+
+  // router.refresh() re-runs the layout's session lookup.
+  const sessionNotice = sessionUnavailable && (
+    <Note tone="error">
+      <span data-testid="game-session-unavailable">{SESSION_UNAVAILABLE_COPY}</span>{' '}
+      <StickerButton variant="ghost" size="sm" data-testid="game-session-retry" onClick={() => router.refresh()}>
+        重新檢查 · Check again
       </StickerButton>
     </Note>
   );
@@ -395,7 +409,7 @@ export default function GameRoomPage() {
     return (
       <>
         {/* The host may start the game before a lost seat join is recovered. */}
-        <div className="game-member-panel">{memberPanel}{seatRecovery}</div>
+        <div className="game-member-panel">{memberPanel}{sessionNotice}{seatRecovery}</div>
         <GameView
           // A seat recovered on the spectator board must mount a new client.
           // boardgame.io's updatePlayerID re-renders the spectator snapshot
@@ -501,6 +515,7 @@ export default function GameRoomPage() {
                   join from the lobby to claim one.
                 </Note>
               )}
+              {sessionNotice}
               {seatRecovery}
               {canPickSeat && (
                 <Field
@@ -531,7 +546,7 @@ export default function GameRoomPage() {
                   isHost={player.id === 0 && hasPlayerName(player)}
                   isYou={credentials?.playerID === String(player.id)}
                   onSit={canPickSeat && player.id !== 0 ? () => void handleSit(String(player.id)) : undefined}
-                  sitDisabled={isMutating || !isValidPlayerName(seatName)}
+                  sitDisabled={isMutating || sessionUnavailable || !isValidPlayerName(seatName)}
                 />
               ))}
             </div>

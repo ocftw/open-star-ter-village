@@ -11,10 +11,11 @@ const mockGetMatch = jest.fn();
 const mockJoinRoom = jest.fn();
 const mockRecoverSeat = jest.fn();
 let mockPollMatch: () => Promise<void>;
+const mockRefresh = jest.fn();
 
 jest.mock('next/navigation', () => ({
   useParams: () => ({ matchID: 'room-1' }),
-  useRouter: () => ({ push: jest.fn() }),
+  useRouter: () => ({ push: jest.fn(), refresh: mockRefresh }),
 }));
 jest.mock('@/app/lobby/actions', () => ({
   ...jest.requireActual('@/app/lobby/actions'),
@@ -156,6 +157,22 @@ describe('seatless visitors picking an open seat (#373)', () => {
     mockGetMatch.mockReset();
     mockJoinRoom.mockReset();
     localStorage.setItem('open-star-ter-village.player-name', 'Dana');
+  });
+
+  it('holds seat-taking while the sign-in cannot be checked, never joining as a guest', async () => {
+    mockGetMatch.mockResolvedValue(openRoom());
+    const view = render(
+      <GameMemberProvider value={{ available: false, sessionUnavailable: true }}><GameRoomPage /></GameMemberProvider>,
+    );
+    await waitFor(() => expect(view.getByTestId('seat-1-sit')).toBeTruthy());
+    expect(view.getByTestId('game-session-unavailable').textContent).toContain('We could not check your sign-in');
+    expect((view.getByTestId('seat-1-sit') as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(view.getByTestId('seat-1-sit'));
+    expect(mockJoinRoom).not.toHaveBeenCalled();
+
+    // "Check again" re-runs the layout's session lookup.
+    fireEvent.click(view.getByTestId('game-session-retry'));
+    expect(mockRefresh).toHaveBeenCalled();
   });
 
   it('lets an observer sit in the open seat they pick', async () => {

@@ -16,6 +16,7 @@ import { useSnackbar } from '@/lib/useSnackbar';
 import { memberEntry } from '@/lib/memberCallback';
 import { PLAYER_NAME_STORAGE_KEY, isValidPlayerName } from '@/lib/playerName';
 import GameIntentTracker from '@/components/GameIntentTracker';
+import { SESSION_UNAVAILABLE_COPY } from '@/components/members/GameMemberContext';
 import type { MemberNotice } from '@/components/lobby/LobbyNav';
 import {
   createRoom,
@@ -72,7 +73,6 @@ function CardHeading({
   );
 }
 
-const SESSION_UNAVAILABLE_COPY = '暫時無法確認你的登入，請稍後重新整理 · We could not check your sign-in. Reload in a few seconds.';
 
 export default function Lobby({
   memberAvailable, memberNotice = 'unavailable', nickname, signOut, destination = '/lobby', pendingRoom,

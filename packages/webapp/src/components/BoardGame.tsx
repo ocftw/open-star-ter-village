@@ -1,4 +1,4 @@
-import { useGameMember } from '@/components/members/GameMemberContext';
+import { SESSION_UNAVAILABLE_COPY, useGameMember } from '@/components/members/GameMemberContext';
 import { Client, BoardProps } from 'boardgame.io/react';
 import { SocketIO, Local } from 'boardgame.io/multiplayer'
 import game from '@/game';
@@ -467,10 +467,15 @@ export function GameOverDialog({
     onClose();
   };
 
-  const { nickname } = useGameMember();
+  const { nickname, sessionUnavailable } = useGameMember();
 
   const handlePlayAgain = async () => {
     if (!savedCredentials) return;
+    // Rejoining as a guest would drop a signed-in player's member link.
+    if (sessionUnavailable) {
+      setRematchError(SESSION_UNAVAILABLE_COPY);
+      return;
+    }
     setIsRematching(true);
     setRematchError(null);
     try {
