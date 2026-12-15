@@ -211,7 +211,7 @@ export class PersistentMaster extends Master {
     reportPersistenceFailure('stale-state-rejected', { matchID });
     const reload = this.authoritativeSync(matchID).then((sync) => ({ sync }), () => undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const deadline = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, Math.max(waitMs, 0)); });
+    const deadline = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), Math.max(waitMs, 0)); });
     const landed = await Promise.race([reload, deadline]).finally(() => clearTimeout(timer));
     if (!landed) {
       // The store deduplicates concurrent reloads, so the resync joins this one.
