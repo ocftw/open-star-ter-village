@@ -67,7 +67,7 @@ test('after game over, players and observers see 遊戲結束 and can reopen the
     const mobilePage = await mobileObserver.newPage();
     await mobilePage.goto(`/game/${matchID}`);
     await expect(mobilePage.getByTestId('observer-mode-banner')).toBeVisible({ timeout: 15_000 });
-    await expect(mobilePage.getByTestId('mobile-sheet').getByTestId('game-over-note')).toBeVisible();
+    await expect(mobilePage.getByTestId('mobile-scroll').getByTestId('game-over-note')).toBeVisible();
     await reopenResultsFromNote(mobilePage, 'gameover-note-observer-mobile.png');
 
     const observerPage = await observer.newPage();

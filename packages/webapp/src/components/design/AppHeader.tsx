@@ -31,9 +31,19 @@ export default function AppHeader({
         ...(sticky && { position: 'sticky' as const, top: 0, zIndex: 10 }),
       }}
     >
-      <Link href="/" aria-label="回首頁 Home" style={{ flexShrink: 0 }}>
-        {/* Compact bars keep only the star tile so player chips get the width. */}
-        <Logo size={compact ? 'sm' : 'md'} iconOnly={compact} />
+      <Link
+        href="/"
+        aria-label="回首頁 Home"
+        style={{
+          flexShrink: 0,
+          // Compact wordmark is visually ~150×27; keep the sm Logo but
+          // grow the hit target to the 44px minimum.
+          ...(compact
+            ? { display: 'inline-flex', alignItems: 'center', minHeight: 44, minWidth: 44 }
+            : {}),
+        }}
+      >
+        <Logo size={compact ? 'sm' : 'md'} />
       </Link>
       <div
         style={{
