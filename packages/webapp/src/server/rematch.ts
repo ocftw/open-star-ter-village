@@ -460,6 +460,11 @@ export function createRematchRules(
       router.post('/games/:name/:id/recoverSeat', (ctx) =>
         serialize(() => recoverJoin(ctx, ctx.params.name, ctx.params.id)));
       router.post('/games/:name/:id/join', (ctx, next) => serialize(async () => {
+        // A tab still running the previous client sends its "Recover seat"
+        // replay here with this header. Handled as an ordinary join it could
+        // take an open seat, so it gets the recovery-only handler (same
+        // response shapes the old server gave it), before either join path.
+        if (ctx.get('X-OSV-Seat-Recovery') === '1') return recoverJoin(ctx, ctx.params.name, ctx.params.id);
         const metadata = await fetchMetadata(ctx.params.id);
         if (!metadata) return next();
         if (metadata.gameName !== ctx.params.name) return ctx.throw(404, 'Match not found');

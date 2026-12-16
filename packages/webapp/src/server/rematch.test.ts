@@ -282,6 +282,36 @@ describe('seat recovery through the running server never takes a new seat', () =
     expect(await seatsOf(nextMatchID)).toEqual({ 0: 'Carol' });
   });
 
+  it('a legacy client\'s recovery header on /join is recovery only: no link allocates nothing, a proved join replays', async () => {
+    await boot();
+    const legacyJoin = async (matchID: string, body: Record<string, unknown>, sub: string) => {
+      const response = await fetch(`${url}/games/${GAME}/${matchID}/join`, {
+        method: 'POST',
+        headers: { ...(await bearer(sub)).headers, 'Content-Type': 'application/json', 'X-OSV-Seat-Recovery': '1' },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: await response.json().catch(() => undefined) };
+    };
+    // Hostless member room with open seats: an ordinary member join would be seated here.
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+    const host = await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' }, await bearer('member-1'));
+    await lobby.joinMatch(GAME, matchID, { playerID: '2', playerName: 'Carol' });
+    await lobby.leaveMatch(GAME, matchID, { playerID: '0', credentials: host.playerCredentials });
+    await expect(legacyJoin(matchID, {
+      playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000b5',
+    }, 'member-2')).resolves.toEqual({ status: 404, body: expect.objectContaining({ code: 'NO_JOIN_TO_RECOVER' }) });
+    expect(await seatsOf(matchID)).toEqual({ 2: 'Carol' });
+    expect((seatSql.rows.get(matchID) ?? []).filter((row) => row.user_id === 'member-2')).toEqual([]);
+
+    // A committed join the link proves still replays for the old tab.
+    const { matchID: other } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+    await lobby.joinMatch(GAME, other, { playerID: '0', playerName: 'Alice' }, await bearer('member-1'));
+    const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000b6' };
+    const seat = await lobby.joinMatch(GAME, other, body, await bearer('member-2'));
+    await expect(legacyJoin(other, body, 'member-2')).resolves.toEqual({ status: 200, body: seat });
+    expect(await seatsOf(other)).toEqual({ 0: 'Alice', 1: 'Bob' });
+  });
+
   it('a server without the route answers 404 with no code, which the browser must not read as "no join"', async () => {
     await boot();
     const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
