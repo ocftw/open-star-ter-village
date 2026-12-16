@@ -245,14 +245,37 @@ describe('seat recovery through the running server never takes a new seat', () =
     expect((seatSql.rows.get(matchID) ?? []).filter((row) => row.user_id === 'member-2')).toEqual([]);
   });
 
-  it('refuses a memory-only room with an open seat, allocating nothing', async () => {
+  it('cannot verify a join in a memory-only room (no seat links), allocating nothing', async () => {
     await boot();
     const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 });
     await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' });
     await expect(recoverSeat(matchID, {
       playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000b3',
-    }, await bearer('member-2'))).resolves.toEqual({ status: 404, body: expect.objectContaining({ code: 'NO_JOIN_TO_RECOVER' }) });
+    }, await bearer('member-2'))).resolves.toEqual({ status: 409, body: expect.objectContaining({ code: 'CANNOT_VERIFY_JOIN' }) });
     expect(await seatsOf(matchID)).toEqual({ 0: 'Alice' });
+  });
+
+  /**
+   * Review round 5 (P2): a guest-hosted rematch keeps no seat links, so a
+   * member's committed join leaves nothing for recovery to find. Answering
+   * the definitive "no join" let Play Again join afresh and seat Carol twice.
+   */
+  it('a lost member join in a guest-hosted rematch is "cannot verify", never "no join"', async () => {
+    await boot();
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 });
+    const seats: Record<string, string> = {};
+    for (const [seat, name] of [['0', 'Alice'], ['1', 'Bob'], ['2', 'Carol']]) {
+      seats[seat] = (await lobby.joinMatch(GAME, matchID, { playerID: seat, playerName: name })).playerCredentials;
+    }
+    const { nextMatchID } = await playAgain(matchID, '2', seats['2']);
+    const body = { playerID: '2', playerName: 'Carol', joinRequestID: '00000000-0000-4000-8000-0000000000b7' };
+    // Carol's member join commits at seat 2, but its response is lost.
+    expect((await lobby.joinMatch(GAME, nextMatchID, body, await bearer('member-3'))).playerID).toBe('2');
+    expect(seatSql.rows.get(nextMatchID) ?? []).toEqual([]);
+
+    await expect(recoverSeat(nextMatchID, body, await bearer('member-3')))
+      .resolves.toEqual({ status: 409, body: expect.objectContaining({ code: 'CANNOT_VERIFY_JOIN' }) });
+    expect(await seatsOf(nextMatchID)).toEqual({ 2: 'Carol' });
   });
 
   it('returns the member seat a committed join proved', async () => {

@@ -110,6 +110,7 @@ describe('join authentication', () => {
   it.each([
     ['no join (404 NO_JOIN_TO_RECOVER)', 404, { code: 'NO_JOIN_TO_RECOVER' }, 'no-join', 0],
     ['a refusal (409 MEMBER_SEATED)', 409, { code: 'MEMBER_SEATED' }, 'refused', 2],
+    ['an unverifiable room (409 CANNOT_VERIFY_JOIN)', 409, { code: 'CANNOT_VERIFY_JOIN' }, 'unverifiable', 2],
     ['a game server without the route (bare 404)', 404, 'Not Found', 'unavailable', 2],
     ['a server error', 503, 'Service Unavailable', 'failed', 2],
   ])('on %s it fails as %s and keeps the request only if recoverable', async (_label, status, body, reason, kept) => {

@@ -187,10 +187,12 @@ export async function joinRoom(
  * Why a seat recovery failed. Only `no-join` is definitive (the server found
  * no committed join of this member to recover), so only it drops the pending
  * request. `refused` (this account holds a seat the request does not match),
+ * `unverifiable` (the room keeps no seat links, e.g. guest-hosted, so the
+ * join may have committed unseen: never join afresh after it),
  * `unavailable` (the game server has no recovery route yet, e.g. an old one
  * during a deploy) and `failed` (network, 401, 5xx) keep it for a retry.
  */
-export type SeatRecoveryFailure = 'no-join' | 'refused' | 'unavailable' | 'failed';
+export type SeatRecoveryFailure = 'no-join' | 'refused' | 'unverifiable' | 'unavailable' | 'failed';
 
 export class SeatRecoveryError extends Error {
   constructor(readonly reason: SeatRecoveryFailure, message: string) {
@@ -202,6 +204,7 @@ export class SeatRecoveryError extends Error {
 /** Refusal codes of the game server's recoverSeat route (server/rematch.ts SeatRecoveryCode). */
 const NO_JOIN_TO_RECOVER = 'NO_JOIN_TO_RECOVER';
 const MEMBER_SEATED = 'MEMBER_SEATED';
+const CANNOT_VERIFY_JOIN = 'CANNOT_VERIFY_JOIN';
 
 /**
  * "Recover seat": ask the game server for the seat this browser's pending
@@ -242,6 +245,10 @@ export async function recoverSeat(matchID: string, seatID: string): Promise<Matc
   }
   if (response.status === 409 && body?.code === MEMBER_SEATED) {
     throw new SeatRecoveryError('refused', '這個帳號已有其他座位 · This account already holds another seat.');
+  }
+  if (response.status === 409 && body?.code === CANNOT_VERIFY_JOIN) {
+    throw new SeatRecoveryError('unverifiable',
+      '這個房間無法確認你剛才是否已入座，請重新整理並查看座位列表，確認沒有你的名字再入座 · This room cannot confirm whether your join went through. Refresh and check the seat list before joining again.');
   }
   if (response.status === 404 || response.status === 405) {
     throw new SeatRecoveryError('unavailable', '伺服器正在更新，請稍後再試 · The game server is updating. Try again in a minute.');

@@ -103,6 +103,25 @@ describe('再玩一次 after a lost join response (member)', () => {
     expect(sessionStorage.getItem(REQUEST_KEY)).toBe(REQUEST_ID);
   });
 
+  /**
+   * Review round 5 (P2): in a guest-hosted rematch (no seat links) the join
+   * that lost its response may hold seat 2 already. Joining afresh would seat
+   * Carol a second time, so Play Again stops and tells her to check.
+   */
+  it('takes no new seat when the room cannot verify the lost join', async () => {
+    fetchMock.mockResolvedValue(reply(409, { code: 'CANNOT_VERIFY_JOIN' }));
+    mockLobby.getMatch.mockResolvedValue({ players: [{ id: 0 }, { id: 1 }, { id: 2, name: 'Carol' }] });
+    mockLobby.joinMatch.mockResolvedValue({ playerID: '1', playerCredentials: 'second-seat' });
+    const { findByRole } = clickPlayAgain();
+
+    expect((await findByRole('alert')).textContent).toMatch(/check the seat list/);
+    expect(fetchMock).toHaveBeenCalledWith(recoverURL, expect.objectContaining({ method: 'POST' }));
+    expect(mockLobby.joinMatch).not.toHaveBeenCalled();
+    expect(pushMock).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(REQUEST_KEY)).toBe(REQUEST_ID);
+    expect(localStorage.getItem('open-star-ter-village.match-credentials.room-2')).toBeNull();
+  });
+
   it('joins afresh only after the server proves no join committed', async () => {
     fetchMock.mockResolvedValue(reply(404, { code: 'NO_JOIN_TO_RECOVER' }));
     mockLobby.joinMatch.mockResolvedValue({ playerID: '2', playerCredentials: 'fresh-secret' });

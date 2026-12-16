@@ -30,7 +30,7 @@ export const DEFAULT_HOST_GRACE_MS = 2 * 60 * 1000;
 // boardgame.io spreads lobby metadata into public responses. Symbols keep
 // server-only fields out of that JSON, including join-time member identities.
 /** JSON `code` of a seat recovery refusal; the browser (lobby/actions.ts) matches these. */
-export type SeatRecoveryCode = 'NO_JOIN_TO_RECOVER' | 'MEMBER_SEATED';
+export type SeatRecoveryCode = 'NO_JOIN_TO_RECOVER' | 'MEMBER_SEATED' | 'CANNOT_VERIFY_JOIN';
 export const REMATCH = Symbol('rematch');
 export const REMATCH_DECLINED = Symbol('rematch declined');
 export const REMATCH_HOST_CHANGE = Symbol('rematch host change');
@@ -418,8 +418,15 @@ export function createRematchRules(
     if (!metadata || metadata.gameName !== gameName) return noJoin();
     const member = currentHostUserId();
     if (!member) return ctx.throw(401, '無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.');
-    // Only member-hosted rooms write links; nothing else can prove a join.
-    if (!store || !db.hostUserId?.(matchID)) return noJoin();
+    // Only member-hosted rooms write links. Elsewhere (a guest-hosted or
+    // memory-only room) a member's join may have committed without one, so
+    // the absence of a link proves nothing: answer "cannot verify", never the
+    // definitive no-join, which would let the browser join afresh and seat
+    // this member a second time.
+    if (!store || !db.hostUserId?.(matchID)) {
+      return refuse(409, 'CANNOT_VERIFY_JOIN',
+        '這個房間無法確認你剛才是否已入座，請重新整理並查看座位列表 · This room cannot confirm whether your join went through. Refresh and check the seat list.');
+    }
     const body = await readJson(ctx.req);
     const playerName = typeof body.playerName === 'string' ? body.playerName : '';
     const joinRequest = hashJoinRequest(body.joinRequestID);
