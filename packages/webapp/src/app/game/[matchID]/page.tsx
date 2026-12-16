@@ -197,9 +197,12 @@ export default function GameRoomPage() {
   // is recovery only (its own route): the server answers only with this
   // member's own seat credential (matched against the seat's current one) and
   // never takes a new seat. Only a definitive "no join" drops the request.
-  const replaySeatID = !credentials && nickname && match
-    ? match.players.map((player) => String(player.id)).find((id) => id !== '0' && hasPendingJoin(matchID, id))
-    : undefined;
+  // Every pending request is offered, not just the first: a seat 1 attempt
+  // may have failed uncommitted (its recovery is refused, and the request is
+  // kept) while a later seat 2 attempt committed and is the one to recover.
+  const replaySeatIDs = !credentials && nickname && match
+    ? match.players.map((player) => String(player.id)).filter((id) => id !== '0' && hasPendingJoin(matchID, id))
+    : [];
 
   // Poll for the whole room lifetime (not just the waiting room): mid-game it
   // detects leave-termination, and after game over it detects the TTL purge so
@@ -299,21 +302,27 @@ export default function GameRoomPage() {
     }
   };
 
-  const seatRecovery = replaySeatID !== undefined && (
+  const replaySeats = replaySeatIDs.map((id) => `Seat ${id}`).join(', ');
+  const seatRecovery = replaySeatIDs.length > 0 && (
     <Note tone="warning">
       <span data-testid="seat-replay-note">
-        剛才入座 Seat {replaySeatID} 的回應沒有收到，座位可能已經是你的。
-        The reply to your Seat {replaySeatID} join was lost; the seat may already be yours.
-      </span>{' '}
-      <StickerButton
-        variant="ghost"
-        size="sm"
-        data-testid="seat-replay"
-        disabled={isMutating}
-        onClick={() => void handleRecoverSeat(replaySeatID)}
-      >
-        取回座位 · Recover seat {replaySeatID}
-      </StickerButton>
+        剛才入座 {replaySeats} 的回應沒有收到，座位可能已經是你的。
+        The reply to your {replaySeats} join was lost; the seat may already be yours.
+      </span>
+      {replaySeatIDs.map((seatID) => (
+        <React.Fragment key={seatID}>
+          {' '}
+          <StickerButton
+            variant="ghost"
+            size="sm"
+            data-testid="seat-replay"
+            disabled={isMutating}
+            onClick={() => void handleRecoverSeat(seatID)}
+          >
+            取回座位 · Recover seat {seatID}
+          </StickerButton>
+        </React.Fragment>
+      ))}
     </Note>
   );
 

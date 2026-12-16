@@ -3,7 +3,7 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { LobbyClientError } from 'boardgame.io/client';
 import GameRoomPage from './page';
-import type { LobbyMatch } from '@/app/lobby/actions';
+import { SeatRecoveryError, type LobbyMatch } from '@/app/lobby/actions';
 import { loadCredentials, saveCredentials } from '@/lib/matchCredentials';
 import { GameMemberProvider } from '@/components/members/GameMemberContext';
 
@@ -335,6 +335,30 @@ describe('replaying a signed-in seat join whose response was lost', () => {
     await waitFor(() => expect(view.queryByTestId('seat-replay')).toBeNull());
     expect(view.getByRole('alert').textContent).toContain('That seat was taken just now');
     expect(view.getByTestId('final-board')).toBeTruthy();
+  });
+
+  it('recovers a later pending seat after the first one is refused', async () => {
+    // Seat 1 attempt failed without committing; the seat 2 attempt committed
+    // but its response was lost. Both requests are still pending.
+    sessionStorage.setItem(pendingKey, '00000000-0000-4000-8000-000000000006');
+    sessionStorage.setItem('open-star-ter-village.join-request.room-1.2', '00000000-0000-4000-8000-000000000007');
+    mockGetMatch.mockResolvedValue({ ...room(false), players: [{ id: 0, name: 'Alice' }, { id: 1 }, { id: 2, name: 'Dana' }] });
+    // Like the real recoverSeat: a 409 refusal keeps the request (and its proof).
+    mockRecoverSeat.mockImplementation(async (_matchID: string, seatID: string) => {
+      if (seatID === '1') throw new SeatRecoveryError('refused', 'This account already holds another seat.');
+      return { matchID: 'room-1', playerID: '2', credential: 'dana-secret', playerName: 'Dana' };
+    });
+    const view = render(asMember());
+    await waitFor(() => expect(view.getAllByTestId('seat-replay')).toHaveLength(2));
+    expect(view.getByTestId('seat-replay-note').textContent).toContain('Seat 1, Seat 2');
+
+    fireEvent.click(view.getByText(/Recover seat 1/));
+    await waitFor(() => expect(view.getByText(/already holds another seat/)).toBeTruthy());
+    // The refusal for seat 1 does not hide the seat 2 offer.
+    fireEvent.click(view.getByText(/Recover seat 2/));
+    await waitFor(() => expect(view.getByText(/你的座位是 Seat 2/)).toBeTruthy());
+    expect(mockRecoverSeat.mock.calls).toEqual([['room-1', '1'], ['room-1', '2']]);
+    expect(loadCredentials('room-1')).toMatchObject({ playerID: '2', credential: 'dana-secret' });
   });
 
   it('offers nothing without a pending request, or to a guest', async () => {
