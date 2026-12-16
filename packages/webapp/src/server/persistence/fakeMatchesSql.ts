@@ -21,6 +21,8 @@ export class FakeMatchesSql implements MatchesSql {
   writeDelayMs = 0;
   /** When set, every write transaction waits for it: a hanging pool or sleeping database. */
   writeGate?: Promise<void>;
+  /** When set, every restore lookup (`findRestorable`) waits for it: a database still waking. */
+  readGate?: Promise<void>;
   now = () => Date.now();
 
   /** Fail the next `n` write transactions with a connection-style error. */
@@ -79,6 +81,7 @@ export class FakeMatchesSql implements MatchesSql {
   }
 
   async findRestorable(matchID: string, hours: number): Promise<MatchRow | undefined> {
+    if (this.readGate) await this.readGate;
     this.maybeFailReads();
     if (this.readFailures > 0) {
       this.readFailures -= 1;

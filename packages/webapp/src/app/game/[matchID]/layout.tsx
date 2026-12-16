@@ -9,14 +9,25 @@ export default async function GameLayout({ children, params }: {
   children: ReactNode;
   params: { matchID: string };
 }) {
-  const member = await currentMember().catch(() => undefined);
+  // A failed session lookup (the member database is waking) is not "signed
+  // out": treating it as a guest would let a signed-in visitor take a seat
+  // with no member link. The page holds seat-taking until a reload succeeds.
+  let sessionUnavailable = false;
+  const member = await currentMember().catch(() => {
+    sessionUnavailable = true;
+    return undefined;
+  });
   if (member && !member.nickname) {
     redirect(memberEntry('/onboarding', memberCallback(`/game/${params.matchID}`)));
   }
   const { providers, showTestLogin } = memberSignInOptions();
   const nickname = member?.nickname ?? undefined;
   return (
-    <GameMemberProvider value={{ available: Boolean(nickname) || providers.length > 0 || showTestLogin, nickname }}>
+    <GameMemberProvider value={{
+      available: !sessionUnavailable && (Boolean(nickname) || providers.length > 0 || showTestLogin),
+      nickname,
+      sessionUnavailable,
+    }}>
       {children}
     </GameMemberProvider>
   );

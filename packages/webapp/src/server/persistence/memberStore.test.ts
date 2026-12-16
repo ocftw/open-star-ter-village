@@ -467,6 +467,9 @@ describe('MemberPostgresStore: slow or sleeping database on the move path', () =
     expect(store.status()).toBe('on');
     const open = gate(sql);
     const [late] = await inMove(() => store.setState('m1', makeState(1)));
+    // The write starts a tick after the move's deadline timer, so give the
+    // clock a moment to pass the deadline from the write's own start.
+    await new Promise((resolve) => setTimeout(resolve, 5));
     expect(store.status()).toBe('degraded');
     open();
     await late;

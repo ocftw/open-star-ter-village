@@ -381,7 +381,10 @@ member-hosted matches (`src/server/persistence/`):
   the table); if a write still pending then is later rejected as stale, every
   client of the match is resynced to the state in PostgreSQL (retried with
   backoff and on the match's next move until it succeeds; seats with open
-  sockets stay connected). Updates queued behind a failed write get their
+  sockets stay connected). While that resync waits for a waking database, a
+  move of the match is refused at most 300 ms after it arrives (moves queued
+  together share that window) instead of queueing behind
+  the reload. Updates queued behind a failed write get their
   own attempt; an unchanged failed snapshot waits for the next update. Lobby
   routes (join, leave, update player, play again) always wait for the write.
 - If a member match's final state still fails after the end-game write and
@@ -391,7 +394,14 @@ member-hosted matches (`src/server/persistence/`):
 - `/health` reports `persistence`: `on`, `off`, or `degraded` (database
   unreachable or writes failing while play continues from memory).
 - SIGTERM finishes queued moves and in-flight and pending writes, then exits;
-  `scripts/start-production.sh` forwards signals to both processes.
+  `scripts/start-production.sh` forwards signals to both processes. The
+  shutdown deadline is 4 s, so if a deploy stops the server while the
+  database sleeps (a connect can take up to 30 s), moves not yet written are
+  lost; the server logs "Shutdown finished with unsaved match state".
+- The Next.js member pool waits at most 3 s for a connection. While the
+  database wakes, member pages show their unavailable notice and work again
+  on the next request; the connect started meanwhile finishes in the
+  background.
 - When a signed-in member with a nickname creates a room, the lobby requests a
   five-minute token from `/api/game-token` and sends it in `Authorization: Bearer`.
   The game server verifies it before storing the match. If the browser cannot
@@ -432,7 +442,25 @@ and timestamp. The database keeps the provider's contact email in
 A verified member joining a stored match gets a `match_seats` row. The join
 writes the game seat and account link in one transaction. On the game page, a
 guest can sign in and link the seat using its existing browser credential.
-Guest-hosted matches stay in memory. The game page reads host storage status
+Guest-hosted matches stay in memory. If a member's join response is lost, the
+browser replays the same join request. The server returns the seat credential
+only when the link row belongs to that member, records that join request, and
+holds the hash of the seat's current credential (`0004`; the credential itself
+is never stored there). The replay therefore also works after a game-server
+restart. A link made before `0004` is refused with 409; the player can recover
+it from the game page with the saved browser credential (seat link).
+The game page's "Recover seat" button (also shown once the game has started)
+and a retried "Play Again" send the pending request to
+`POST /games/:name/:id/recoverSeat`. That route only ever returns the seat the
+member's link proves, which can differ from the seat the request asked for (a
+rematch seats the next joiner in the host seat after a host decline). It never
+takes a new seat, because the lost request may never have committed (a network
+error or a 503). With no link it answers 404 `{"code":"NO_JOIN_TO_RECOVER"}`,
+the only answer that makes the browser drop the request; a link that does not
+match answers 409 `{"code":"MEMBER_SEATED"}`. A game server without the route
+(during a deploy) answers a bare 404, which the browser treats as "recovery
+unavailable" and keeps the request.
+The game page reads host storage status
 from the game server and warns when a signed-in player has created a
 memory-only room.
 

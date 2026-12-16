@@ -6,7 +6,7 @@ import { useParams, useRouter } from 'next/navigation';
 import { Alert, Snackbar } from '@mui/material';
 import GameView from '@/components/GameView';
 import MemberSeatPanel from '@/components/members/MemberSeatPanel';
-import { useGameMember } from '@/components/members/GameMemberContext';
+import { SESSION_UNAVAILABLE_COPY, useGameMember } from '@/components/members/GameMemberContext';
 import { Modal, StickerButton } from '@/components/design';
 import LobbyNav from '@/components/lobby/LobbyNav';
 import Note from '@/components/lobby/Note';
@@ -22,9 +22,11 @@ import {
   getLobbyErrorMessage,
   getMatch,
   hasHostStarted,
+  hasPendingJoin,
   hasPlayerName,
   isMatchNotFoundError,
   joinRoom,
+  recoverSeat,
   leaveRoom,
   startRoom,
   type LobbyMatch,
@@ -65,7 +67,7 @@ export default function GameRoomPage() {
   const params = useParams<{ matchID: string }>();
   const router = useRouter();
   const matchID = Array.isArray(params.matchID) ? params.matchID[0] : params.matchID;
-  const { nickname } = useGameMember();
+  const { nickname, sessionUnavailable } = useGameMember();
   const hasLoaded = React.useRef(false);
   const [match, setMatch] = React.useState<LobbyMatch | null>(null);
   const [credentials, setCredentials] = React.useState<MatchCredentials | null>(null);
@@ -189,6 +191,18 @@ export default function GameRoomPage() {
   const hostSeated = Boolean(match?.players.some((player) => player.id === 0 && hasPlayerName(player)));
   const hasOpenSeat = Boolean(match?.players.some((player) => player.id !== 0 && !hasPlayerName(player)));
   const canPickSeat = !credentials && !hasStarted && hostSeated && hasOpenSeat;
+  // A signed-in observer whose seat join committed but whose response was lost
+  // sees that seat as taken on the next poll. The browser kept the request, so
+  // offer to replay it even for an occupied seat or a started game. The replay
+  // is recovery only (its own route): the server answers only with this
+  // member's own seat credential (matched against the seat's current one) and
+  // never takes a new seat. Only a definitive "no join" drops the request.
+  // Every pending request is offered, not just the first: a seat 1 attempt
+  // may have failed uncommitted (its recovery is refused, and the request is
+  // kept) while a later seat 2 attempt committed and is the one to recover.
+  const replaySeatIDs = !credentials && nickname && match
+    ? match.players.map((player) => String(player.id)).filter((id) => id !== '0' && hasPendingJoin(matchID, id))
+    : [];
 
   // Poll for the whole room lifetime (not just the waiting room): mid-game it
   // detects leave-termination, and after game over it detects the TTL purge so
@@ -233,6 +247,10 @@ export default function GameRoomPage() {
   };
 
   const handleSit = async (seatID: string) => {
+    if (sessionUnavailable) {
+      showSnackbar(SESSION_UNAVAILABLE_COPY, 'error');
+      return;
+    }
     if (!isValidPlayerName(seatName)) {
       showSnackbar('Enter a player name between 1 and 20 characters before sitting down.', 'error');
       return;
@@ -245,9 +263,9 @@ export default function GameRoomPage() {
       // The room may have changed since the last poll; the join endpoint does
       // not check that the host is seated or the game has not started.
       const latest = await getMatch(matchID);
-      const seatStillOpen = latest.players.some((player) => String(player.id) === seatID && !hasPlayerName(player));
-      const hostStillSeated = latest.players.some((player) => player.id === 0 && hasPlayerName(player));
-      if (hasHostStarted(latest) || !hostStillSeated || !seatStillOpen) {
+      const seatStillOpen = latest?.players.some((player) => String(player.id) === seatID && !hasPlayerName(player));
+      const hostStillSeated = latest?.players.some((player) => player.id === 0 && hasPlayerName(player));
+      if (latest && (hasHostStarted(latest) || !hostStillSeated || !seatStillOpen)) {
         showSnackbar('That seat is no longer open.', 'error');
         return;
       }
@@ -263,6 +281,60 @@ export default function GameRoomPage() {
       setSittingSeatID(null);
     }
   };
+
+  /**
+   * Replays the pending join as recovery only. The room checks in handleSit
+   * would refuse it (its seat is taken, most likely by this very join, and
+   * the game may have started since); the server returns only the seat a
+   * committed join proved and never takes a new one.
+   */
+  const handleRecoverSeat = async (seatID: string) => {
+    setSittingSeatID(seatID);
+    try {
+      const joined = await recoverSeat(matchID, seatID);
+      saveCredentials(joined);
+      setCredentials(joined);
+    } catch (error) {
+      showSnackbar(getLobbyErrorMessage(error, 'Unable to recover that seat.'), 'error');
+    } finally {
+      await pollMatch();
+      setSittingSeatID(null);
+    }
+  };
+
+  const replaySeats = replaySeatIDs.map((id) => `Seat ${id}`).join(', ');
+  const seatRecovery = replaySeatIDs.length > 0 && (
+    <Note tone="warning">
+      <span data-testid="seat-replay-note">
+        剛才入座 {replaySeats} 的回應沒有收到，座位可能已經是你的。
+        The reply to your {replaySeats} join was lost; the seat may already be yours.
+      </span>
+      {replaySeatIDs.map((seatID) => (
+        <React.Fragment key={seatID}>
+          {' '}
+          <StickerButton
+            variant="ghost"
+            size="sm"
+            data-testid="seat-replay"
+            disabled={isMutating}
+            onClick={() => void handleRecoverSeat(seatID)}
+          >
+            取回座位 · Recover seat {seatID}
+          </StickerButton>
+        </React.Fragment>
+      ))}
+    </Note>
+  );
+
+  // router.refresh() re-runs the layout's session lookup.
+  const sessionNotice = sessionUnavailable && (
+    <Note tone="error">
+      <span data-testid="game-session-unavailable">{SESSION_UNAVAILABLE_COPY}</span>{' '}
+      <StickerButton variant="ghost" size="sm" data-testid="game-session-retry" onClick={() => router.refresh()}>
+        重新檢查 · Check again
+      </StickerButton>
+    </Note>
+  );
 
   const handleRefreshNow = async () => {
     setIsRefreshing(true);
@@ -327,20 +399,39 @@ export default function GameRoomPage() {
     );
   }
 
+  // Both the waiting room and the board report through it (e.g. a refused seat recovery).
+  const snackbarNotice = (
+    <Snackbar
+      open={snackbar.open}
+      autoHideDuration={5000}
+      onClose={closeSnackbar}
+    >
+      <Alert severity={snackbar.severity} onClose={closeSnackbar}>
+        {snackbar.message}
+      </Alert>
+    </Snackbar>
+  );
   const memberPanel = credentials && (
     <MemberSeatPanel key={`${matchID}:${credentials.playerID}:${credentials.credential}`} seat={credentials} />
   );
   if (match && shouldShowBoard) {
     return (
       <>
-        <div className="game-member-panel">{memberPanel}</div>
+        {/* The host may start the game before a lost seat join is recovered. */}
+        <div className="game-member-panel">{memberPanel}{sessionNotice}{seatRecovery}</div>
         <GameView
+          // A seat recovered on the spectator board must mount a new client.
+          // boardgame.io's updatePlayerID re-renders the spectator snapshot
+          // (hands stripped by playerView) as the new seat before that seat's
+          // own sync arrives, and the hand panel crashes on it.
+          boardKey={credentials ? `seat:${credentials.playerID}:${credentials.credential}` : 'spectator'}
           isLocal={false}
           matchID={matchID}
           playerID={credentials?.playerID}
           credentials={credentials?.credential}
           numPlayers={match.players.length}
         />
+        {snackbarNotice}
       </>
     );
   }
@@ -433,6 +524,8 @@ export default function GameRoomPage() {
                   join from the lobby to claim one.
                 </Note>
               )}
+              {sessionNotice}
+              {seatRecovery}
               {canPickSeat && (
                 <Field
                   label="玩家名稱 · Player name"
@@ -462,7 +555,7 @@ export default function GameRoomPage() {
                   isHost={player.id === 0 && hasPlayerName(player)}
                   isYou={credentials?.playerID === String(player.id)}
                   onSit={canPickSeat && player.id !== 0 ? () => void handleSit(String(player.id)) : undefined}
-                  sitDisabled={isMutating || !isValidPlayerName(seatName)}
+                  sitDisabled={isMutating || sessionUnavailable || !isValidPlayerName(seatName)}
                 />
               ))}
             </div>
@@ -525,15 +618,7 @@ export default function GameRoomPage() {
         </div>
       </div>
 
-      <Snackbar
-        open={snackbar.open}
-        autoHideDuration={5000}
-        onClose={closeSnackbar}
-      >
-        <Alert severity={snackbar.severity} onClose={closeSnackbar}>
-          {snackbar.message}
-        </Alert>
-      </Snackbar>
+      {snackbarNotice}
     </main>
   );
 }

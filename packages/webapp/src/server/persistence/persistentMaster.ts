@@ -32,8 +32,11 @@ type UpdateArgs = Parameters<Master['onUpdate']>;
  */
 const lateWrites = new WeakSet<Promise<void>>();
 
-/** Timed retries of a failed resync; afterwards only the match's next update retries. */
-export const RESYNC_RETRY = { firstMs: 250, maxMs: 30_000, timedTries: 10 };
+/**
+ * Timed retries of a failed resync; afterwards only the match's next update
+ * retries. `moveWaitMs` bounds how long a move waits for a pending resync.
+ */
+export const RESYNC_RETRY = { firstMs: 250, maxMs: 30_000, timedTries: 10, moveWaitMs: 300 };
 
 interface PendingResync {
   /** Any master of the match: `sendAll` publishes to the match channel, not one socket. */
@@ -46,9 +49,26 @@ interface PendingResync {
 /** Matches whose clients may still hold a state PostgreSQL rejected. */
 const pendingResyncs = new Map<string, PendingResync>();
 
+/** Test seam: whether a match still waits for a resync. */
+export const hasPendingResync = (matchID: string) => pendingResyncs.has(matchID);
+
+/** The match left memory for good (every player left): nothing is left to resync. */
+function forgetResync(matchID: string): void {
+  const pending = pendingResyncs.get(matchID);
+  if (!pending) return;
+  clearTimeout(pending.timer);
+  pendingResyncs.delete(matchID);
+}
+
 export class PersistentMaster extends Master {
   private readonly outbox: { held: Broadcast[] | null };
   private readonly downstream: MasterTransport;
+  /**
+   * When the move reached the server. The transport queues a match's moves
+   * one at a time, so the resync wait is measured from arrival, not from
+   * dispatch: moves queued behind a refused one must not each wait again.
+   */
+  arrivedAt?: number;
 
   constructor(game: MasterArgs[0], storage: Storage, transport: MasterTransport, auth?: Auth) {
     const outbox: { held: Broadcast[] | null } = { held: null };
@@ -62,8 +82,16 @@ export class PersistentMaster extends Master {
 
   async onUpdate(...args: UpdateArgs): Promise<Awaited<ReturnType<Master['onUpdate']>>> {
     const [credAction, , matchID, playerID] = args;
-    // Their clients are on a rejected state, so this move would fail on its state ID.
-    if (pendingResyncs.has(matchID)) await this.resync(matchID);
+    // Their clients are on a rejected state, so this move would fail on its
+    // state ID. The match was evicted, so the move itself (Master's fetch)
+    // would also wait for the reload, and a database waking from sleep can
+    // hold that for up to 30 s with every later move of the match queued
+    // behind it. Give the resync a short window; past it the move is refused
+    // at once and the resync carries on in the background (deduplicated, and
+    // retried with backoff), sending the stored state when it lands.
+    if (pendingResyncs.has(matchID) && !(await this.resyncWithin(matchID, this.windowMs()))) {
+      return { error: 'match resync pending' };
+    }
     const held: Broadcast[] = [];
     this.outbox.held = held;
     const writes: MoveWriteScope = { late: [] };
@@ -73,7 +101,7 @@ export class PersistentMaster extends Master {
     } catch (error) {
       this.outbox.held = null;
       if (!(error instanceof StaleStateError)) throw error;
-      await this.rejectStale(matchID, playerID, credAction?.payload?.type);
+      await this.rejectStale(matchID, playerID, credAction?.payload?.type, this.windowMs());
       return { error: 'stale state rejected' };
     }
     this.outbox.held = null;
@@ -81,6 +109,11 @@ export class PersistentMaster extends Master {
     for (const payload of held) this.downstream.sendAll(payload);
     for (const write of writes.late) this.reconcileLateStale(matchID, write);
     return result;
+  }
+
+  /** What is left of this move's wait window, counted from its arrival. */
+  private windowMs(): number {
+    return (this.arrivedAt ?? Date.now()) + RESYNC_RETRY.moveWaitMs - Date.now();
   }
 
   private reconcileLateStale(matchID: string, write: Promise<void>): void {
@@ -95,6 +128,24 @@ export class PersistentMaster extends Master {
       pendingResyncs.set(matchID, pending);
       void this.resync(matchID);
     });
+  }
+
+  /** Start or join the pending resync; true once it has landed within `ms`. */
+  private async resyncWithin(matchID: string, ms: number): Promise<boolean> {
+    if (ms <= 0) {
+      // Past the move's window already: still (re)start the reload, never wait on it.
+      void this.resync(matchID).catch(() => undefined);
+      return !pendingResyncs.has(matchID);
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<void>((resolve) => { timer = setTimeout(resolve, ms); });
+    try {
+      // resync() handles its own failures; never let one reach the move.
+      await Promise.race([this.resync(matchID).catch(() => undefined), deadline]);
+    } finally {
+      clearTimeout(timer);
+    }
+    return !pendingResyncs.has(matchID);
   }
 
   /**
@@ -114,6 +165,7 @@ export class PersistentMaster extends Master {
         if (sync) this.downstream.sendAll(sync);
       } catch (error) {
         reportPersistenceFailure('stale-state-rejected', { matchID, error, sentry: pending.tries === 0 });
+        if (pendingResyncs.get(matchID) !== pending) return; // forgotten meanwhile (match wiped)
         pending.tries += 1;
         if (pending.tries >= RESYNC_RETRY.timedTries) return;
         const wait = pending.delayMs;
@@ -139,7 +191,16 @@ export class PersistentMaster extends Master {
     }
   }
 
-  private async rejectStale(matchID: string, playerID: string | null | undefined, actionType: unknown) {
+  /**
+   * Send the mover the stored state. The store evicted the match on the
+   * reject, so this reloads it, and a waking database can hold that reload
+   * for up to 30 s. This runs inside the match queue, so it waits only for
+   * the rest of the move's window: past that (or if the reload fails) the
+   * match becomes a pending resync, retried in the background and sent to
+   * every client when it lands, and later moves are bounded by their own
+   * window instead of queueing behind this reload.
+   */
+  private async rejectStale(matchID: string, playerID: string | null | undefined, actionType: unknown, waitMs: number) {
     // Only the match ID and the move name: never the action payload, which
     // carries the seat credentials.
     console.warn('Stale match state rejected; reconciling client', {
@@ -148,9 +209,20 @@ export class PersistentMaster extends Master {
       action: typeof actionType === 'string' ? actionType : undefined,
     });
     reportPersistenceFailure('stale-state-rejected', { matchID });
-    const sync = await this.authoritativeSync(matchID);
-    if (!sync || playerID === undefined) return;
-    this.downstream.send({ ...sync, playerID: playerID as string });
+    const reload = this.authoritativeSync(matchID).then((sync) => ({ sync }), () => undefined);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const deadline = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), Math.max(waitMs, 0)); });
+    const landed = await Promise.race([reload, deadline]).finally(() => clearTimeout(timer));
+    if (!landed) {
+      // The store deduplicates concurrent reloads, so the resync joins this one.
+      if (!pendingResyncs.has(matchID)) {
+        pendingResyncs.set(matchID, { master: this, delayMs: RESYNC_RETRY.firstMs, tries: 0 });
+      }
+      void this.resync(matchID);
+      return;
+    }
+    if (!landed.sync || playerID === undefined) return;
+    this.downstream.send({ ...landed.sync, playerID: playerID as string });
   }
 
   /** The stored state as a `sync` payload, seat credentials stripped. */
@@ -187,6 +259,16 @@ type SocketIOInternals = {
   clientInfo: Map<string, Client>;
 };
 type InitArgs = Parameters<SocketIO['init']>;
+type MatchQueue = { add<T>(task: () => Promise<T>): Promise<T> };
+
+/**
+ * Queue a move on its match's queue (concurrency one), stamping its arrival
+ * before it waits there so its resync window counts from arrival.
+ */
+export function queueUpdate(queue: MatchQueue, master: PersistentMaster, args: UpdateArgs) {
+  master.arrivedAt = Date.now();
+  return queue.add(() => ignoreUnavailable(master.onUpdate(...args)));
+}
 
 function ignoreUnavailable<T>(request: Promise<T>): Promise<T | { error: 'match unavailable' }> {
   return request.catch((error: unknown) => {
@@ -211,6 +293,7 @@ export class PersistentSocketIO extends SocketIO {
       db.liveSeats = (matchID) => Array.from(internals.clientInfo.values())
         .filter((client) => client.matchID === matchID && client.playerID != null)
         .map(({ playerID, credentials }) => ({ playerID: String(playerID), credentials }));
+      db.matchWiped = forgetResync;
     }
     for (const game of games) {
       const nsp = io.of(game.name!);
@@ -229,9 +312,7 @@ export class PersistentSocketIO extends SocketIO {
       nsp.on('connection', (socket: Socket) => {
         socket.on('update', async (...args: UpdateArgs) => {
           const [action, stateID, matchID, playerID] = args;
-          await this.getMatchQueue(matchID).add(() =>
-            ignoreUnavailable(master(matchID, socket).onUpdate(action, stateID, matchID, playerID)),
-          );
+          await queueUpdate(this.getMatchQueue(matchID), master(matchID, socket), [action, stateID, matchID, playerID]);
         });
         socket.on('sync', async (matchID: string, playerID: string, credentials?: string, numPlayers?: number) => {
           socket.join(matchID);

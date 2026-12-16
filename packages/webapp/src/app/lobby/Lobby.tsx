@@ -16,10 +16,12 @@ import { useSnackbar } from '@/lib/useSnackbar';
 import { memberEntry } from '@/lib/memberCallback';
 import { PLAYER_NAME_STORAGE_KEY, isValidPlayerName } from '@/lib/playerName';
 import GameIntentTracker from '@/components/GameIntentTracker';
+import { SESSION_UNAVAILABLE_COPY } from '@/components/members/GameMemberContext';
 import type { MemberNotice } from '@/components/lobby/LobbyNav';
 import {
   createRoom,
   CreatedRoomJoinError,
+  forgetPendingJoin,
   getLobbyErrorMessage,
   hasPendingJoin,
   isMatchNotFoundError,
@@ -71,8 +73,10 @@ function CardHeading({
   );
 }
 
+
 export default function Lobby({
   memberAvailable, memberNotice = 'unavailable', nickname, signOut, destination = '/lobby', pendingRoom,
+  sessionUnavailable = false,
 }: {
   memberAvailable: boolean;
   memberNotice?: MemberNotice;
@@ -80,6 +84,8 @@ export default function Lobby({
   signOut: () => Promise<void>;
   destination?: string;
   pendingRoom?: string;
+  /** The sign-in cookie's session could not be read (database asleep): create and join wait. */
+  sessionUnavailable?: boolean;
 }) {
   const router = useRouter();
   const [playerName, setPlayerName] = React.useState(nickname ?? '');
@@ -174,6 +180,7 @@ export default function Lobby({
   };
 
   const handleCreateMatch = async () => {
+    if (sessionUnavailable) return;
     const retrying = nickname && createdMatch.current && hasPendingJoin(createdMatch.current, '0');
     if (!retrying && !playerNameIsValid) {
       setShowNameError(true);
@@ -199,7 +206,22 @@ export default function Lobby({
     }
   };
 
+  // A host-seat join that committed but lost its response leaves the room
+  // half-made: a guest has no replay ID, so retrying it only gets 409s (and a
+  // member's replay can be refused too). Let the player drop that room and
+  // start a fresh one. The abandoned room is left as it is; its seat holder
+  // never connects to it.
+  const handleAbandonCreate = () => {
+    if (createdMatch.current) forgetPendingJoin(createdMatch.current, '0');
+    createdMatch.current = undefined;
+    setCreateError('');
+  };
+
   const handleJoinMatch = async (matchID: string) => {
+    if (sessionUnavailable) {
+      showSnackbar(SESSION_UNAVAILABLE_COPY, 'error');
+      return;
+    }
     if (!playerNameIsValid && !(nickname && hasPendingJoin(matchID))) {
       setShowNameError(true);
       document.getElementById('lobby-player-name')?.focus();
@@ -251,6 +273,11 @@ export default function Lobby({
             </p>
 
             <div style={{ marginTop: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+              {sessionUnavailable && (
+                <Note tone="error" data-testid="session-unavailable">
+                  {SESSION_UNAVAILABLE_COPY}
+                </Note>
+              )}
               {memberAvailable && !nickname && (
                 <Note>
                   登入後，伺服器重啟也能接續這場遊戲。 Sign in to keep this game safe if the server restarts.
@@ -286,11 +313,22 @@ export default function Lobby({
             {createError && <p role="alert" className="member-error">{createError}</p>}
             <StickerButton
               onClick={() => void handleCreateMatch()}
-              disabled={isCreating}
+              disabled={isCreating || sessionUnavailable}
               style={{ marginTop: 22, width: '100%' }}
             >
               {isCreating ? '建立中… · Creating' : createError ? '重試建立房間 · Retry create' : '建立房間 · Create'}
             </StickerButton>
+            {createError && createdMatch.current && !isCreating && (
+              <StickerButton
+                variant="ghost"
+                size="sm"
+                data-testid="create-fresh-room"
+                onClick={handleAbandonCreate}
+                style={{ marginTop: 10, width: '100%' }}
+              >
+                改開新房間 · Start a new room instead
+              </StickerButton>
+            )}
           </PaperCard>
 
           {/* Open lobbies */}

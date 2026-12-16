@@ -5,7 +5,16 @@ import { createContext, useContext, type ReactNode } from 'react';
 interface GameMember {
   available: boolean;
   nickname?: string;
+  /**
+   * The session lookup failed (the member database is waking). The visitor
+   * may well be signed in, so seat-taking actions wait instead of joining as
+   * a guest without the member link their sign-in was meant to give.
+   */
+  sessionUnavailable?: boolean;
 }
+
+export const SESSION_UNAVAILABLE_COPY =
+  '暫時無法確認你的登入，請稍後重新整理 · We could not check your sign-in. Reload in a few seconds.';
 
 const GameMemberContext = createContext<GameMember>({ available: false });
 

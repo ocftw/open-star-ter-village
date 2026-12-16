@@ -7,7 +7,7 @@ import { SocketIO } from 'boardgame.io/multiplayer';
 import game from '@/game';
 import { playerView } from '@/game/core/playerView';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
-import { RESYNC_RETRY } from './persistence/persistentMaster';
+import { hasPendingResync, RESYNC_RETRY } from './persistence/persistentMaster';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
 
@@ -488,7 +488,7 @@ describe('sleeping or hanging database', () => {
     row.state_id = 9;
     row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
     const open = () => { sql.writeGate = undefined; wake(); };
-    return { sql, lobby, matchID, alice, bob, open };
+    return { sql, lobby, matchID, alice, bob, open, credA, credB };
   }
   const resynced = async (...players: ReturnType<typeof connect>[]) => {
     for (const client of players) {
@@ -522,6 +522,23 @@ describe('sleeping or hanging database', () => {
       await resynced(alice, bob);
       alice.moves.bump();
       await until(() => bob.getState()!.G.n === 43, 2_000, 'next move after resync');
+    } finally {
+      RESYNC_RETRY.timedTries = tries;
+    }
+  });
+
+  it('forgets a pending resync once every player has left and the match is wiped', async () => {
+    const tries = RESYNC_RETRY.timedTries;
+    RESYNC_RETRY.timedTries = 0;
+    try {
+      const { sql, lobby, matchID, open, credA, credB } = await lateStaleTable();
+      sql.failReadsNext(1);
+      open();
+      await until(() => hasPendingResync(matchID), 2_000, 'resync left pending');
+      clients.splice(0).forEach((client) => client.stop());
+      await lobby.leaveMatch('counter', matchID, { playerID: '0', credentials: credA });
+      await lobby.leaveMatch('counter', matchID, { playerID: '1', credentials: credB });
+      expect(hasPendingResync(matchID)).toBe(false);
     } finally {
       RESYNC_RETRY.timedTries = tries;
     }

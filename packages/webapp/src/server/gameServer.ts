@@ -52,6 +52,12 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
 
   server.app.use(hostIdentityMiddleware(persistence.hostTokenSecret));
 
+  // Member seat joins commit in their own transaction instead of through the
+  // setMetadata that the lobby updates wrap, so the rules publish them. Bound
+  // late: the lobby updates must wrap storage after the rules do, so closing
+  // them restores the rules' createMatch wrapper rather than dropping it.
+  let notifyLobby = () => {};
+
   // boardgame.io's playAgain read-check-create-write is not atomic. The
   // rematch rules serialize playAgain (so concurrent players receive the same
   // next match), joins into rematch rooms, and host declines.
@@ -59,9 +65,11 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     hostGraceMs: options.rematchHostGraceMs,
     store: persistence.store,
     trustFlyClientIp: runsBehindFlyProxy(env),
+    onSeatsChanged: () => notifyLobby(),
   })
     .register(server.router as unknown as Parameters<ReturnType<typeof createRematchRules>['register']>[0]);
-  const closeLobbyUpdates = registerLobbyUpdates(server);
+  const lobbyUpdates = registerLobbyUpdates(server);
+  notifyLobby = lobbyUpdates.notify;
 
   server.router.get('/games/:name/:id/persistence', (ctx) => {
     const body: MatchPersistenceStatus = { endGameUnsaved: persistence.endGameUnsaved(ctx.params.id) };
@@ -95,7 +103,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     stopping ??= shutdownGracefully({
       timeoutMs,
       stopAccepting: async () => {
-        closeLobbyUpdates();
+        lobbyUpdates.close();
         const io = (server.app as unknown as { _io?: { close(callback?: () => void): void } })._io;
         const closed = new Promise<void>((resolve) => (io ? io.close(() => resolve()) : resolve()));
         closeConnections();

@@ -8,11 +8,13 @@ import { REMATCH, REMATCH_DECLINED, REMATCH_HOST_CHANGE, type Rematch, type Rema
 import { currentHostUserId } from './hostToken';
 import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from './matchesSql';
 import { reportPersistenceFailure } from './report';
-import { SeatConflictError, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
+import { SeatConflictError, seatCredentialHash, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
 
 /**
  * Pool and timeouts for the game store; see `MEMBER_POOL_OPTIONS` in
- * `members/database.ts` for the 20-connection budget (this pool: 5).
+ * `members/database.ts` for the 20-connection budget (this pool: 5, the
+ * Next.js pool: 4, so 18 while a deploy runs two machines, leaving 2 for an
+ * admin session).
  *
  * The database may be asleep (8-15 s to wake), so connecting gets 30 s, and
  * `acquire` (which in sequelize-pool includes creating the connection and its
@@ -162,6 +164,8 @@ export class MemberPostgresStore extends PostgresStore {
    * open (a late stale rejection evicted it) keeps those seats connected.
    */
   liveSeats: (matchID: string) => LiveSeat[] = () => [];
+  /** Set by the socket transport: the match was wiped, so drop its pending resync. */
+  matchWiped: (matchID: string) => void = () => undefined;
 
   constructor(options: MemberStoreOptions) {
     super(options.databaseUrl, {
@@ -266,10 +270,14 @@ export class MemberPostgresStore extends PostgresStore {
         players: { ...entry.metadata.players, [playerID]: joinedPlayer },
       },
     } : entry);
+    // Bind the link to the credential written in this same transaction, so a
+    // join replay can verify it against the seat's current credential later.
+    const credential = (row.metadata as RematchMetadata).players?.[Number(playerID)]?.credentials;
+    const credentialHash = credential ? seatCredentialHash(credential) : undefined;
     entry.writeStartedAt = Date.now();
     const write = this.sql.transaction(async (tx) => {
       await this.writeRow(tx, row);
-      await this.seats.link(tx, matchID, playerID, userID, joinRequest);
+      await this.seats.link(tx, matchID, playerID, userID, { joinRequest, credentialHash });
     }).finally(() => {
       entry.writeStartedAt = undefined;
     }).then(() => {
@@ -384,6 +392,13 @@ export class MemberPostgresStore extends PostgresStore {
    * transient failure (DB-C8); the pending write is handed to the
    * {@link MoveWriteScope} so a late stale rejection resyncs the clients.
    * Outside a gameplay update the full write is awaited.
+   *
+   * The scope is an AsyncLocalStorage store, so anything started inside
+   * `runMoveWrites` inherits it, including work that outlives the move. A
+   * write issued from such a continuation after PersistentMaster has already
+   * reconciled `late` would push into a list nobody reads: a stale rejection
+   * would then be swallowed without a resync. No caller does this today; a
+   * new one must run outside the scope (or be awaited inside the move).
    */
   private async boundedWrite(write: Promise<void>): Promise<void> {
     const scope = moveWriteScope.getStore();
@@ -417,6 +432,7 @@ export class MemberPostgresStore extends PostgresStore {
   async wipe(matchID: string): Promise<void> {
     const entry = this.entries.get(matchID);
     this.entries.delete(matchID);
+    this.matchWiped(matchID);
     if (entry?.retryTimer) clearTimeout(entry.retryTimer);
     if (entry && !entry.hostUserId) return;
     if (!this.ready) return;

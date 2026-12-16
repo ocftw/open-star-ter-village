@@ -1,6 +1,7 @@
 import { cookies } from 'next/headers';
-import NextAuth, { type Session } from 'next-auth';
-import { memberAdapter } from './adapter';
+import NextAuth, { type NextAuthConfig, type Session } from 'next-auth';
+import type { Pool } from 'pg';
+import { memberAdapter, rethrowSessionLookupFailure } from './adapter';
 import { memberDatabase, memberFeaturesEnabled } from './database';
 import { memberProviders } from './providers';
 
@@ -8,8 +9,8 @@ export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 export const SESSION_COOKIE_NAME = 'authjs.session-token';
 export const SECURE_SESSION_COOKIE_NAME = `__Secure-${SESSION_COOKIE_NAME}`;
 
-export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
-  const db = await memberDatabase();
+/** The Auth.js configuration for the member database (exported for tests). */
+export function memberAuthConfig(db: Pool): NextAuthConfig {
   return {
     adapter: memberAdapter(db),
     providers: memberProviders(),
@@ -32,7 +33,9 @@ export const { handlers, auth, signIn, signOut } = NextAuth(async () => {
       debug: () => {},
     },
   };
-});
+}
+
+export const { handlers, auth, signIn, signOut } = NextAuth(async () => memberAuthConfig(await memberDatabase()));
 
 declare module 'next-auth' {
   interface Session {
@@ -46,7 +49,8 @@ export async function currentMember(): Promise<Session['user'] | undefined> {
   if (!requestCookies.get(SESSION_COOKIE_NAME)?.value && !requestCookies.get(SECURE_SESSION_COOKIE_NAME)?.value) {
     return undefined;
   }
-  return (await auth())?.user;
+  // A failed lookup throws (callers show the unavailable notice); it is never "signed out".
+  return (await rethrowSessionLookupFailure(() => auth()))?.user;
 }
 
 export async function leaveMemberSession() {

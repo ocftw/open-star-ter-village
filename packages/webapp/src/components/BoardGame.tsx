@@ -1,4 +1,4 @@
-import { useGameMember } from '@/components/members/GameMemberContext';
+import { SESSION_UNAVAILABLE_COPY, useGameMember } from '@/components/members/GameMemberContext';
 import { Client, BoardProps } from 'boardgame.io/react';
 import { SocketIO, Local } from 'boardgame.io/multiplayer'
 import game from '@/game';
@@ -8,7 +8,10 @@ import { Game } from 'boardgame.io';
 import { GameState, ProjectSlotState } from '@/game';
 import { GameContext } from './GameContextHelpers';
 import { GAME_NAME, GAME_SERVER_URL, lobbyClient } from '@/lib/lobbyClient';
-import { getLobbyErrorMessage, getMatch, getPromotedCredentials, hasHostStarted, hasPlayerName, joinRoom } from '@/app/lobby/actions';
+import {
+  getLobbyErrorMessage, getMatch, getPromotedCredentials, hasHostStarted, hasPendingJoin, hasPlayerName, joinRoom, recoverSeat,
+  SeatRecoveryError,
+} from '@/app/lobby/actions';
 import { usePolling } from '@/lib/usePolling';
 import { declineRematch, fetchEndGameUnsaved } from '@/lib/matchPersistence';
 import { loadCredentials, saveCredentials, type MatchCredentials } from '@/lib/matchCredentials';
@@ -467,10 +470,15 @@ export function GameOverDialog({
     onClose();
   };
 
-  const { nickname } = useGameMember();
+  const { nickname, sessionUnavailable } = useGameMember();
 
   const handlePlayAgain = async () => {
     if (!savedCredentials) return;
+    // Rejoining as a guest would drop a signed-in player's member link.
+    if (sessionUnavailable) {
+      setRematchError(SESSION_UNAVAILABLE_COPY);
+      return;
+    }
     setIsRematching(true);
     setRematchError(null);
     try {
@@ -490,7 +498,21 @@ export function GameOverDialog({
       } else if (!existingSeat) {
         // Rejoin the same seat (#445 DB-P4); the server keeps seat 0 for the original host.
         const rematchProof = savedCredentials.playerID === '0' ? savedCredentials.credential : undefined;
-        const joined = await (nickname
+        let joined: MatchCredentials | undefined;
+        // A retry after a lost response: the join may have committed at a
+        // different seat than it asked for (after a host decline the next
+        // joiner takes the host seat), which a plain join replay refuses.
+        // Recover that seat first; only a definitive "no join" (the pending
+        // request is dropped) falls through to a fresh join, any other
+        // failure keeps the request and surfaces the error.
+        if (nickname && hasPendingJoin(nextMatchID, savedCredentials.playerID)) {
+          try {
+            joined = await recoverSeat(nextMatchID, savedCredentials.playerID);
+          } catch (error) {
+            if (!(error instanceof SeatRecoveryError && error.reason === 'no-join')) throw error;
+          }
+        }
+        joined ??= await (nickname
           ? joinRoom(nextMatchID, playerName, savedCredentials.playerID, rematchProof, true)
           : joinRoom(nextMatchID, playerName, savedCredentials.playerID, rematchProof));
         saveCredentials(joined);

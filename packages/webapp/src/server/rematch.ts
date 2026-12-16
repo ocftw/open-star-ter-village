@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Server as BgioServer, StorageAPI } from 'boardgame.io';
 import { currentHostUserId, hostIdentity } from './persistence/hostToken';
 import type { MemberPostgresStore } from './persistence/memberStore';
-import { SeatConflictError } from './persistence/seatsSql';
+import { SeatConflictError, seatCredentialHash } from './persistence/seatsSql';
 
 /**
  * Rematch host and seat rules (DB-P4), applied on top of boardgame.io's
@@ -29,19 +29,11 @@ export const DEFAULT_HOST_GRACE_MS = 2 * 60 * 1000;
 
 // boardgame.io spreads lobby metadata into public responses. Symbols keep
 // server-only fields out of that JSON, including join-time member identities.
+/** JSON `code` of a seat recovery refusal; the browser (lobby/actions.ts) matches these. */
+export type SeatRecoveryCode = 'NO_JOIN_TO_RECOVER' | 'MEMBER_SEATED' | 'CANNOT_VERIFY_JOIN';
 export const REMATCH = Symbol('rematch');
 export const REMATCH_DECLINED = Symbol('rematch declined');
 export const REMATCH_HOST_CHANGE = Symbol('rematch host change');
-/**
- * Server-only proof of which member join issued a seat's current credential.
- * It lives on the in-memory player entry (the authoritative seat state), so a
- * join replay can be checked against it instead of a possibly stale
- * `match_seats` row. JSON drops symbols, so it is never sent or persisted; after
- * a restart a replay cannot be confirmed and is refused.
- */
-export const MEMBER_SEAT = Symbol('member seat');
-interface MemberSeatClaim { userId: string; joinRequest?: string; credentials: string }
-type ClaimedPlayer = { [MEMBER_SEAT]?: MemberSeatClaim };
 export type RematchMetadata = BgioServer.MatchData & {
   [REMATCH]?: Rematch;
   [REMATCH_DECLINED]?: true;
@@ -128,10 +120,19 @@ const isSeated = (player: PlayerMetadata | undefined) => Boolean(player?.name);
 
 export function createRematchRules(
   db: MatchStore & HostAwareStore,
-  { hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store, trustFlyClientIp = false }: {
+  {
+    hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store, trustFlyClientIp = false,
+    onSeatsChanged = () => undefined,
+  }: {
     hostGraceMs?: number; now?: () => number; store?: MemberPostgresStore;
     /** Key the seat-link client limit on `Fly-Client-IP` (see {@link clientIp}). */
     trustFlyClientIp?: boolean;
+    /**
+     * Lobby invalidation for a committed member seat join. Those joins write
+     * through `store.saveMemberSeat`, not the `db.setMetadata` that the lobby
+     * updates wrap, so they would otherwise publish nothing.
+     */
+    onSeatsChanged?: () => void;
   } = {},
 ) {
   const creatingRematch = new AsyncLocalStorage<Rematch>();
@@ -199,6 +200,43 @@ export function createRematchRules(
     ctx.throw(503, '暫時無法儲存座位，請再試一次 · Could not save the seat. Try again.');
   }
 
+  const hashJoinRequest = (id: unknown) => typeof id === 'string' && /^[0-9a-f-]{36}$/i.test(id)
+    ? createHash('sha256').update(id).digest('hex') : undefined;
+
+  /**
+   * The seat a member's committed join proves, for a replay of that join
+   * whose response was lost. The link row is this member's (found by user
+   * ID) and was written in the same transaction as the seat credential it
+   * records the hash of. The in-memory seat is authoritative and can differ
+   * from PostgreSQL: the link can be ahead of memory (its transaction
+   * committed after the join already failed) or outlive the seat (a later
+   * leave or guest join whose write failed). So a credential is returned only
+   * when the member, the join request and the seat's CURRENT credential all
+   * match the link. Because the proof is persisted, it survives a restart or
+   * a reload after a late stale rejection. Links made before credential
+   * hashes existed never match; the seat-link route recovers those.
+   *
+   * `requested` restricts a plain join replay to the seat it asked for. Seat
+   * recovery passes none: a rematch may have seated the request elsewhere
+   * (after a host decline the next joiner takes the host seat), and the
+   * request hash already proves it is that join.
+   */
+  async function provenSeat(
+    matchID: string, metadata: Metadata, member: string,
+    { joinRequest, playerName, requested }: { joinRequest?: string; playerName: string; requested?: string },
+  ): Promise<{ playerID: string; playerCredentials: string } | 'no-link' | 'refused'> {
+    const [link] = await store!.seats.find(matchID, member);
+    if (!link) return 'no-link';
+    const player = metadata.players[Number(link.player_id)];
+    if (joinRequest && joinRequest === link.join_request_hash &&
+        (requested === undefined || requested === link.player_id) &&
+        player?.name === playerName && player.credentials &&
+        link.credential_hash && link.credential_hash === seatCredentialHash(player.credentials)) {
+      return { playerID: link.player_id, playerCredentials: player.credentials };
+    }
+    return 'refused';
+  }
+
   async function join(ctx: Ctx, matchID: string, metadata: Metadata, rematch?: Rematch) {
     const body = await readJson(ctx.req);
     const playerName = typeof body.playerName === 'string' ? body.playerName : '';
@@ -208,27 +246,15 @@ export function createRematchRules(
     const requested = body.playerID === undefined || body.playerID === null ? undefined : String(body.playerID);
 
     const member = currentHostUserId();
-    const joinRequest = typeof body.joinRequestID === 'string' && /^[0-9a-f-]{36}$/i.test(body.joinRequestID)
-      ? createHash('sha256').update(body.joinRequestID).digest('hex') : undefined;
+    const joinRequest = hashJoinRequest(body.joinRequestID);
     if (store && member && db.hostUserId?.(matchID)) {
       try {
-        const [link] = await store.seats.find(matchID, member);
-        if (link) {
-          const player = metadata.players[Number(link.player_id)];
-          const claim = (player as ClaimedPlayer | undefined)?.[MEMBER_SEAT];
-          // The link row can be ahead of memory (its transaction committed after
-          // the join already failed) or outlive the seat, so only answer when
-          // the seat's current credential was issued to this same member join.
-          if (joinRequest && joinRequest === link.join_request_hash &&
-              (requested === undefined || requested === link.player_id) &&
-              player?.name === playerName && player.credentials &&
-              claim?.userId === member && claim.joinRequest === joinRequest &&
-              claim.credentials === player.credentials) {
-            ctx.body = { playerID: link.player_id, playerCredentials: player.credentials };
-            return;
-          }
-          throw new SeatConflictError('member-seated');
+        const proven = await provenSeat(matchID, metadata, member, { joinRequest, playerName, requested });
+        if (typeof proven === 'object') {
+          ctx.body = proven;
+          return;
         }
+        if (proven === 'refused') throw new SeatConflictError('member-seated');
       } catch (error) {
         seatError(ctx, error);
       }
@@ -265,8 +291,6 @@ export function createRematchRules(
     player.name = playerName;
     const playerCredentials = await ctx.app.context.auth.generateCredentials(ctx);
     player.credentials = playerCredentials;
-    if (member) (player as ClaimedPlayer)[MEMBER_SEAT] = { userId: member, joinRequest, credentials: playerCredentials };
-    else delete (player as ClaimedPlayer)[MEMBER_SEAT];
     if (seat === REMATCH_HOST_SEAT && rematch?.hostDeclined) {
       metadata[REMATCH_HOST_CHANGE] = { userId: currentHostUserId() };
     }
@@ -286,6 +310,9 @@ export function createRematchRules(
       } catch (error) {
         seatError(ctx, error);
       }
+      // Only after the transaction committed: a refused or rolled-back join
+      // changed nothing a lobby client could see.
+      onSeatsChanged();
     } else {
       await db.setMetadata(matchID, metadata);
     }
@@ -371,6 +398,50 @@ export function createRematchRules(
     ctx.body = {};
   }
 
+  /**
+   * "Recover seat": replay a member join the browser cannot prove committed
+   * (its response was lost, maybe to a network error or a 503 that rolled it
+   * back). It only ever returns the seat the member's link proves and never
+   * takes a seat, which would bypass the room's own rules (host seated, game
+   * not started). A route of its own, not a flag on the join: a game server
+   * without it answers 404 with no `code` instead of running a stock join, so
+   * a mixed old/new deploy fails closed. Refusals carry a JSON `code` so the
+   * browser can tell a definitive answer from a missing route.
+   */
+  async function recoverJoin(ctx: Ctx, gameName: string, matchID: string) {
+    const refuse = (status: 404 | 409, code: SeatRecoveryCode, message: string) => {
+      ctx.status = status;
+      ctx.body = { code, message };
+    };
+    const noJoin = () => refuse(404, 'NO_JOIN_TO_RECOVER', '沒有可取回的座位 · No join to recover');
+    const metadata = await fetchMetadata(matchID);
+    if (!metadata || metadata.gameName !== gameName) return noJoin();
+    const member = currentHostUserId();
+    if (!member) return ctx.throw(401, '無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.');
+    // Only member-hosted rooms write links. Elsewhere (a guest-hosted or
+    // memory-only room) a member's join may have committed without one, so
+    // the absence of a link proves nothing: answer "cannot verify", never the
+    // definitive no-join, which would let the browser join afresh and seat
+    // this member a second time.
+    if (!store || !db.hostUserId?.(matchID)) {
+      return refuse(409, 'CANNOT_VERIFY_JOIN',
+        '這個房間無法確認你剛才是否已入座，請重新整理並查看座位列表 · This room cannot confirm whether your join went through. Refresh and check the seat list.');
+    }
+    const body = await readJson(ctx.req);
+    const playerName = typeof body.playerName === 'string' ? body.playerName : '';
+    const joinRequest = hashJoinRequest(body.joinRequestID);
+    if (!playerName || !joinRequest) return noJoin();
+    let proven: Awaited<ReturnType<typeof provenSeat>>;
+    try {
+      proven = await provenSeat(matchID, metadata, member, { joinRequest, playerName });
+    } catch (error) {
+      return seatError(ctx, error);
+    }
+    if (proven === 'no-link') return noJoin();
+    if (proven === 'refused') return refuse(409, 'MEMBER_SEATED', '這個帳號已有座位 · This account already holds a seat.');
+    ctx.body = proven;
+  }
+
   async function recoverPromotedSeat(ctx: Ctx, matchID: string) {
     const { playerID, credentials } = await readJson(ctx.req);
     const metadata = await fetchMetadata(matchID);
@@ -392,7 +463,15 @@ export function createRematchRules(
       router.post('/games/:name/:id/playAgain', (ctx, next) => serialize(() => playAgain(ctx, next, ctx.params.id)));
       router.post('/games/:name/:id/declineRematch', (ctx) => serialize(() => decline(ctx, ctx.params.id)));
       router.post('/games/:name/:id/rematchSeat', (ctx) => recoverPromotedSeat(ctx, ctx.params.id));
+      // Serialized with joins: a lost join still running finishes first.
+      router.post('/games/:name/:id/recoverSeat', (ctx) =>
+        serialize(() => recoverJoin(ctx, ctx.params.name, ctx.params.id)));
       router.post('/games/:name/:id/join', (ctx, next) => serialize(async () => {
+        // A tab still running the previous client sends its "Recover seat"
+        // replay here with this header. Handled as an ordinary join it could
+        // take an open seat, so it gets the recovery-only handler (same
+        // response shapes the old server gave it), before either join path.
+        if (ctx.get('X-OSV-Seat-Recovery') === '1') return recoverJoin(ctx, ctx.params.name, ctx.params.id);
         const metadata = await fetchMetadata(ctx.params.id);
         if (!metadata) return next();
         if (metadata.gameName !== ctx.params.name) return ctx.throw(404, 'Match not found');
@@ -404,9 +483,7 @@ export function createRematchRules(
         if (!member && memberHosted && (ctx.get('authorization') || ctx.get('X-OSV-Guest-Join') === '1')) {
           return ctx.throw(401, '無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.');
         }
-        if (rematch || (memberHosted && member)) {
-          return join(ctx, ctx.params.id, metadata, rematch);
-        }
+        if (rematch || (memberHosted && member)) return join(ctx, ctx.params.id, metadata, rematch);
         return next();
       }));
       router.post('/games/:name/:id/leave', (_ctx, next) => serialize(next));

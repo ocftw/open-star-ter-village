@@ -5,6 +5,7 @@ import React from 'react';
 import { act, fireEvent, render, waitFor } from '@testing-library/react';
 import { GameOverDialog } from './BoardGame';
 import { GameContext } from '@/components/GameContextHelpers';
+import { GameMemberProvider } from '@/components/members/GameMemberContext';
 
 const pushMock = jest.fn();
 jest.mock('next/navigation', () => ({
@@ -121,6 +122,23 @@ describe('GameOverDialog (#419 end-game modal)', () => {
     expect(joinRoomMock).toHaveBeenCalledWith('room-2', 'Alice', '0', 'secret');
     // Fresh credentials for the next room are persisted for re-entry.
     expect(localStorage.getItem('open-star-ter-village.match-credentials.room-2')).toContain('next-secret');
+  });
+
+  it('holds 再玩一次 while the sign-in cannot be checked, never rejoining as a guest', async () => {
+    localStorage.setItem(
+      CREDS_KEY,
+      JSON.stringify({ matchID: 'room-1', playerID: '1', credential: 'secret', playerName: 'Bob' }),
+    );
+    const { getByTestId, getByText } = render(
+      <GameMemberProvider value={{ available: false, sessionUnavailable: true }}>
+        <GameOverDialog gameContext={makeContext({ playerID: '1' })} open onClose={jest.fn()} />
+      </GameMemberProvider>,
+    );
+    fireEvent.click(getByTestId('play-again'));
+
+    await waitFor(() => expect(getByText(/We could not check your sign-in/)).toBeTruthy());
+    expect(playAgainMock).not.toHaveBeenCalled();
+    expect(joinRoomMock).not.toHaveBeenCalled();
   });
 
   it('a failed rematch shows the error and stays on the result', async () => {
