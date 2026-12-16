@@ -30,12 +30,27 @@ const peek = <T>(state: Deck<T>, n: number): T[] => {
   return state.drawPile.slice(0, n);
 }
 
+/**
+ * Draws `n` cards, recycling the discard pile when the draw pile alone is too short.
+ * The remaining draw pile is dealt first; the shuffled discards go beneath it.
+ */
+const drawWithRecycledDiscards = <T>(state: Deck<T>, n: number, shuffle: (cards: T[]) => T[]): T[] => {
+  if (state.drawPile.length < n) {
+    state.discardPile = shuffle(state.discardPile);
+    moveDiscardPileUnderDrawPile(state);
+  }
+  const cards = peek(state, n);
+  draw(state, n);
+  return cards;
+}
+
 const DeckSlice = {
   initialState,
   mutators: {
     initialize,
     moveDiscardPileUnderDrawPile,
     draw,
+    drawWithRecycledDiscards,
     discard,
   },
   selectors: {
