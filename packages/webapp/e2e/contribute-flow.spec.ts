@@ -6,9 +6,9 @@ import { confirmButton, endTurnButton, dismissRoundStartOverlay, selectDevPerspe
 const setups = [
   ['player1', '37hg6q', '6tgd3p'],  // Round 1: Alice starts 國民法官 with 公務人員.
   ['player2', 'edfu208', 'jv6e37o'], // Bob starts 公共政策網路參與平台 with 議題工作者.
-  ['player3', 'i4pkf88', 'qm86c4o'], // Charlie starts 掃了再買 with 議題工作者.
-  ['player1', '2ps857', 's2ujq4'],   // Round 2: Alice starts LibreOffice with 工程師.
-  ['player2', '2nqaroo', '68ec69g'], // Bob starts 資料申請小幫手 with 美術設計.
+  ['player3', 'i2n71f', 'qm86c4o'],  // Charlie starts 求職天眼通 with 議題工作者.
+  ['player1', 'h7v1cs', 's2ujq4'],   // Round 2: Alice starts 新酷音輸入法 with 工程師.
+  ['player2', 'ekm2hvo', 'qqu7eno'], // Bob starts 台灣賄選實價登錄地圖 with 工程師.
   ['player3', 'ilrt64', 'b4d7a5'],   // Charlie starts 國家寶藏 with 文字工作者.
 ] as const satisfies readonly (readonly [DevPerspective, string, string])[];
 
@@ -196,18 +196,18 @@ for (const width of [1280, 390]) {
     await openActionPanel(page);
     await page.getByTestId('action-recruit').click();
     await page.getByTestId('job-card-4evosn8').click();
-    await project(page, 2).getByRole('button', { name: /選擇專案/ }).click();
+    await project(page, 4).getByRole('button', { name: /選擇專案/ }).click();
     await openActionPanel(page);
     await confirmButton(page).click();
     await expect(page.locator('[data-testid="ap-dots"], [data-testid="turn-ap"]')).toHaveAttribute('data-ap', '2');
     await openActionPanel(page);
     await page.getByTestId('action-contributeJoinedProjects').click();
-    const joined = project(page, 2);
+    const joined = project(page, 4);
     const plusJoined = joined.getByRole('button', { name: '增加 工程師 貢獻' });
     await expect(faded).toHaveCount(5);
     await expect(page.getByTestId('projects-yours').getByTestId('contribution-increment')).toHaveCount(0);
     await expect(page.getByTestId('projects-others').getByTestId('contribution-increment')).toHaveCount(1);
-    await joined.getByRole('heading', { name: '掃了再買' }).click();
+    await joined.getByRole('heading', { name: '台灣賄選實價登錄地圖' }).click();
     await expect(panel(page)).toHaveAttribute('data-mode', 'contributeJoinedProjects');
     await expect(bar(page)).toHaveCount(0);
     for (let i = 0; i < 5; i++) await plusJoined.click();
