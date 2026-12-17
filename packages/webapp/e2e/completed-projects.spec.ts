@@ -7,8 +7,8 @@ import { confirmButton, dismissRoundStartOverlay, selectDevPerspective, type Dev
 const setups = [
   ['player1', '37hg6q', '6tgd3p'],
   ['player2', 'edfu208', 'jv6e37o'],
-  ['player3', 'i4pkf88', 'qm86c4o'],
-  ['player1', '2ps857', 's2ujq4'],
+  ['player3', 'i2n71f', 'qm86c4o'],
+  ['player1', 'h7v1cs', 's2ujq4'],
   ['player2', '2nqaroo', '68ec69g'],
   ['player3', 'ilrt64', 'b4d7a5'],
 ] as const satisfies readonly (readonly [DevPerspective, string, string])[];
@@ -216,7 +216,7 @@ test.describe('desktop 1280', () => {
     const engineer = () => page.locator('[data-testid^="job-card-"]').filter({ hasText: '工程師' }).first();
     await openActionPanel(page);
     await page.getByTestId('action-createProject').click();
-    await page.getByTestId('hand-card-ekm2hvo').click();
+    await page.getByTestId('hand-card-q3c00b').click();
     await engineer().click();
     await confirmButton(page).click();
     await expect(ap(page)).toHaveAttribute('data-ap', '2');
