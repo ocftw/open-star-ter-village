@@ -2,10 +2,9 @@ import { RuleMutator, RuleSelector } from "@/game/store/slice/rule";
 import { GameHookHandler } from "../type"
 import { ScoreBoardSelector } from "@/game/store/slice/scoreBoard";
 import { JobSlotsMutator, JobSlotsSelector } from "@/game/store/slice/jobSlots";
-import { DeckMutator, DeckSelector } from "@/game/store/slice/deck";
 import { PlayersMutator } from "@/game/store/slice/players";
 import { scoreUnfinishedProjects } from "./scoreUnfinishedProjects";
-import { discardJobCards, refillJobSlots } from "../slashWildJob";
+import { discardJobCards, drawJobCards, refillJobSlots } from "../slashWildJob";
 
 type EventCardHandler = {
   start: GameHookHandler;
@@ -27,12 +26,12 @@ const endGameAfterThisRound: EventCardHandler = {
 
 // 人力釋出: Discard all job cards from the table and refill to maxJobSlots
 const discardAndRefillAllWorkerSlots: EventCardHandler = {
-  start: ({ G }) => {
+  start: ({ G, random }) => {
     const allJobCards = [...G.table.jobSlots];
     JobSlotsMutator.removeJobCards(G.table.jobSlots, allJobCards);
     // A synthetic 斜槓青年 wild card is never discarded into the job deck.
     discardJobCards(G, allJobCards);
-    refillJobSlots(G);
+    refillJobSlots(G, random);
   },
 };
 
@@ -75,11 +74,10 @@ const theOnlyPlayerWithTheLowestVictoryPointsGetsOneExtraActionToken: EventCardH
 
 // 四大自由: Immediately add 2 more job cards; at end of round, last player chooses 2 to discard.
 const addTwoWorkerSlots: EventCardHandler = {
-  start: ({ G }) => {
+  start: ({ G, random }) => {
     const extendedMax = RuleSelector.getTableMaxJobSlots(G.rules) + 2;
     RuleMutator.setTableMaxJobSlots(G.rules, extendedMax);
-    const newCards = DeckSelector.peek(G.decks.jobs, 2);
-    DeckMutator.draw(G.decks.jobs, 2);
+    const newCards = drawJobCards(G, 2, random);
     JobSlotsMutator.addJobCards(G.table.jobSlots, newCards);
     // Record the added card IDs so the UI can prompt the last player to choose 2 to discard.
     G.table.fourFreedomsPendingDiscards = newCards.map(c => c.id);

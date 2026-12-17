@@ -15,7 +15,7 @@ export type Recruit = (
   options?: ActionExecutionOptions,
 ) => void;
 
-export const recruit: GameMove<Recruit> = ({ G, ctx, playerID }, jobCardId, projectSlotId, assignedJobName, options) => {
+export const recruit: GameMove<Recruit> = ({ G, ctx, playerID, random }, jobCardId, projectSlotId, assignedJobName, options) => {
   // Shared validation: same predicates the client preflight runs. Whether
   // assignedJobName may override the requirement is derived from
   // authoritative event state inside the validator.
@@ -53,5 +53,5 @@ export const recruit: GameMove<Recruit> = ({ G, ctx, playerID }, jobCardId, proj
   ProjectSlotMutator.assignWorker(activeProject, assignment.jobName, playerID, initialContributionValue);
 
   // Refill job card (counts real cards only; the wild card is not a market slot)
-  refillJobSlots(G);
+  refillJobSlots(G, random);
 };

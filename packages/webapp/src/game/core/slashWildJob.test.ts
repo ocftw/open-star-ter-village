@@ -95,8 +95,10 @@ const makeG = ({ marked = true } = {}): GameState => {
   return G;
 };
 
+const random = { Shuffle: <T,>(cards: T[]) => [...cards] };
+
 const hookContext = (G: GameState, currentPlayer = '0') =>
-  ({ G, ctx: { currentPlayer } as Ctx }) as never;
+  ({ G, ctx: { currentPlayer } as Ctx, random }) as never;
 
 /** Market with player '0's wild card dealt. */
 const withWild = (opts?: { marked?: boolean }) => {
@@ -123,7 +125,7 @@ const inPiles = (G: GameState) =>
   [...G.decks.jobs.drawPile, ...G.decks.jobs.discardPile].some(isSlashWildJobCard);
 
 const moveCtx = (G: GameState, playerID = '0') =>
-  ({ G, playerID, ctx: { currentPlayer: playerID } }) as never;
+  ({ G, playerID, ctx: { currentPlayer: playerID }, random }) as never;
 
 describe('slash wild job helpers', () => {
   it('id format is slash-<playerID>-<round> and encodes the owner', () => {

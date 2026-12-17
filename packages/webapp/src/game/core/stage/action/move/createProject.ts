@@ -16,7 +16,7 @@ export type CreateProject = (
   options?: ActionExecutionOptions,
 ) => void;
 
-export const createProject: GameMove<CreateProject> = ({ G, ctx, playerID }, projectCardId, jobCardId, assignedJobName, options) => {
+export const createProject: GameMove<CreateProject> = ({ G, ctx, playerID, random }, projectCardId, jobCardId, assignedJobName, options) => {
   // Shared validation: same predicates the client preflight runs. Whether
   // assignedJobName may override the requirement is derived from
   // authoritative event state inside the validator.
@@ -61,7 +61,7 @@ export const createProject: GameMove<CreateProject> = ({ G, ctx, playerID }, pro
   ProjectSlotMutator.assignWorker(projectSlot, assignment.jobName, playerID, initialContributionValue);
 
   // Refill job card (counts real cards only; the wild card is not a market slot)
-  refillJobSlots(G);
+  refillJobSlots(G, random);
 
   const victoryPoints = RuleSelector.getActionVictoryPoints(G.rules, 'createProject');
   ScoreBoardMutator.add(G.table.scoreBoard, playerID, victoryPoints);

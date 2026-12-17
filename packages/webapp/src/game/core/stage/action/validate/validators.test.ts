@@ -398,10 +398,13 @@ describe('recruit move with 斜槓青年 target (legacy unmarked game)', () => {
     const G = makeG();
     RuleMutator.setEventIgnoreFirstWorkerRequirement(G.rules, ['0'], true);
     const slot = withActiveProject(G); // '0' already holds 工程師 on the project
+    // Enough cards to fill the market, so the played card is not recycled right back.
+    const deckSize = RuleSelector.getTableMaxJobSlots(G.rules);
+    G.decks.jobs.drawPile = Array.from({ length: deckSize }, (_, i) => ({ id: `d${i}`, name: '工程師' }));
     const apBefore = G.players['0'].token.actions;
     const workersBefore = G.players['0'].token.workers;
 
-    const result = recruit({ G, playerID: '0', ctx: { currentPlayer: '0' } } as never, 'j2', slot.id, '美術設計');
+    const result = recruit({ G, playerID: '0', ctx: { currentPlayer: '0' }, random: { Shuffle: <T,>(cards: T[]) => cards } } as never, 'j2', slot.id, '美術設計');
 
     expect(result).toBeUndefined(); // move completed, no INVALID_MOVE
     // Contribution lands under the chosen required position — never the card's own name.

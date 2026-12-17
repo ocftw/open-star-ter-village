@@ -1,9 +1,9 @@
-import { PlayerID } from 'boardgame.io';
+import { FnContext, PlayerID } from 'boardgame.io';
 import { JobCard } from '@/game/card';
 import { GameState } from '@/game/store/store';
 import { Rule, RuleMutator, RuleSelector } from '@/game/store/slice/rule';
 import { JobSlots } from '@/game/store/slice/jobSlots';
-import { DeckMutator, DeckSelector } from '@/game/store/slice/deck';
+import { DeckMutator } from '@/game/store/slice/deck';
 import { GameHookHandler } from './type';
 
 /**
@@ -134,11 +134,18 @@ export const discardJobCards = (G: Pick<GameState, 'decks'>, cards: JobCard[]): 
   DeckMutator.discard(G.decks.jobs, cards.filter((card) => !isSlashWildJobCard(card)));
 };
 
+type Shuffler = Pick<FnContext['random'], 'Shuffle'>;
+
+/** Draw job cards; a short job deck is topped up with the shuffled discards first. */
+export const drawJobCards = (G: Pick<GameState, 'decks'>, n: number, random: Shuffler): JobCard[] =>
+  DeckMutator.drawWithRecycledDiscards(G.decks.jobs, n, random.Shuffle);
+
 /** Refill the market up to maxJobSlots REAL cards from the job deck. */
-export const refillJobSlots = (G: Pick<GameState, 'rules' | 'table' | 'decks'>): void => {
+export const refillJobSlots = (
+  G: Pick<GameState, 'rules' | 'table' | 'decks'>,
+  random: Shuffler,
+): void => {
   const maxJobSlots = RuleSelector.getTableMaxJobSlots(G.rules);
   const refillCardNumber = Math.max(0, maxJobSlots - getNumRealJobSlots(G.table.jobSlots));
-  const jobCards = DeckSelector.peek(G.decks.jobs, refillCardNumber);
-  DeckMutator.draw(G.decks.jobs, refillCardNumber);
-  G.table.jobSlots.push(...jobCards);
+  G.table.jobSlots.push(...drawJobCards(G, refillCardNumber, random));
 };

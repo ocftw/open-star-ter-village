@@ -276,7 +276,8 @@ const makeContext = () => {
   PlayersMutator.resetActionTokens(G.players, 'bob', 4);
   PlayersMutator.resetActionTokens(G.players, 'charlie', 4);
   ScoreBoardMutator.initialize(G.table.scoreBoard, ['alice', 'bob', 'charlie']);
-  return { G, events: { endGame: jest.fn() } } as any;
+  const random = { Shuffle: <T,>(cards: T[]) => [...cards] };
+  return { G, random, events: { endGame: jest.fn() } } as any;
 };
 
 describe('eventCardHandlers - end_game_after_this_round', () => {
@@ -520,7 +521,12 @@ describe('加班 Overtime token — regular moves with { useOvertime }', () => {
     PlayersMutator.resetWorkerTokens(ctx.G.players, 'alice', 12);
     const jobCard = makeJobCard('j1', '工程師');
     JobSlotsMutator.addJobCards(ctx.G.table.jobSlots, [jobCard]);
-    DeckMutator.initialize(ctx.G.decks.jobs, [makeJobCard('d1', '美術設計')]);
+    // Enough cards to fill the market, so the played card is not recycled right back.
+    const deckSize = RuleSelector.getTableMaxJobSlots(ctx.G.rules);
+    DeckMutator.initialize(
+      ctx.G.decks.jobs,
+      Array.from({ length: deckSize }, (_, i) => makeJobCard(`d${i}`, '美術設計')),
+    );
     return { ...ctx, playerID: 'alice', ctx: { currentPlayer: 'alice' } };
   };
 

@@ -7,7 +7,7 @@ import { ActionExecutionOptions, ActionValidationError, validateRemoveAndRefillJ
 import { applyActionCost } from './applyActionCost';
 
 export type RemoveAndRefillJobs = (jobCardIds: string[], options?: ActionExecutionOptions) => void;
-export const removeAndRefillJobs: GameMove<RemoveAndRefillJobs> = ({ G, playerID }, jobCardIds, options) => {
+export const removeAndRefillJobs: GameMove<RemoveAndRefillJobs> = ({ G, playerID, random }, jobCardIds, options) => {
   // Shared validation: same predicates the client preflight runs.
   const result = validateRemoveAndRefillJobs(G, playerID, jobCardIds, options);
   if (!result.valid) {
@@ -24,7 +24,7 @@ export const removeAndRefillJobs: GameMove<RemoveAndRefillJobs> = ({ G, playerID
   discardJobCards(G, jobCardsToRemove);
 
   // refill job cards up to maxJobSlots real cards
-  refillJobSlots(G);
+  refillJobSlots(G, random);
 
   const victoryPoints = RuleSelector.getActionVictoryPoints(G.rules, 'removeAndRefillJobs');
   ScoreBoardMutator.add(G.table.scoreBoard, playerID, victoryPoints);
