@@ -2717,3 +2717,20 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   .m-dock__sheet { animation: none; }
 }
 /* ===== end issue 521 ===== */
+
+/* Read-only rules dialog (#519): bounded height, body scrolls, close stays reachable. */
+.modal:has(.tutorial-dialog) {
+  max-height: calc(100dvh - 48px);
+  overflow: hidden;
+  box-sizing: border-box;
+}
+.modal:has(.tutorial-dialog)[open] { display: flex; flex-direction: column; }
+.tutorial-dialog { display: flex; flex-direction: column; min-height: 0; flex: 1; }
+.tutorial-dialog__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.tutorial-dialog__title { margin: 0; font-size: 20px; font-weight: 800; }
+.tutorial-dialog__body { overflow-y: auto; min-height: 0; max-height: calc(100dvh - 160px); font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tutorial-dialog__block { margin: 0; display: inline; }
+.tutorial-cost { white-space: nowrap; }
+@media (max-width: 480px) {
+  .modal:has(.tutorial-dialog) { max-width: calc(100vw - 16px); padding: 16px; }
+}

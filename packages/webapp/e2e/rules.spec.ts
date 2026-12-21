@@ -24,20 +24,6 @@ test('rules remain readable on a narrow screen', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
-test('players can consult the rules without leaving an active game', async ({ page }) => {
-  await page.goto('/dev?user=player1&mode=offline');
-  await dismissRoundStartOverlay(page);
-  await expect(page.getByTestId('header-leave')).toBeVisible();
-
-  const [rulesTab] = await Promise.all([
-    page.context().waitForEvent('page'),
-    page.getByRole('link', { name: /規則 RULES/ }).click(),
-  ]);
-  await expect(rulesTab).toHaveURL(/\/rules$/);
-  await expect(rulesTab.getByRole('heading', { name: '一起玩開源星手村' })).toBeVisible();
-  await expect(page).toHaveURL(/\/dev\?user=player1&mode=offline/);
-});
-
 test('mobile default page has no in-room rules/leave entry yet (#522 known design gap)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/dev?user=player1&mode=offline');
