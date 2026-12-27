@@ -75,7 +75,7 @@ test('project card modal is interactive on Netlify', async ({
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole('heading', { name: 'Democracy OS' }),
+    dialog.getByRole('heading', { name: '網路自由小聚' }),
   ).toBeVisible();
   expect(failures.pageErrors).toEqual([]);
   expect(failures.requestFailures).toEqual([]);
