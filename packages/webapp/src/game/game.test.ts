@@ -389,7 +389,7 @@ import { ProjectSlotMutator, ProjectSlotSelector } from './store/slice/projectSl
 import { ProjectCard } from './card';
 
 const makeProjectCard = (id: string, requirements: Record<string, number>): ProjectCard =>
-  ({ id, name: id, type: 'open_source', difficulty: 1, requirements } as unknown as ProjectCard);
+  ({ id, name: id, difficulty: 1, requirements } as unknown as ProjectCard);
 
 describe('scoreUnfinishedProjects', () => {
   const makeCtx = () => {
