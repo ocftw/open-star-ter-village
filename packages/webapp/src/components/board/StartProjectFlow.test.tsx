@@ -21,10 +21,10 @@ const project = (id: string, ...names: string[]): ProjectCard => ({
   id, name: id, type: '開放政府', difficulty: 1, description: '',
   requirements: Object.fromEntries(names.map((name) => [name, 2])),
 });
-const hand = [project('P1', '文字工作者'), project('P2', '工程師', '美術設計'), project('P3', '美術設計')];
+const hand = [project('P1', '文字編輯'), project('P2', '工程師', '視覺設計'), project('P3', '視覺設計')];
 const jobs = [
-  { id: 'J1', name: '文字工作者' }, { id: 'J2', name: '工程師' },
-  { id: 'J3', name: '法務專家' }, { id: 'J4', name: '美術設計' },
+  { id: 'J1', name: '文字編輯' }, { id: 'J2', name: '工程師' },
+  { id: 'J3', name: '法務合規' }, { id: 'J4', name: '視覺設計' },
 ];
 
 function makeGame(event: 'legacy' | 'wild' | false) {
@@ -100,7 +100,7 @@ it('opens empty nonmodal slots and filters both rails, with removable selections
   expect(jobSlot().textContent).toBe('點選下方人力卡');
   tap('job-card-J4');
   expect(projectSlot().textContent).toContain('P2');
-  expect(jobSlot().textContent).toContain('美術設計');
+  expect(jobSlot().textContent).toContain('視覺設計');
   expect(confirm().disabled).toBe(false);
   tap('start-clear-project');
   expect(ids('hand')).toEqual(['P2', 'P3', 'P1']);
@@ -133,12 +133,12 @@ it.each(['project', 'job'] as const)('opens the marked picker after both slots a
     expect(screen.queryByTestId('start-wild-picker')).toBeNull();
   }
   tap(pair[1]);
-  expect(picker().getAllByRole('button').map((button) => button.textContent)).toEqual(['工程師', '美術設計', '取消']);
+  expect(picker().getAllByRole('button').map((button) => button.textContent)).toEqual(['工程師', '視覺設計', '取消']);
   expect(confirm().disabled).toBe(true);
-  fireEvent.click(picker().getByRole('button', { name: '美術設計' }));
+  fireEvent.click(picker().getByRole('button', { name: '視覺設計' }));
   expect(confirm().disabled).toBe(false);
   tap('hand-card-P3');
-  expect(picker().getByRole('button', { name: '美術設計' }).getAttribute('aria-pressed')).toBe('false');
+  expect(picker().getByRole('button', { name: '視覺設計' }).getAttribute('aria-pressed')).toBe('false');
   expect(confirm().disabled).toBe(true);
 });
 
@@ -147,11 +147,11 @@ it('legacy override clears the assignment on replacement and reopens a canceled 
   tap('job-card-J3');
   expect(ids('hand')).toEqual(['P1', 'P2', 'P3']);
   tap('hand-card-P2');
-  expect(picker().getAllByRole('button').map((button) => button.textContent)).toEqual(['工程師', '美術設計', '取消']);
+  expect(picker().getAllByRole('button').map((button) => button.textContent)).toEqual(['工程師', '視覺設計', '取消']);
   fireEvent.click(picker().getByRole('button', { name: /^取消$/ }));
   expect(screen.queryByTestId('start-wild-picker')).toBeNull();
   expect(projectSlot().textContent).toContain('P2');
-  expect(jobSlot().textContent).toContain('法務專家');
+  expect(jobSlot().textContent).toContain('法務合規');
   expect(confirm().disabled).toBe(true);
   expect(screen.queryByTestId('profession-target-工程師')).toBeNull();
   tap('start-assign');
@@ -160,10 +160,10 @@ it('legacy override clears the assignment on replacement and reopens a canceled 
   tap('job-card-J1');
   expect(picker().getByRole('button', { name: '工程師' }).getAttribute('aria-pressed')).toBe('false');
   expect(confirm().disabled).toBe(true);
-  fireEvent.click(picker().getByRole('button', { name: '美術設計' }));
+  fireEvent.click(picker().getByRole('button', { name: '視覺設計' }));
   tap('ca-confirm');
   expect(createProject).toHaveBeenCalledTimes(1);
-  expect(createProject).toHaveBeenCalledWith('P2', 'J1', '美術設計', undefined);
+  expect(createProject).toHaveBeenCalledWith('P2', 'J1', '視覺設計', undefined);
 });
 
 it.each(['project', 'job'] as const)('legacy override loses only the later pick on entitlement loss (%s first)', (first) => {

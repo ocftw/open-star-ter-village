@@ -29,11 +29,11 @@ const PROJECT_CARD: ProjectCard = {
   type: '開放政府',
   difficulty: 1,
   description: '',
-  requirements: { 工程師: 4, 美術設計: 2 },
+  requirements: { 工程師: 4, 視覺設計: 2 },
 };
 
 const JOB_ENGINEER = { id: 'j1', name: '工程師' };
-const JOB_LAWYER = { id: 'j2', name: '法務專家' };
+const JOB_LAWYER = { id: 'j2', name: '法務合規' };
 
 /**
  * Playable baseline: player '0' with tokens, one project card in hand, two job cards on the table.
@@ -120,7 +120,7 @@ describe('validateCreateProject', () => {
   it('PROJECT_JOB_NOT_REQUIRED with the job name in details', () => {
     const result = validateCreateProject(makeG(), '0', 'p1', 'j2');
     expectReason(result, 'PROJECT_JOB_NOT_REQUIRED');
-    if (!result.valid) expect(result.details).toEqual({ jobName: '法務專家' });
+    if (!result.valid) expect(result.details).toEqual({ jobName: '法務合規' });
   });
 
   it('legacy: PROFESSION_TARGET_REQUIRED for a mismatched card under 斜槓青年 without a target', () => {
@@ -152,7 +152,7 @@ describe('validateRecruit', () => {
     const G = makeG();
     const slot = withActiveProject(G);
     // recruit a different profession the player has not taken yet
-    JobSlotsMutator.addJobCards(G.table.jobSlots, [{ id: 'j3', name: '美術設計' }]);
+    JobSlotsMutator.addJobCards(G.table.jobSlots, [{ id: 'j3', name: '視覺設計' }]);
     expect(validateRecruit(G, '0', 'j3', slot.id).valid).toBe(true);
   });
 
@@ -212,13 +212,13 @@ describe('validateRecruit', () => {
 
     it('JOB_REQUIREMENT_FULFILLED for a fulfilled target position', () => {
       const { G, slot } = withEvent();
-      ProjectSlotMutator.assignWorker(slot, '美術設計', '1', 2); // 2/2 fulfilled by another player
-      expectReason(validateRecruit(G, '0', 'j2', slot.id, '美術設計'), 'JOB_REQUIREMENT_FULFILLED');
+      ProjectSlotMutator.assignWorker(slot, '視覺設計', '1', 2); // 2/2 fulfilled by another player
+      expectReason(validateRecruit(G, '0', 'j2', slot.id, '視覺設計'), 'JOB_REQUIREMENT_FULFILLED');
     });
 
     it('passes with a valid open target position', () => {
       const { G, slot } = withEvent();
-      expect(validateRecruit(G, '0', 'j2', slot.id, '美術設計').valid).toBe(true);
+      expect(validateRecruit(G, '0', 'j2', slot.id, '視覺設計').valid).toBe(true);
     });
   });
 });
@@ -250,7 +250,7 @@ describe('validateContributeOwnedProjects / validateContributeJoinedProjects', (
     const G = makeG();
     const slot = withActiveProject(G, '0');
     expectReason(
-      validateContributeOwnedProjects(G, '0', [{ projectSlotId: slot.id, jobName: '美術設計', value: 1 }]),
+      validateContributeOwnedProjects(G, '0', [{ projectSlotId: slot.id, jobName: '視覺設計', value: 1 }]),
       'NO_WORKER_ON_JOB',
     );
   });
@@ -364,8 +364,8 @@ describe('validateOvertime (加班 Overtime token)', () => {
 describe('bilingual messages', () => {
   it('interpolates dynamic values from details', () => {
     expect(
-      getActionErrorMessage({ valid: false, reason: 'PROJECT_JOB_NOT_REQUIRED', details: { jobName: '法務專家' } }),
-    ).toBe('這個專案沒有「法務專家」的職業位置。 · This project has no 法務專家 position.');
+      getActionErrorMessage({ valid: false, reason: 'PROJECT_JOB_NOT_REQUIRED', details: { jobName: '法務合規' } }),
+    ).toBe('這個專案沒有「法務合規」的職業位置。 · This project has no 法務合規 position.');
     expect(
       getActionErrorMessage({ valid: false, reason: 'INSUFFICIENT_ACTION_TOKENS', details: { required: 2, available: 0 } }),
     ).toContain('2');
@@ -404,13 +404,13 @@ describe('recruit move with 斜槓青年 target (legacy unmarked game)', () => {
     const apBefore = G.players['0'].token.actions;
     const workersBefore = G.players['0'].token.workers;
 
-    const result = recruit({ G, playerID: '0', ctx: { currentPlayer: '0' }, random: { Shuffle: <T,>(cards: T[]) => cards } } as never, 'j2', slot.id, '美術設計');
+    const result = recruit({ G, playerID: '0', ctx: { currentPlayer: '0' }, random: { Shuffle: <T,>(cards: T[]) => cards } } as never, 'j2', slot.id, '視覺設計');
 
     expect(result).toBeUndefined(); // move completed, no INVALID_MOVE
     // Contribution lands under the chosen required position — never the card's own name.
     // recruit's initial contribution value is 2 under the current rules
-    expect(slot.contributions).toContainEqual({ jobName: '美術設計', worker: '0', value: 2 });
-    expect(slot.contributions.some((c) => c.jobName === '法務專家')).toBe(false);
+    expect(slot.contributions).toContainEqual({ jobName: '視覺設計', worker: '0', value: 2 });
+    expect(slot.contributions.some((c) => c.jobName === '法務合規')).toBe(false);
     // Card removed from the market, costs charged once, entitlement consumed.
     expect(G.table.jobSlots.some((c) => c.id === 'j2')).toBe(false);
     expect(G.players['0'].token.actions).toBe(apBefore - 1);

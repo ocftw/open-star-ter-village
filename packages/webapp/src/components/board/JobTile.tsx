@@ -65,7 +65,7 @@ export default function JobTile({
     </span>
   ) : (
     <>
-      {meta && <CharacterAvatar role={meta.role} />}
+      {meta && <CharacterAvatar role={meta.role} title={name} />}
       {nameLabel}
     </>
   );

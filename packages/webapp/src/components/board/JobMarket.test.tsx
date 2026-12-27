@@ -27,7 +27,7 @@ function Market({ gameContext, idle }: { gameContext: GameContext; idle: boolean
   );
 }
 
-const NAMES = ['工程師', '美術設計', '公務人員', '法務專家', '文字工作者', '議題工作者', '行銷公關', '工程師'];
+const NAMES = ['工程師', '視覺設計', '公務員', '法務合規', '文字編輯', '議題工作者', '社群行銷', '工程師'];
 
 function setup({
   players = ['0', '1', '2'],
@@ -197,7 +197,7 @@ it('orders eligible workers first in START and restores market G order on exit',
   const { store } = setup({ jobs: 4, change: (G) => {
     PlayersMutator.resetWorkerTokens(G.players, '0', 12);
     PlayersMutator.addProjects(G.players, '0', [{
-      id: 'project', name: '專案', type: '開放政府', description: '', difficulty: 1, requirements: { 法務專家: 2 },
+      id: 'project', name: '專案', type: '開放政府', description: '', difficulty: 1, requirements: { 法務合規: 2 },
     }]);
   } });
   const order = () => screen.getAllByTestId(/^job-card-/).map((tile) => tile.getAttribute('data-testid'));

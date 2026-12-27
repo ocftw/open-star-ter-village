@@ -27,17 +27,17 @@
   /* ——— Job role palette (printed cards) ——— */
   --job-eng: #287168; /* 工程師 engineer */
   --job-eng-soft: #cfe4e0;
-  --job-design: #6f8d50; /* 美術設計 designer */
+  --job-design: #6f8d50; /* 視覺設計 designer */
   --job-design-soft: #dde6cf;
-  --job-civil: #2a6780; /* 公務人員 civil servant */
+  --job-civil: #2a6780; /* 公務員 civil servant */
   --job-civil-soft: #cfdde4;
-  --job-legal: #474c79; /* 法務專家 legal */
+  --job-legal: #474c79; /* 法務合規 legal */
   --job-legal-soft: #d6d6e3;
-  --job-writer: #b18b42; /* 文字工作者 writer */
+  --job-writer: #b18b42; /* 文字編輯 writer */
   --job-writer-soft: #efe2c3;
   --job-issue: #984334; /* 議題工作者 issue worker */
   --job-issue-soft: #f3d8d1;
-  --job-marketing: #b76a46; /* 行銷公關 marketing */
+  --job-marketing: #b76a46; /* 社群行銷 marketing */
   --job-marketing-soft: #f4dccd;
 
   /* ——— Project types ——— */

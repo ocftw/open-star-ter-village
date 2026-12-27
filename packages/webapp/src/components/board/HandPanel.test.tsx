@@ -25,7 +25,7 @@ function setup(opts: { wild?: boolean; hand?: ProjectCard[]; playerID?: string |
   PlayersMutator.addProjects(G.players, '0', hand);
   if (wild) {
     RuleMutator.setEventIgnoreFirstWorkerRequirement(G.rules, ['0'], true);
-    G.table.jobSlots = [{ id: 'legal', name: '法務專家' }];
+    G.table.jobSlots = [{ id: 'legal', name: '法務合規' }];
   }
   const gameContext = { G, ctx: { currentPlayer: '0' }, moves: {}, playerID } as unknown as GameContext;
   const store = makeStore();

@@ -51,7 +51,7 @@ const PROJECT: ProjectCard = {
   type: '開放政府',
   difficulty: 1,
   description: '',
-  requirements: { 工程師: 4, 美術設計: 2 },
+  requirements: { 工程師: 4, 視覺設計: 2 },
 };
 const SLASH_EVENT: EventCard = {
   id: 'e-slash',
@@ -62,7 +62,7 @@ const SLASH_EVENT: EventCard = {
 };
 
 const ENGINEER = { id: 'j1', name: '工程師' };
-const LAWYER = { id: 'j2', name: '法務專家' };
+const LAWYER = { id: 'j2', name: '法務合規' };
 const WILD_0 = { id: 'slash-0-1', name: SLASH_WILD_JOB_NAME };
 const WILD_1 = { id: 'slash-1-1', name: SLASH_WILD_JOB_NAME };
 const EXPIRED_WILD = { ...WILD_0, id: 'slash-0-0' };
@@ -307,7 +307,7 @@ describe('playerView', () => {
 });
 
 describe('validateCreateProject (marked)', () => {
-  it.each(['工程師', '美術設計'])('the wild card may fill any required profession (%s)', (job) => {
+  it.each(['工程師', '視覺設計'])('the wild card may fill any required profession (%s)', (job) => {
     expect(validateCreateProject(withWild(), '0', 'p1', WILD_0.id, job).valid).toBe(true);
   });
 
@@ -317,7 +317,7 @@ describe('validateCreateProject (marked)', () => {
 
   it('the wild card rejects a profession the project does not require', () => {
     expectReason(
-      validateCreateProject(withWild(), '0', 'p1', WILD_0.id, '法務專家'),
+      validateCreateProject(withWild(), '0', 'p1', WILD_0.id, '法務合規'),
       'PROFESSION_TARGET_UNAVAILABLE',
     );
   });
@@ -356,7 +356,7 @@ describe('validateRecruit (marked)', () => {
   it('the wild card may fill any open required profession', () => {
     const G = withWild();
     const slot = withActiveProject(G);
-    expect(validateRecruit(G, '0', WILD_0.id, slot.id, '美術設計').valid).toBe(true);
+    expect(validateRecruit(G, '0', WILD_0.id, slot.id, '視覺設計').valid).toBe(true);
   });
 
   it('requires a valid assignedJobName', () => {
@@ -370,7 +370,7 @@ describe('validateRecruit (marked)', () => {
     const G = withWild();
     const slot = withActiveProject(G);
     G.table.round += 1;
-    expectReason(validateRecruit(G, '0', WILD_0.id, slot.id, '美術設計'), 'JOB_CARD_NOT_ON_TABLE');
+    expectReason(validateRecruit(G, '0', WILD_0.id, slot.id, '視覺設計'), 'JOB_CARD_NOT_ON_TABLE');
   });
 
   it('per-player duplicate check applies to the assigned profession', () => {
@@ -382,14 +382,14 @@ describe('validateRecruit (marked)', () => {
   it('fulfilled check applies to the assigned profession', () => {
     const G = withWild();
     const slot = withActiveProject(G);
-    ProjectSlotMutator.assignWorker(slot, '美術設計', '1', 2); // 2/2
-    expectReason(validateRecruit(G, '0', WILD_0.id, slot.id, '美術設計'), 'JOB_REQUIREMENT_FULFILLED');
+    ProjectSlotMutator.assignWorker(slot, '視覺設計', '1', 2); // 2/2
+    expectReason(validateRecruit(G, '0', WILD_0.id, slot.id, '視覺設計'), 'JOB_REQUIREMENT_FULFILLED');
   });
 
   it('an ordinary mismatched card is rejected even while entitled', () => {
     const G = withWild();
     const slot = withActiveProject(G);
-    expectReason(validateRecruit(G, '0', LAWYER.id, slot.id, '美術設計'), 'PROJECT_JOB_NOT_REQUIRED');
+    expectReason(validateRecruit(G, '0', LAWYER.id, slot.id, '視覺設計'), 'PROJECT_JOB_NOT_REQUIRED');
   });
 });
 
@@ -430,9 +430,9 @@ describe('moves (marked)', () => {
   it('createProject with the wild card records the assigned profession and consumes the entitlement', () => {
     const G = withWild();
     const drawBefore = G.decks.jobs.drawPile.length;
-    createProject(moveCtx(G), 'p1', WILD_0.id, '美術設計');
+    createProject(moveCtx(G), 'p1', WILD_0.id, '視覺設計');
     const slot = ProjectBoardSelector.getSlotByCard(G.table.projectBoard, PROJECT);
-    expect(slot.contributions).toContainEqual({ jobName: '美術設計', worker: '0', value: 1 });
+    expect(slot.contributions).toContainEqual({ jobName: '視覺設計', worker: '0', value: 1 });
     expect(slot.contributions.some((c) => c.jobName === SLASH_WILD_JOB_NAME)).toBe(false);
     expect(RuleSelector.canIgnoreFirstWorkerRequirement(G.rules, '0')).toBe(false);
     expect(G.table.jobSlots.some(isSlashWildJobCard)).toBe(false);
@@ -448,8 +448,8 @@ describe('moves (marked)', () => {
   it('recruit with the wild card records the assigned profession and consumes the entitlement', () => {
     const G = withWild();
     const slot = withActiveProject(G);
-    recruit(moveCtx(G), WILD_0.id, slot.id, '美術設計');
-    expect(slot.contributions).toContainEqual({ jobName: '美術設計', worker: '0', value: 2 });
+    recruit(moveCtx(G), WILD_0.id, slot.id, '視覺設計');
+    expect(slot.contributions).toContainEqual({ jobName: '視覺設計', worker: '0', value: 2 });
     expect(RuleSelector.canIgnoreFirstWorkerRequirement(G.rules, '0')).toBe(false);
     expect(G.table.jobSlots.some(isSlashWildJobCard)).toBe(false);
     expect(inPiles(G)).toBe(false);
@@ -467,7 +467,7 @@ describe('moves (marked)', () => {
 
     // …and the wild card is still playable afterwards (overtime not needed: recruit slot is free).
     const slot = ProjectBoardSelector.getSlotByCard(G.table.projectBoard, PROJECT);
-    recruit(moveCtx(G), WILD_0.id, slot.id, '美術設計');
+    recruit(moveCtx(G), WILD_0.id, slot.id, '視覺設計');
     expect(RuleSelector.canIgnoreFirstWorkerRequirement(G.rules, '0')).toBe(false);
     expect(inPiles(G)).toBe(false);
   });

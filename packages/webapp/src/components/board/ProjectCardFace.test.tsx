@@ -8,7 +8,7 @@ import ProjectCardFace from './ProjectCardFace';
 
 const card: ProjectCard = {
   id: 'p1', name: '一個非常非常長的專案名稱需要換行顯示而不是被截斷', type: '開放政府', difficulty: 3,
-  description: '', requirements: { 美術設計: 4, 工程師: 8 },
+  description: '', requirements: { 視覺設計: 4, 工程師: 8 },
 };
 
 test('shows difficulty stars, the name and one dl row per requirement', () => {
@@ -18,11 +18,11 @@ test('shows difficulty stars, the name and one dl row per requirement', () => {
   expect(within(face).getByRole('heading', { name: card.name })).toBeTruthy();
   const terms = Array.from(face.querySelectorAll('dt')).map((dt) => dt.textContent);
   const counts = Array.from(face.querySelectorAll('dd')).map((dd) => dd.textContent);
-  expect(terms).toEqual(['美術設計', '工程師']);
+  expect(terms).toEqual(['視覺設計', '工程師']);
   expect(counts).toEqual(['4', '8']);
   expect(face.querySelector('.project-card__type, .tag-en, svg, img')).toBeNull();
-  expect(face.getAttribute('data-requirements')).toBe('美術設計,工程師');
-  expect(JSON.parse(face.getAttribute('data-job-requirements')!)).toEqual({ 美術設計: 4, 工程師: 8 });
+  expect(face.getAttribute('data-requirements')).toBe('視覺設計,工程師');
+  expect(JSON.parse(face.getAttribute('data-job-requirements')!)).toEqual({ 視覺設計: 4, 工程師: 8 });
   expect(face.getAttribute('data-visual-state')).toBe('default');
   expect(face.classList.contains('project-card')).toBe(true);expect(face.classList.contains('project-card--compact')).toBe(true);expect(face.classList.contains('project-card--default')).toBe(true);;
 });
@@ -64,17 +64,17 @@ test('profession picker rows are pressable targets that do not select the card',
       card={card}
       data-testid="face"
       onClick={onClick}
-      professionPicker={{ eligibleJobNames: ['美術設計'], selectedJobName: '美術設計', onPick }}
+      professionPicker={{ eligibleJobNames: ['視覺設計'], selectedJobName: '視覺設計', onPick }}
     />,
   );
-  const row = screen.getByTestId('profession-target-美術設計');
+  const row = screen.getByTestId('profession-target-視覺設計');
   expect(row.getAttribute('role')).toBe('button');
   expect(row.getAttribute('aria-pressed')).toBe('true');
   expect(screen.queryByTestId('profession-target-工程師')).toBeNull();
   fireEvent.click(row);
   fireEvent.keyDown(row, { key: 'Enter' });
   expect(onPick).toHaveBeenCalledTimes(2);
-  expect(onPick).toHaveBeenCalledWith('美術設計');
+  expect(onPick).toHaveBeenCalledWith('視覺設計');
   expect(onClick).not.toHaveBeenCalled();
 });
 

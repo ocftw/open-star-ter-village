@@ -4,12 +4,12 @@ import { expect, test, type Page } from '@playwright/test';
 import { confirmButton, endTurnButton, dismissRoundStartOverlay, selectDevPerspective, type DevPerspective, openActionPanel } from './devTools';
 
 const setups = [
-  ['player1', '37hg6q', '6tgd3p'],  // Round 1: Alice starts 國民法官 with 公務人員.
-  ['player2', 'edfu208', 'jv6e37o'], // Bob starts 公共政策網路參與平台 with 議題工作者.
-  ['player3', 'i2n71f', 'qm86c4o'],  // Charlie starts 求職天眼通 with 議題工作者.
+  ['player1', '37hg6q', '6tgd3p'],  // Round 1: Alice starts 國民法官 with 公務員.
+  ['player2', 'edfu208', 'jv6e37o'], // Bob starts 公共政策網路參與平臺 with 議題工作者.
+  ['player3', 'i2n71f', '1ts8gf8'],  // Charlie starts Panoramax with 文字編輯.
   ['player1', 'h7v1cs', 's2ujq4'],   // Round 2: Alice starts 新酷音輸入法 with 工程師.
-  ['player2', 'ekm2hvo', 'qqu7eno'], // Bob starts 台灣賄選實價登錄地圖 with 工程師.
-  ['player3', 'ilrt64', 'b4d7a5'],   // Charlie starts 國家寶藏 with 文字工作者.
+  ['player2', 'ekm2hvo', 'qqu7eno'], // Bob starts 歐噴資料庫 with 工程師.
+  ['player3', 'ilrt64', 'b4d7a5'],   // Charlie starts 國家寶藏 with 文字編輯.
 ] as const satisfies readonly (readonly [DevPerspective, string, string])[];
 
 const panel = (page: Page) => page.getByTestId('context-action');
@@ -207,7 +207,7 @@ for (const width of [1280, 390]) {
     await expect(faded).toHaveCount(5);
     await expect(page.getByTestId('projects-yours').getByTestId('contribution-increment')).toHaveCount(0);
     await expect(page.getByTestId('projects-others').getByTestId('contribution-increment')).toHaveCount(1);
-    await joined.getByRole('heading', { name: '台灣賄選實價登錄地圖' }).click();
+    await joined.getByRole('heading', { name: '歐噴資料庫' }).click();
     await expect(panel(page)).toHaveAttribute('data-mode', 'contributeJoinedProjects');
     await expect(bar(page)).toHaveCount(0);
     for (let i = 0; i < 5; i++) await plusJoined.click();

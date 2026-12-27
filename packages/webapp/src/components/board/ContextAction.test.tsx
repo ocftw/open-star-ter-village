@@ -37,7 +37,7 @@ import { StartProjectContext, useStartProject } from './useStartProject';
 
 const card: ProjectCard = {
   id: 'hand-project', name: '測試專案', type: '開放政府', difficulty: 1,
-  description: '', requirements: { 工程師: 8, 美術設計: 4 },
+  description: '', requirements: { 工程師: 8, 視覺設計: 4 },
 };
 
 function StartProjectTestProvider({ gameContext, children }: { gameContext: GameContext; children: React.ReactNode }) {
@@ -154,7 +154,7 @@ it.each([
   ['rule disabled', (G: GameState) => { G.rules.table.actionSlots.createProject.available = false; }],
   ['no workers', (G: GameState) => PlayersMutator.resetWorkerTokens(G.players, '0', 0)],
   ['no hand', (G: GameState) => { G.players['0'].hand.projects = []; }],
-  ['no matching job', (G: GameState) => { G.table.jobSlots[0].name = '法務專家'; }],
+  ['no matching job', (G: GameState) => { G.table.jobSlots[0].name = '法務合規'; }],
   ['board full', (G: GameState) => {
     for (let i = 0; i < 6; i++) ProjectBoardMutator.add(G.table.projectBoard, { ...card, id: `full-${i}` });
   }],
@@ -177,7 +177,7 @@ it('shows spent and unavailable normal action slots as zero remaining uses', () 
 
 it('legacy (unmarked) game: keeps the event profession override available for mismatched job cards', () => {
   setup((G) => {
-    G.table.jobSlots[0].name = '法務專家';
+    G.table.jobSlots[0].name = '法務合規';
     RuleMutator.setEventIgnoreFirstWorkerRequirement(G.rules, ['0'], true);
   });
   expect(actionButton(UserActionMoves.CreateProject).disabled).toBe(false);
@@ -189,7 +189,7 @@ describe('斜槓青年 wild job card (marked game)', () => {
   const marked = (withWild: boolean) => (G: GameState) => {
     RuleMutator.enableSlashWildJobCard(G.rules);
     G.table.round = 1;
-    G.table.jobSlots[0].name = '法務專家'; // the only ordinary card is mismatched
+    G.table.jobSlots[0].name = '法務合規'; // the only ordinary card is mismatched
     RuleMutator.setEventIgnoreFirstWorkerRequirement(G.rules, ['0'], true);
     if (withWild) G.table.jobSlots.unshift({ ...WILD });
   };
@@ -240,10 +240,10 @@ describe('斜槓青年 wild job card (marked game)', () => {
 
     fireEvent.click(screen.getByTestId('job-card-slash-0-1'));
     const picker = within(screen.getByTestId('start-wild-picker'));
-    fireEvent.click(picker.getByRole('button', { name: '美術設計' }));
+    fireEvent.click(picker.getByRole('button', { name: '視覺設計' }));
     expect(confirmButton().disabled).toBe(false);
     fireEvent.click(confirmButton());
-    expect(moves.createProject).toHaveBeenCalledWith('hand-project', 'slash-0-1', '美術設計', undefined);
+    expect(moves.createProject).toHaveBeenCalledWith('hand-project', 'slash-0-1', '視覺設計', undefined);
   });
 });
 
@@ -285,7 +285,7 @@ it('selects the action first, then cards, and dispatches the existing create mov
 
 it('rejects duplicate workers during join preflight', () => {
   const { moves, slots } = setup((G) => {
-    JobSlotsMutator.addJobCards(G.table.jobSlots, [{ id: 'designer', name: '美術設計' }]);
+    JobSlotsMutator.addJobCards(G.table.jobSlots, [{ id: 'designer', name: '視覺設計' }]);
   });
   fireEvent.click(actionButton(UserActionMoves.Recruit));
   fireEvent.click(projectSelect(slots[1].id));
@@ -567,7 +567,7 @@ it('keeps a spent 1-AP action disabled when no overtime token remains', () => {
 });
 
 describe('換人力 refill flow (#496)', () => {
-  const NAMES = ['工程師', '美術設計', '公務人員', '法務專家', '文字工作者'];
+  const NAMES = ['工程師', '視覺設計', '公務員', '法務合規', '文字編輯'];
   const ids = (selector = '[data-testid^="job-card-"]') =>
     Array.from(document.querySelectorAll(selector)).map((el) => (el as HTMLElement).dataset.testid!.replace('job-card-', ''));
   const rowIds = () => Array.from(document.querySelectorAll('[data-testid="job-market-row"] > *')).map((el) => {
@@ -674,7 +674,7 @@ describe('換人力 refill flow (#496)', () => {
     advance(260);
     const ghost = screen.getByTestId('job-card-B');
     expect(ghost.getAttribute('data-visual-state')).toBe('ghost');
-    expect(ghost.getAttribute('aria-label')).toBe('美術設計（已移除）');
+    expect(ghost.getAttribute('aria-label')).toBe('視覺設計（已移除）');
     expect(screen.getByTestId('job-market-count').textContent).toBe('JOB MARKET · 5 CARDS');
     expect(confirmButton().disabled).toBe(false);
     incomingAbsent();

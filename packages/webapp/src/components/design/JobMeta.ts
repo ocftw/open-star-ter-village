@@ -42,7 +42,7 @@ export const JOB_META: Record<JobRole, JobMeta> = {
   },
   design: {
     role: 'design',
-    zh: '美術設計',
+    zh: '視覺設計',
     en: 'Designer',
     hint: 'Makes it beautiful.',
     image: '/characters/designer.png',
@@ -51,7 +51,7 @@ export const JOB_META: Record<JobRole, JobMeta> = {
   },
   civil: {
     role: 'civil',
-    zh: '公務人員',
+    zh: '公務員',
     en: 'Civil Servant',
     hint: 'Bridges to government.',
     image: '/characters/civil-servant.png',
@@ -60,7 +60,7 @@ export const JOB_META: Record<JobRole, JobMeta> = {
   },
   legal: {
     role: 'legal',
-    zh: '法務專家',
+    zh: '法務合規',
     en: 'Legal',
     hint: 'Licensing & policy.',
     image: '/characters/legal.png',
@@ -69,7 +69,7 @@ export const JOB_META: Record<JobRole, JobMeta> = {
   },
   writer: {
     role: 'writer',
-    zh: '文字工作者',
+    zh: '文字編輯',
     en: 'Writer',
     hint: 'Docs and copy.',
     image: '/characters/writer.png',
@@ -87,7 +87,7 @@ export const JOB_META: Record<JobRole, JobMeta> = {
   },
   marketing: {
     role: 'marketing',
-    zh: '行銷公關',
+    zh: '社群行銷',
     en: 'Marketing',
     hint: 'Reaches the world.',
     image: '/characters/marketing.png',
@@ -96,9 +96,22 @@ export const JOB_META: Record<JobRole, JobMeta> = {
   },
 };
 
-const JOB_META_BY_NAME: Record<string, JobMeta> = Object.fromEntries(
-  Object.values(JOB_META).map((meta) => [meta.zh, meta]),
-);
+/**
+ * Job names used before the 2026 rename. Matches already in progress keep the
+ * names they were dealt with, so these must still resolve to a role.
+ */
+const ROLE_BY_LEGACY_NAME: Record<string, JobRole> = {
+  美術設計: 'design',
+  公務人員: 'civil',
+  法務專家: 'legal',
+  文字工作者: 'writer',
+  行銷公關: 'marketing',
+};
+
+const JOB_META_BY_NAME: Record<string, JobMeta> = Object.fromEntries([
+  ...Object.values(JOB_META).map((meta) => [meta.zh, meta]),
+  ...Object.entries(ROLE_BY_LEGACY_NAME).map(([name, role]) => [name, JOB_META[role]]),
+]);
 
 /** Look up role meta from a game job name (e.g. "工程師" from jobs.json). */
 export function getJobMetaByName(name: string): JobMeta | undefined {

@@ -17,7 +17,7 @@ import { getActionAreaView } from './actionAreaView';
 
 const card: ProjectCard = {
   id: 'hand-project', name: '測試專案', type: '開放政府', difficulty: 1,
-  description: '', requirements: { 工程師: 8, 美術設計: 4 },
+  description: '', requirements: { 工程師: 8, 視覺設計: 4 },
 };
 
 function makeContext(playerID: string | null = '0', ap = 4) {
