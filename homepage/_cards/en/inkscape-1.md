@@ -1,16 +1,16 @@
 ---
 image: ""
 title: Inkscape
-description: An open-source vector graphics editor released under General Public License
+description: An open-source vector graphics editor released under the GNU GPL.
 draft: false
 type: project
 tags:
   - open source
-  - designer
   - writer
+  - designer
   - engineer
   - basic
 ---
-Inkscape is an open-source vector graphics editor released under the terms of the GNU General Public License. In addition to graphics rendering, it can also be used for three-dimensional rendering and additional color services. It currently supports 27 languages ​​and multiple operating systems. The software uses Scalable Vector Graphics (SVG) as a default, and can import and export a variety of file formats[](https://inkscape.org/)
+Inkscape is a free, open-source vector drawing program licensed under the GPL. It supports open standards like SVG and includes full path editing, custom color tools, and layout controls, making it an essential tool for open-source designers.
 
 - [Website](https://inkscape.org/)

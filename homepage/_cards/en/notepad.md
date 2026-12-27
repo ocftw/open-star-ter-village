@@ -1,7 +1,7 @@
 ---
 image: ""
 title: Notepad++
-description: An open-source text editor that supports multiple languages and
+description: A versatile open-source text editor supporting many human and
   programming languages.
 draft: false
 type: project
@@ -10,6 +10,6 @@ tags:
   - engineer
   - basic
 ---
-The author/manager of Notepad++ is a Taiwanese. Licensed under General Public License, this free and open-source software supports multiple languages. Besides creating text files, it also serves as a programming editor. Notepad++ not only supports customized hotkeys but also provides functions such as syntax highlighting, code folding and built-in macro recording and replaying. In addition, it supports multiple plug-ins.
+Notepad++ is a popular free, open-source text and source code editor for Windows. It runs fast and light, with syntax highlighting, macro recording, and a wide range of customizable plugins.
 
 - [Website](https://notepad-plus-plus.org/)

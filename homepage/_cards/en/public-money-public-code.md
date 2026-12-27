@@ -1,17 +1,20 @@
 ---
 image: ""
 title: Public Money Public Code
-description: An initiative which advocates that public digital services or
-  systems built with public money must be released under open-source license.
+description: Public systems built with taxpayer money should be released under
+  free and open-source licenses.
 draft: false
 type: project
 tags:
   - open source
-  - marketing
-  - legal
-  - writer
+  - engineer
   - advocator
+  - legal
+  - civil servants
+  - basic
 ---
-"Public Money Public Code" is an initiative launched by the "Free Software Foundation Europe (FSFE)" in 2017 which advocates that public digital services or systems built by governments and with public money must be released under an open-source license to ensure that new developments of those digital services and systems are not just repeats of existing ones and can facilitate collaboration, thereby allowing everyone to use it. The open letter of this initiative calls on the public to sign the petition, hoping that the system will be applied in all regions.
+Started by the Free Software Foundation Europe (FSFE), this initiative argues that publicly funded government software should be released under free and open-source licenses to avoid duplicate development, support collaboration, and let everyone use it. In 2026, Taiwan's Ministry of Digital Affairs published the Public Sector Open-Source Software Playbook to guide government system development.
 
-- [Petition of FSFE](https://publiccode.eu/en/)
+- [FSFE Petition](https://publiccode.eu/en/)
+- [Open-Source Playbook](https://moda.gov.tw/digital-affairs/democracy-network/services/19352)
+- [OCF Overview](https://ocf.tw/p/pmpc/)

@@ -1,6 +1,6 @@
 ---
 image: ""
-title: Common Voice
+title: Mozilla Common Voice
 description: 蒐集各語言真人發音資料庫，讓電腦學會最真實的說話方式
 draft: false
 type: project
@@ -11,6 +11,6 @@ tags:
   - engineer
   - basic
 ---
-Common Voice 是 Mozilla 的開源專案。收集世界各地的貢獻者錄音，並以 CC0 釋出至公眾領域。提供涵括各國語言、免費且自由開放的語音資料庫，讓任何人都能用以打造語音相關技術。
+由 Mozilla 主導的開放語音資料庫專案，號召全球大眾以母語朗讀與校驗句子，建立不被大型商業科技巨頭獨佔的開源語音辨識訓練集。
 
-* [Mozilla Common Voice](https://commonvoice.mozilla.org/zh-TW)
+- [Mozilla Common Voice 官方網站](https://commonvoice.mozilla.org/zh-TW)
