@@ -18,7 +18,7 @@ import JobMarket from './JobMarket';
 import { StartProjectContext, useStartProject } from './useStartProject';
 
 const project = (id: string, ...names: string[]): ProjectCard => ({
-  id, name: id, type: '開放政府', difficulty: 1, description: '',
+  id, name: id, difficulty: 1, description: '',
   requirements: Object.fromEntries(names.map((name) => [name, 2])),
 });
 const hand = [project('P1', '文字編輯'), project('P2', '工程師', '視覺設計'), project('P3', '視覺設計')];

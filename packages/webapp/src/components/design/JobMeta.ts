@@ -1,11 +1,11 @@
 /**
- * Design metadata for the 7 job roles and 3 project types.
+ * Design metadata for the 7 job roles.
  * Ported from the redesign mock (RFC: issue #399).
  *
  * Role keys are the short design-system identifiers used by CSS classes
  * (`job-char.eng`, `--job-eng` …); the game data (`src/game/data/card/*.json`)
- * identifies jobs and project types by their Chinese names, so lookups from
- * game values go through `getJobMetaByName` / `getProjectTypeMetaByName`.
+ * identifies jobs by their Chinese names, so lookups from game values go
+ * through `getJobMetaByName`.
  */
 
 export type JobRole =
@@ -116,51 +116,6 @@ const JOB_META_BY_NAME: Record<string, JobMeta> = Object.fromEntries([
 /** Look up role meta from a game job name (e.g. "工程師" from jobs.json). */
 export function getJobMetaByName(name: string): JobMeta | undefined {
   return JOB_META_BY_NAME[name];
-}
-
-export type ProjectTypeKey = 'oss' | 'gov' | 'data';
-
-export type ProjectTypeMeta = {
-  key: ProjectTypeKey;
-  zh: string;
-  en: string;
-  /** CSS custom property holding the type's badge color */
-  color: string;
-  /** CSS custom property holding the type's readable ink color */
-  ink: string;
-};
-
-export const PROJECT_TYPES: Record<ProjectTypeKey, ProjectTypeMeta> = {
-  oss: {
-    key: 'oss',
-    zh: '開放原始碼',
-    en: 'Open Source',
-    color: 'var(--proj-oss)',
-    ink: 'var(--proj-oss-ink)',
-  },
-  gov: {
-    key: 'gov',
-    zh: '開放政府',
-    en: 'Open Government',
-    color: 'var(--proj-gov)',
-    ink: 'var(--proj-gov-ink)',
-  },
-  data: {
-    key: 'data',
-    zh: '開放資料',
-    en: 'Open Data',
-    color: 'var(--proj-data)',
-    ink: 'var(--proj-data-ink)',
-  },
-};
-
-const PROJECT_TYPE_BY_NAME: Record<string, ProjectTypeMeta> = Object.fromEntries(
-  Object.values(PROJECT_TYPES).map((meta) => [meta.zh, meta]),
-);
-
-/** Look up type meta from a game project type (e.g. "開放原始碼" from projects.json). */
-export function getProjectTypeMetaByName(name: string): ProjectTypeMeta | undefined {
-  return PROJECT_TYPE_BY_NAME[name];
 }
 
 /** Player seat colors, indexed by seat (0-5), as CSS custom properties. */

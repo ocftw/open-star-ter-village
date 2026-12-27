@@ -197,7 +197,7 @@ it('orders eligible workers first in START and restores market G order on exit',
   const { store } = setup({ jobs: 4, change: (G) => {
     PlayersMutator.resetWorkerTokens(G.players, '0', 12);
     PlayersMutator.addProjects(G.players, '0', [{
-      id: 'project', name: '專案', type: '開放政府', description: '', difficulty: 1, requirements: { 法務合規: 2 },
+      id: 'project', name: '專案', description: '', difficulty: 1, requirements: { 法務合規: 2 },
     }]);
   } });
   const order = () => screen.getAllByTestId(/^job-card-/).map((tile) => tile.getAttribute('data-testid'));

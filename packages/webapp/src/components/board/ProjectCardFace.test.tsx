@@ -7,7 +7,7 @@ import { ProjectCard } from '@/game/card';
 import ProjectCardFace from './ProjectCardFace';
 
 const card: ProjectCard = {
-  id: 'p1', name: '一個非常非常長的專案名稱需要換行顯示而不是被截斷', type: '開放政府', difficulty: 3,
+  id: 'p1', name: '一個非常非常長的專案名稱需要換行顯示而不是被截斷', difficulty: 3,
   description: '', requirements: { 視覺設計: 4, 工程師: 8 },
 };
 

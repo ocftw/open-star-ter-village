@@ -9,7 +9,7 @@ import { ActionSlotMutator } from '@/game/store/slice/actionSlot';
 import { RuleMutator } from '@/game/store/slice/rule';
 
 const project = (id: string, ...jobs: string[]): ProjectCard => ({
-  id, name: id, difficulty: 1, type: '開放政府', description: '', requirements: Object.fromEntries(jobs.map((j) => [j, 3])),
+  id, name: id, difficulty: 1, description: '', requirements: Object.fromEntries(jobs.map((j) => [j, 3])),
 });
 
 // P1..P4 hand; J1..J5 market in G order. P2 needs J2/J4's jobs, J4 fits P2/P4, J2 fits P2/P3.

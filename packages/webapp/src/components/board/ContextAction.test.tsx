@@ -36,7 +36,7 @@ import { isContributionAction, useContributionFeedback } from './useContribution
 import { StartProjectContext, useStartProject } from './useStartProject';
 
 const card: ProjectCard = {
-  id: 'hand-project', name: '測試專案', type: '開放政府', difficulty: 1,
+  id: 'hand-project', name: '測試專案', difficulty: 1,
   description: '', requirements: { 工程師: 8, 視覺設計: 4 },
 };
 

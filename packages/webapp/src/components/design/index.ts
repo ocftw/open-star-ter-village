@@ -6,12 +6,10 @@ export { default as PaperCard } from './PaperCard';
 export { default as CharacterAvatar } from './CharacterAvatar';
 export {
   JOB_META,
-  PROJECT_TYPES,
   PLAYER_COLORS,
   getJobMetaByName,
-  getProjectTypeMetaByName,
 } from './JobMeta';
-export type { JobRole, JobMeta, ProjectTypeKey, ProjectTypeMeta } from './JobMeta';
+export type { JobRole, JobMeta } from './JobMeta';
 export { default as Button } from './Button';
 export type { ButtonProps, ButtonSize, ButtonVariant } from './Button';
 export { default as IconButton } from './IconButton';

@@ -2,7 +2,6 @@ export type ProjectName = string;
 export type ProjectCard = {
   id: string;
   name: ProjectName;
-  type: string;
   difficulty: number;
   description: string;
   requirements: Record<JobName, number>;

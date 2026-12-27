@@ -15,7 +15,7 @@ import { UserActionMoves, setCurrentAction, setHandProjectCardsInteractive } fro
 import HandPanel from './HandPanel';
 
 const cards: ProjectCard[] = ['a', 'b', 'c'].map((id, i) => ({
-  id, name: `專案${id}`, type: '開放政府', difficulty: i + 1, description: '', requirements: { 工程師: 2 + i },
+  id, name: `專案${id}`, difficulty: i + 1, description: '', requirements: { 工程師: 2 + i },
 }));
 
 function setup(opts: { wild?: boolean; hand?: ProjectCard[]; playerID?: string | null; layout?: 'rail' | 'strip' } = {}) {

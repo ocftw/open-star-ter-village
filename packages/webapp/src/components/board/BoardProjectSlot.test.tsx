@@ -24,7 +24,6 @@ const slot: ProjectSlotState = {
   card: {
     id: 'project-test',
     name: '測試專案',
-    type: '開放政府',
     difficulty: 2,
     description: '',
     requirements: { 工程師: 8, 設計師: 4, 行銷企劃: 4 },
@@ -155,7 +154,6 @@ const visualSlot: ProjectSlotState = {
   card: {
     id: 'project-visual',
     name: '資料申請小幫手',
-    type: '開放資料',
     difficulty: 3,
     description: '',
     requirements: { 工程師: 2, 視覺設計: 4, 社群行銷: 3 },
@@ -218,15 +216,14 @@ describe('BoardProjectSlot card content', () => {
     expect(getByLabelText(`難度 ${difficulty}`).textContent).toBe('★'.repeat(difficulty));
   });
 
-  it('shows the initiator, title, type, ownership, progress fractions and contributor chips', () => {
-    const { getByTestId, getByText, queryByText, getByLabelText, getByRole } = renderVisualSlot();
+  it('shows the initiator, title, ownership, progress fractions and contributor chips', () => {
+    const { getByTestId, getByText, getByLabelText, getByRole } = renderVisualSlot();
     expect(getByTestId(visualSlot.id).getAttribute('data-job-requirements')).toBe(
       JSON.stringify(visualSlot.card!.requirements),
     );
     expect(getByText('Claire')).toBeTruthy();
     expect(getByRole('heading', { name: '資料申請小幫手' })).toBeTruthy();
     expect(getByLabelText('難度 3').textContent).toBe('★★★');
-    expect(queryByText('開放資料')).toBeNull();
     expect(getByText('YOUR PROJECT')).toBeTruthy();
     ['2/2', '3/4', '1/3'].forEach((fraction) => expect(getByText(fraction)).toBeTruthy());
     expect(getByText('貢獻者 CONTRIBUTORS')).toBeTruthy();

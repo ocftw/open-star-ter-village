@@ -26,7 +26,6 @@ import {
 const PROJECT_CARD: ProjectCard = {
   id: 'p1',
   name: '測試專案',
-  type: '開放政府',
   difficulty: 1,
   description: '',
   requirements: { 工程師: 4, 視覺設計: 2 },

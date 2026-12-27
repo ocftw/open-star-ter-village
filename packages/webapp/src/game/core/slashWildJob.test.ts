@@ -48,7 +48,6 @@ const rawSlashEvent = rawEventCards.find((c) => c.function_name === SLASH_EVENT_
 const PROJECT: ProjectCard = {
   id: 'p1',
   name: '測試專案',
-  type: '開放政府',
   difficulty: 1,
   description: '',
   requirements: { 工程師: 4, 視覺設計: 2 },

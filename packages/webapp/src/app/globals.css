@@ -40,13 +40,8 @@
   --job-marketing: #b76a46; /* 社群行銷 marketing */
   --job-marketing-soft: #f4dccd;
 
-  /* ——— Project types ——— */
-  --proj-oss: #efac49; /* 開放原始碼 */
-  --proj-oss-ink: #7a4f08;
-  --proj-gov: #1ea6b9; /* 開放政府 */
-  --proj-gov-ink: #0e5260;
-  --proj-data: #9b2123; /* 開放資料 */
-  --proj-data-ink: #5a0d0e;
+  /* ——— Alert red ——— */
+  --proj-data: #9b2123;
 
   /* ——— Player seat colors (online play seats 2-4; p4/p5 are spare) ——— */
   --p0: #ef5826;
