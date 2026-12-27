@@ -65,6 +65,14 @@ test('project card modal is interactive on Netlify', async ({
   baseURL,
 }) => {
   const failures = monitorFirstPartyFailures(page, baseURL!);
+  // Netlify redirects by browser language, so pin the locale the card title is in.
+  await page.context().addCookies([
+    {
+      name: 'NEXT_LOCALE',
+      value: 'zh-Hant',
+      url: new URL('/', baseURL!).href,
+    },
+  ]);
   const response = await page.goto('/cards/', {
     waitUntil: 'domcontentloaded',
   });
