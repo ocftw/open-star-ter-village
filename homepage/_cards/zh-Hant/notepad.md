@@ -4,8 +4,8 @@ title: Notepad++
 description: 萬能開源純文字編輯器，支援超多語言 / 程式語言
 draft: false
 type: project
+card_number: 13
 tags:
-  - open source
   - engineer
   - basic
 ---

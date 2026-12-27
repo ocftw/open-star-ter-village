@@ -5,8 +5,8 @@ description: Helping AI understand Taiwan and opening new possibilities for
   governance with digital tools.
 draft: false
 type: project
+card_number: 38
 tags:
-  - open gov
   - legal
   - engineer
   - basic

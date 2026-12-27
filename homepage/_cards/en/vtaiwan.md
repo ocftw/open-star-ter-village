@@ -5,8 +5,8 @@ description: An open platform where citizens give input on Taiwan's laws and
   join policy discussions.
 draft: false
 type: project
+card_number: 28
 tags:
-  - open gov
   - legal
   - advocator
   - civil servants

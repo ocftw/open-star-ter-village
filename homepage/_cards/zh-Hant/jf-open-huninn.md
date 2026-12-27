@@ -4,8 +4,8 @@ title: jf Open 粉圓
 description: 針對臺灣日常應用設計的開源字型
 draft: false
 type: project
+card_number: 5
 tags:
-  - open source
   - writer
   - designer
   - basic

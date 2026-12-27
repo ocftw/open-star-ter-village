@@ -4,8 +4,8 @@ title: Panoramax
 description: 發展共享、可再利用的地理數位資源
 draft: false
 type: project
+card_number: 17
 tags:
-  - open data
   - writer
   - designer
   - engineer

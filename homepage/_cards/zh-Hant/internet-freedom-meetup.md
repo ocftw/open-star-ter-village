@@ -4,8 +4,8 @@ title: 網路自由小聚
 description: 每月第三個週四舉行，討論網路自由相關議題的小聚
 draft: false
 type: project
+card_number: 1
 tags:
-  - open source
   - engineer
   - advocator
   - basic

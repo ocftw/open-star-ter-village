@@ -5,8 +5,8 @@ description: A versatile open-source text editor supporting many human and
   programming languages.
 draft: false
 type: project
+card_number: 13
 tags:
-  - open source
   - engineer
   - basic
 ---

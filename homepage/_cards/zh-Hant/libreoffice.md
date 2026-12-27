@@ -4,8 +4,8 @@ title: LibreOffice
 description: 一套自由及開放原始碼的辦公軟體
 draft: false
 type: project
+card_number: 8
 tags:
-  - open source
   - writer
   - designer
   - engineer

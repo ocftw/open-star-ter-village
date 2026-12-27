@@ -39,7 +39,7 @@ test('project card details open in an accessible modal', async ({ page }) => {
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole('heading', { name: 'Democracy OS' }),
+    dialog.getByRole('heading', { name: '網路自由小聚' }),
   ).toBeVisible();
   await dialog.getByRole('button', { name: 'Close' }).click();
   await expect(dialog).not.toBeVisible();

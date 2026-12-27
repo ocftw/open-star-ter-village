@@ -4,8 +4,8 @@ title: Democracy OS
 description: 開源民主參與系統，可討論政策、模擬投票、進行參與式預算
 draft: false
 type: project
+card_number: 37
 tags:
-  - open gov
   - advocator
   - engineer
   - civil servants

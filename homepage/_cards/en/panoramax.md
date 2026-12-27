@@ -5,8 +5,8 @@ description: An open platform for sharing and reusing street-level photos as
   digital geographic resources.
 draft: false
 type: project
+card_number: 17
 tags:
-  - open data
   - writer
   - designer
   - engineer

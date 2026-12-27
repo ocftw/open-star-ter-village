@@ -4,8 +4,8 @@ title: BigBlueButton
 description: 開源線上會議系統，免下載，可與多種學習管理系統整合
 draft: false
 type: project
+card_number: 12
 tags:
-  - open source
   - engineer
   - designer
   - basic

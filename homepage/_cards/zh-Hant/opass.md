@@ -4,8 +4,8 @@ title: OPass
 description: 整合各大臺灣開源資訊社群研討會的報到平台 App
 draft: false
 type: project
+card_number: 3
 tags:
-  - open source
   - civil servants
   - engineer
   - basic

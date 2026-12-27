@@ -4,8 +4,8 @@ title: jf open huninn
 description: An open-source rounded Chinese font designed for everyday use in Taiwan.
 draft: false
 type: project
+card_number: 5
 tags:
-  - open source
   - writer
   - designer
   - basic

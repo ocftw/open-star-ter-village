@@ -4,8 +4,8 @@ title: Linux kernel
 description: 開源的類 Unix 作業系統核心
 draft: false
 type: project
+card_number: 6
 tags:
-  - open source
   - engineer
   - advance
 ---

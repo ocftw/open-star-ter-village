@@ -5,8 +5,8 @@ description: An open-source web conferencing system that needs no download and
   works with many learning platforms.
 draft: false
 type: project
+card_number: 12
 tags:
-  - open source
   - engineer
   - designer
   - basic

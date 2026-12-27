@@ -5,8 +5,8 @@ description: The free, open-source core of a Unix-like operating system, running
   servers and Android devices.
 draft: false
 type: project
+card_number: 6
 tags:
-  - open source
   - engineer
   - advance
 ---
