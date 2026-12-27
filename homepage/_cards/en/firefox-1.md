@@ -4,8 +4,8 @@ title: Firefox
 description: A free and open-source web browser built around user privacy.
 draft: false
 type: project
+card_number: 7
 tags:
-  - open source
   - marketing
   - designer
   - engineer

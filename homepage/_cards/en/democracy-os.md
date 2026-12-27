@@ -5,8 +5,8 @@ description: An open-source platform for policy debates, mock voting, and
   participatory budgeting.
 draft: false
 type: project
+card_number: 37
 tags:
-  - open gov
   - advocator
   - engineer
   - civil servants

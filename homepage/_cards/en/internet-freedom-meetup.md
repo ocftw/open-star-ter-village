@@ -4,8 +4,8 @@ title: Internet Freedom Meetup
 description: A monthly meetup every third Thursday to discuss internet freedom issues.
 draft: false
 type: project
+card_number: 1
 tags:
-  - open source
   - engineer
   - advocator
   - basic

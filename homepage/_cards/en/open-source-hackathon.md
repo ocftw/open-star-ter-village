@@ -5,8 +5,8 @@ description: Creating a space where cross-disciplinary talent builds projects
   together and shares early results.
 draft: false
 type: project
+card_number: 36
 tags:
-  - open gov
   - advocator
   - marketing
   - basic

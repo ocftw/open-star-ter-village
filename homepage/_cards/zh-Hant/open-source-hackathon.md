@@ -4,8 +4,8 @@ title: 舉辦開源黑客松
 description: 建立跨領域人才共同實作專案並發表初步成果的環境
 draft: false
 type: project
+card_number: 36
 tags:
-  - open gov
   - advocator
   - marketing
   - basic

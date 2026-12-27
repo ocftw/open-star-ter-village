@@ -4,8 +4,8 @@ title: Firefox
 description: 自由及開放原始碼的網頁瀏覽器
 draft: false
 type: project
+card_number: 7
 tags:
-  - open source
   - marketing
   - designer
   - engineer

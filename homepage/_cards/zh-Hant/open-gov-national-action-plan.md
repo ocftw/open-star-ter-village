@@ -4,8 +4,8 @@ title: 臺灣開放政府國家行動方案
 description: 參照國際標準推動公部門落實透明、課責、多元、涵容
 draft: false
 type: project
+card_number: 27
 tags:
-  - open gov
   - marketing
   - advocator
   - civil servants

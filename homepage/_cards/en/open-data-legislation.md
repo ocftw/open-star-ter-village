@@ -5,8 +5,8 @@ description: Opening government data collected over the years so the public can
   inspect and use it.
 draft: false
 type: project
+card_number: 19
 tags:
-  - open data
   - legal
   - civil servants
   - advocator

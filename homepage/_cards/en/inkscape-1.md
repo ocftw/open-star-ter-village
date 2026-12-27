@@ -4,8 +4,8 @@ title: Inkscape
 description: An open-source vector graphics editor released under the GNU GPL.
 draft: false
 type: project
+card_number: 10
 tags:
-  - open source
   - writer
   - designer
   - engineer

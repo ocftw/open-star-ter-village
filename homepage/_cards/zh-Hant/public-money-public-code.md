@@ -4,8 +4,8 @@ title: Public Money Public Code
 description: 政府用稅金建置的公共系統應以自由開源軟體授權釋出
 draft: false
 type: project
+card_number: 9
 tags:
-  - open source
   - engineer
   - advocator
   - legal

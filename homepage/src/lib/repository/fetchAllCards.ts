@@ -28,5 +28,8 @@ export function fetchAllCards(lang: string): Card[] {
     return { data: data as CardFrontMatter, content };
   });
 
+  // Only project cards are numbered; other cards keep their file order.
+  cards.sort((a, b) => (a.data.card_number ?? 0) - (b.data.card_number ?? 0));
+
   return cards.map((card) => processCard(card, cards));
 }

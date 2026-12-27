@@ -5,8 +5,8 @@ description: Public systems built with taxpayer money should be released under
   free and open-source licenses.
 draft: false
 type: project
+card_number: 9
 tags:
-  - open source
   - engineer
   - advocator
   - legal

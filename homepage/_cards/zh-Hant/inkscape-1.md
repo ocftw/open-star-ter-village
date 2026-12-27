@@ -4,8 +4,8 @@ title: Inkscape
 description: 通用公眾授權條款釋出的開源向量圖形編輯器
 draft: false
 type: project
+card_number: 10
 tags:
-  - open source
   - writer
   - designer
   - engineer

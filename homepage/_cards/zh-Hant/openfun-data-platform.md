@@ -4,8 +4,8 @@ title: 歐噴資料庫
 description: 讓 AI 讀懂臺灣，以數位工具開創治理新可能
 draft: false
 type: project
+card_number: 38
 tags:
-  - open gov
   - legal
   - engineer
   - basic

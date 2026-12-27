@@ -5,8 +5,8 @@ description: A crowdsourced voice dataset teaching computers how real people
   speak many languages.
 draft: false
 type: project
+card_number: 25
 tags:
-  - open data
   - designer
   - writer
   - engineer

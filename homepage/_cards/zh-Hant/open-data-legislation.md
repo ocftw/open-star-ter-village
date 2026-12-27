@@ -4,8 +4,8 @@ title: 推動開放資料法制化
 description: 把政府長年蒐集的各種資料，攤在陽光下給民眾檢視使用
 draft: false
 type: project
+card_number: 19
 tags:
-  - open data
   - legal
   - civil servants
   - advocator

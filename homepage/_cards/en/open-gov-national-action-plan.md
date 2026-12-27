@@ -5,8 +5,8 @@ description: Following international standards to make government transparent,
   accountable, diverse, and inclusive.
 draft: false
 type: project
+card_number: 27
 tags:
-  - open gov
   - marketing
   - advocator
   - civil servants

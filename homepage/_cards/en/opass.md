@@ -5,8 +5,8 @@ description: An open-source check-in app uniting major tech and open-source
   conferences in Taiwan.
 draft: false
 type: project
+card_number: 3
 tags:
-  - open source
   - civil servants
   - engineer
   - basic

@@ -13,6 +13,8 @@ export type CardFrontMatter = {
   image?: string;
   draft?: boolean;
   type: CardType;
+  /** Card number from the content sheet; sets the order of project cards. */
+  card_number?: number;
   tags: string[];
 };
 

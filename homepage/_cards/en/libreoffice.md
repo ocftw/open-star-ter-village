@@ -4,8 +4,8 @@ title: LibreOffice
 description: A free and open-source office suite for documents, sheets, and slides.
 draft: false
 type: project
+card_number: 8
 tags:
-  - open source
   - writer
   - designer
   - engineer
