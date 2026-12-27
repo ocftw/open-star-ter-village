@@ -1,7 +1,7 @@
 ---
 image: ""
 title: OPass
-description: 整合各大臺灣開源資訊社群研討會的報到平台 APP
+description: 整合各大臺灣開源資訊社群研討會的報到平台 App
 draft: false
 type: project
 tags:
@@ -10,6 +10,6 @@ tags:
   - engineer
   - basic
 ---
-OPass 原本是為了台灣開源資訊社群研討會所開發的報到 App，在 SITCON 學生計算機年會及 COSCUP 開源人年會已多次使用，為了各活動的使用需求便啟動了整合計畫，成為了 OPass 大平台來繼續提供給大家最好的報到體驗，並提供第一手的年會資訊。
+OPass 是針對台灣各開源資訊社群研討會活動需求所啟動的整合開源專案，提供會場數位報到、跨軌議程瀏覽、大地遊戲闖關及第一手大會推播資訊。
 
 - [OPass 官方網站](https://opass.app/)
