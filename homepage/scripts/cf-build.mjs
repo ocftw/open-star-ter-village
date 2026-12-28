@@ -2,6 +2,7 @@
 // writes the list of prerendered routes the Worker uses for real 404s.
 import { spawnSync } from 'node:child_process';
 import { readFile, writeFile } from 'node:fs/promises';
+import { defaultLocale } from '../src/lib/i18n.ts';
 
 const PRODUCTION_REPO = 'ocftw/open-star-ter-village';
 const PRODUCTION_BRANCH = 'main';
@@ -29,10 +30,21 @@ export const validateTarget = (env) => {
   return undefined;
 };
 
-export const routesFromManifest = (manifest) =>
-  Object.keys(manifest.routes ?? {}).map((route) =>
-    route.length > 1 ? route.replace(/\/+$/, '') : route,
-  );
+// Next records i18n pages under locale-prefixed keys, including the default
+// locale (`/zh-Hant/cards`). The default locale is also served unprefixed, so
+// add those aliases (`/cards`, `/`).
+export const routesFromManifest = (manifest) => {
+  const routes = new Set();
+  for (const key of Object.keys(manifest.routes ?? {})) {
+    const route = key.length > 1 ? key.replace(/\/+$/, '') : key;
+    routes.add(route);
+    const prefix = `/${defaultLocale}`;
+    if (route === prefix) routes.add('/');
+    else if (route.startsWith(`${prefix}/`))
+      routes.add(route.slice(prefix.length));
+  }
+  return [...routes];
+};
 
 const main = async () => {
   const error = validateTarget(process.env);

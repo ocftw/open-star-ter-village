@@ -15,6 +15,18 @@ declare module '*/.open-next/known-routes.json' {
   export default routes;
 }
 
+declare module '*/worker-routes.mjs' {
+  type Handler = (request: Request) => Promise<Response | undefined>;
+  export type RouteResult =
+    | { type: 'response'; response: Response }
+    | { type: 'not-found' }
+    | { type: 'next' };
+  export const route: (
+    request: Request,
+    deps: { auth: Handler; callback: Handler; knownRoutes: string[] },
+  ) => Promise<RouteResult>;
+}
+
 declare module '*.mjs' {
   const handler: (request: Request) => Promise<Response | undefined>;
   export default handler;
