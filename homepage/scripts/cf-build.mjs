@@ -1,0 +1,55 @@
+// Workers build: validates the deploy target, then runs the OpenNext build and
+// writes the list of prerendered routes the Worker uses for real 404s.
+import { spawnSync } from 'node:child_process';
+import { readFile, writeFile } from 'node:fs/promises';
+
+const PRODUCTION_REPO = 'ocftw/open-star-ter-village';
+const PRODUCTION_BRANCH = 'main';
+
+export const validateTarget = (env) => {
+  const target = env.CF_TARGET;
+  if (target !== 'staging' && target !== 'production') {
+    return 'CF_TARGET must be "staging" or "production"';
+  }
+  const repo = env.NEXT_PUBLIC_CMS_REPO;
+  const branch = env.NEXT_PUBLIC_CMS_BRANCH;
+  if (target === 'staging') {
+    if (!repo || !branch) {
+      return 'staging needs NEXT_PUBLIC_CMS_REPO and NEXT_PUBLIC_CMS_BRANCH';
+    }
+    if (repo === PRODUCTION_REPO) {
+      return 'staging must not target the production CMS repo';
+    }
+  } else if (
+    (repo && repo !== PRODUCTION_REPO) ||
+    (branch && branch !== PRODUCTION_BRANCH)
+  ) {
+    return 'production must use the default CMS repo and branch';
+  }
+  return undefined;
+};
+
+export const routesFromManifest = (manifest) =>
+  Object.keys(manifest.routes ?? {}).map((route) =>
+    route.length > 1 ? route.replace(/\/+$/, '') : route,
+  );
+
+const main = async () => {
+  const error = validateTarget(process.env);
+  if (error) {
+    console.error(error);
+    process.exit(1);
+  }
+  const args = ['exec', 'opennextjs-cloudflare', 'build'];
+  if (process.env.CF_TARGET === 'production') args.push('--env', 'production');
+  const build = spawnSync('pnpm', args, { stdio: 'inherit' });
+  if (build.status !== 0) process.exit(build.status ?? 1);
+
+  const manifest = JSON.parse(
+    await readFile('.next/prerender-manifest.json', 'utf8'),
+  );
+  const routes = [...new Set([...routesFromManifest(manifest), '/404'])];
+  await writeFile('.open-next/known-routes.json', JSON.stringify(routes));
+};
+
+if (import.meta.url === `file://${process.argv[1]}`) await main();

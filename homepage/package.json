@@ -12,6 +12,10 @@
     "build": "next build",
     "start": "next start",
     "start:all": "next start -p 3100",
+    "cf:build": "node scripts/cf-build.mjs",
+    "cf:preview": "opennextjs-cloudflare preview",
+    "cf:deploy": "opennextjs-cloudflare deploy",
+    "test:worker": "node --test worker.test.mjs",
     "lint": "prettier --check . && eslint . && tsc --noEmit",
     "lint:fix": "prettier --write . && eslint . --fix",
     "typecheck": "tsc --noEmit",
@@ -41,6 +45,7 @@
     "rehype-raw": "7.0.0"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "1.21.2",
     "@playwright/test": "1.61.1",
     "@types/node": "24.13.6",
     "@types/react": "19.2.17",
@@ -49,6 +54,7 @@
     "eslint-config-next": "16.5.3",
     "eslint-config-prettier": "10.1.8",
     "prettier": "3.9.5",
-    "typescript": "6.0.3"
+    "typescript": "6.0.3",
+    "wrangler": "4.177.0"
   }
 }

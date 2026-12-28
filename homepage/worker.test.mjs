@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { locales } from './src/lib/i18n.ts';
+import {
+  excludedPathGlobs,
+  isExcludedFromLocaleRedirect,
+  route,
+} from './worker-routes.mjs';
+import { routesFromManifest, validateTarget } from './scripts/cf-build.mjs';
+import { rows } from './scripts/parity.mjs';
+
+const knownRoutes = ['/', '/404', '/cards', '/en', '/en/cards', '/zh-Hant'];
+const ok = async () => new Response('ok');
+const handlers = { auth: ok, callback: ok, knownRoutes };
+const req = (path, headers = {}) =>
+  new Request(`https://site.test${path}`, { headers });
+const EN = { 'accept-language': 'en-US,en;q=0.9' };
+
+// Netlify glob: `/x/*` matches `/x/` and anything below, other globs are exact.
+const globMatches = (glob, pathname) =>
+  glob.endsWith('/*')
+    ? pathname.startsWith(glob.slice(0, -1))
+    : glob === pathname;
+
+test('exclusion rules match the edge function config.excludedPath', () => {
+  const samples = [
+    '/',
+    '/admin',
+    '/admin/',
+    '/admin/x',
+    '/_next/static/a.js',
+    '/.netlify/functions/auth',
+    '/cards/',
+    '/nope/',
+    '/administrator/',
+    '/enx/',
+    ...locales.flatMap((l) => [`/${l}`, `/${l}/`, `/${l}/cards/`, `/${l}x/`]),
+  ];
+  for (const pathname of samples) {
+    assert.equal(
+      isExcludedFromLocaleRedirect(pathname),
+      excludedPathGlobs.some((glob) => globMatches(glob, pathname)),
+      pathname,
+    );
+  }
+});
+
+test('OAuth paths go to the existing handlers', async () => {
+  const seen = [];
+  const mark = (name) => async () => (seen.push(name), new Response(name));
+  const deps = { ...handlers, auth: mark('auth'), callback: mark('callback') };
+  await route(req('/.netlify/functions/auth', EN), deps);
+  await route(req('/.netlify/functions/callback'), deps);
+  assert.deepEqual(seen, ['auth', 'callback']);
+});
+
+test('locale redirect applies to unprefixed pages only', async () => {
+  const redirect = await route(req('/cards/?ref=webapp', EN), handlers);
+  assert.equal(redirect.response.status, 307);
+  assert.equal(redirect.response.headers.get('location'), '/en/cards/?ref=webapp');
+
+  for (const path of ['/en/cards/', '/ZH-HANT/cards/', '/admin/', '/']) {
+    const result = await route(req(path, EN), handlers);
+    assert.notEqual(result.type, 'response', path);
+  }
+  const cookie = await route(
+    req('/cards/', { ...EN, cookie: 'NEXT_LOCALE=zh-Hant' }),
+    handlers,
+  );
+  assert.equal(cookie.type, 'next');
+});
+
+test('unknown paths and missing files are not found, never localized', async () => {
+  assert.equal((await route(req('/favicon.ico', EN), handlers)).type, 'not-found');
+  assert.equal((await route(req('/en/nope/', EN), handlers)).type, 'not-found');
+  assert.equal((await route(req('/en/cards/'), handlers)).type, 'next');
+  assert.equal((await route(req('/_next/data/x.json'), handlers)).type, 'next');
+});
+
+test('cf-build validates the deploy target', () => {
+  assert.ok(validateTarget({}));
+  assert.ok(validateTarget({ CF_TARGET: 'staging' }));
+  assert.ok(
+    validateTarget({
+      CF_TARGET: 'staging',
+      NEXT_PUBLIC_CMS_REPO: 'ocftw/open-star-ter-village',
+      NEXT_PUBLIC_CMS_BRANCH: 'x',
+    }),
+  );
+  assert.equal(
+    validateTarget({
+      CF_TARGET: 'staging',
+      NEXT_PUBLIC_CMS_REPO: 'me/test',
+      NEXT_PUBLIC_CMS_BRANCH: 'test',
+    }),
+    undefined,
+  );
+  assert.equal(validateTarget({ CF_TARGET: 'production' }), undefined);
+  assert.ok(
+    validateTarget({ CF_TARGET: 'production', NEXT_PUBLIC_CMS_REPO: 'me/test' }),
+  );
+});
+
+test('route manifest keys are normalized and the parity matrix is complete', () => {
+  assert.deepEqual(routesFromManifest({ routes: { '/en/cards/': {}, '/': {} } }), [
+    '/en/cards',
+    '/',
+  ]);
+  assert.equal(new Set(rows.map(([id]) => id)).size, 21);
+});

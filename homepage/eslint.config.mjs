@@ -7,6 +7,8 @@ export default defineConfig([
   prettier,
   globalIgnores([
     '.next/**',
+    '.open-next/**',
+    '.wrangler/**',
     '.pnpm-store/**',
     'coverage/**',
     'playwright-report/**',
