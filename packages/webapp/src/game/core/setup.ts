@@ -26,7 +26,6 @@ const getUuid = (randomFn: () => number = Math.random ) => {
 
 interface RawProjectCard {
   name: string;
-  type: string;
   difficulty: number;
   description: string;
   requirements: Record<string, number>;

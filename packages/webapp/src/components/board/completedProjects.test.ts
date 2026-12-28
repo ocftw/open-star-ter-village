@@ -8,7 +8,7 @@ import type { ProjectSlotState } from '@/game';
 import { observeSnapshot, PublicSnapshot } from './completedProjects';
 import { createCompletedProjectsClient } from './completedProjectsClient';
 
-const card = (id: string) => ({ id, name: `P${id}`, type: 't', difficulty: 1, description: '', requirements: { 工程師: 1 } });
+const card = (id: string) => ({ id, name: `P${id}`, difficulty: 1, description: '', requirements: { 工程師: 1 } });
 const slot = (id: string, cardId: string | null, owner = '0'): ProjectSlotState =>
   ({ id, card: cardId ? card(cardId) : undefined, owner, ownerToken: 0, contributions: [], lastContributor: '' });
 const snap = (turn: number, board: ProjectSlotState[], over: Partial<PublicSnapshot> = {}): PublicSnapshot =>

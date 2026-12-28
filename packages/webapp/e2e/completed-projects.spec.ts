@@ -7,9 +7,9 @@ import { confirmButton, dismissRoundStartOverlay, selectDevPerspective, type Dev
 const setups = [
   ['player1', '37hg6q', '6tgd3p'],
   ['player2', 'edfu208', 'jv6e37o'],
-  ['player3', 'i2n71f', 'qm86c4o'],
+  ['player3', 'i2n71f', '1ts8gf8'],
   ['player1', 'h7v1cs', 's2ujq4'],
-  ['player2', '2nqaroo', '68ec69g'],
+  ['player2', '2nqaroo', '3mak1o8'],
   ['player3', 'ilrt64', 'b4d7a5'],
 ] as const satisfies readonly (readonly [DevPerspective, string, string])[];
 
@@ -213,17 +213,17 @@ test.describe('desktop 1280', () => {
     await prepareBoard(page);
     await carryIntoRoundFour(page, 4);
     // Each action runs once a turn: spend 3 AP on START + recruit so the single contribute is the final AP.
-    const engineer = () => page.locator('[data-testid^="job-card-"]').filter({ hasText: '工程師' }).first();
+    const marketJob = (name: string) => page.locator('[data-testid^="job-card-"]').filter({ hasText: name }).first();
     await openActionPanel(page);
     await page.getByTestId('action-createProject').click();
     await page.getByTestId('hand-card-q3c00b').click();
-    await engineer().click();
+    await marketJob('工程師').click();
     await confirmButton(page).click();
     await expect(ap(page)).toHaveAttribute('data-ap', '2');
     await openActionPanel(page);
     await page.getByTestId('action-recruit').click();
-    await engineer().click();
-    await page.getByTestId(/^project-slot-/).filter({ hasText: '資料申請小幫手' }).getByRole('button', { name: /選擇專案/ }).click();
+    await marketJob('視覺設計').click();
+    await page.getByTestId(/^project-slot-/).filter({ hasText: 'Panoramax' }).getByRole('button', { name: /選擇專案/ }).click();
     await confirmButton(page).click();
     await expect(ap(page)).toHaveAttribute('data-ap', '1');
     await expect(notepad(page)).toBeVisible();

@@ -8,7 +8,7 @@ const entry = (id: string, owner = '1'): CompletedProject => ({
   key: `m:1->2:${id}`,
   matchID: 'm',
   transition: '1->2',
-  card: { id, name: `專案${id}`, type: 't', difficulty: 2, description: '', requirements: { 工程師: 2 } },
+  card: { id, name: `專案${id}`, difficulty: 2, description: '', requirements: { 工程師: 2 } },
   owner,
 });
 const matchData = [{ id: 0, name: 'Ann' }, { id: 1, name: 'Bo' }];

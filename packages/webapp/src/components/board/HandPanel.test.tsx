@@ -15,7 +15,7 @@ import { UserActionMoves, setCurrentAction, setHandProjectCardsInteractive } fro
 import HandPanel from './HandPanel';
 
 const cards: ProjectCard[] = ['a', 'b', 'c'].map((id, i) => ({
-  id, name: `專案${id}`, type: '開放政府', difficulty: i + 1, description: '', requirements: { 工程師: 2 + i },
+  id, name: `專案${id}`, difficulty: i + 1, description: '', requirements: { 工程師: 2 + i },
 }));
 
 function setup(opts: { wild?: boolean; hand?: ProjectCard[]; playerID?: string | null; layout?: 'rail' | 'strip' } = {}) {
@@ -25,7 +25,7 @@ function setup(opts: { wild?: boolean; hand?: ProjectCard[]; playerID?: string |
   PlayersMutator.addProjects(G.players, '0', hand);
   if (wild) {
     RuleMutator.setEventIgnoreFirstWorkerRequirement(G.rules, ['0'], true);
-    G.table.jobSlots = [{ id: 'legal', name: '法務專家' }];
+    G.table.jobSlots = [{ id: 'legal', name: '法務合規' }];
   }
   const gameContext = { G, ctx: { currentPlayer: '0' }, moves: {}, playerID } as unknown as GameContext;
   const store = makeStore();
