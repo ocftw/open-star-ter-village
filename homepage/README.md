@@ -45,6 +45,19 @@ Netlify 必須從 repository 根目錄讀取 `pnpm-lock.yaml` 與 `netlify.toml`
 
 [https://openstartervillage.netlify.app/](https://openstartervillage.netlify.app/)
 
+### Cloudflare Workers（尚未切換）
+
+目前正式站仍部署於 Netlify。未來部署至 Cloudflare Workers 時，請先用 `cf:build` 建置並驗證目標環境，並一律使用 `cf:deploy` 部署。以下指令在 `homepage` 目錄執行：
+
+- Staging：`pnpm cf:deploy`（預設為 staging）或 `pnpm cf:deploy --env staging`
+- Production：`pnpm cf:deploy --env production`
+
+部署注意事項：
+
+- **不要**對 `wrangler deploy` 或 `opennextjs-cloudflare deploy` 傳入 `--name`。這個參數會改變部署目標的 Worker，而環境檢查無法偵測到，因此 staging 的建置可能覆蓋 production。
+- 如果發生上述情況，請用該環境正確、已驗證的建置重新部署。
+- 任何擁有 Cloudflare 部署權限的人都可以這樣做，因此請限制 Cloudflare 的部署權限。
+
 ## 網域設定
 
 開源星手村在ocf.tw底下有一個子網域，網址為[https://openstartervillage.ocf.tw/](https://openstartervillage.ocf.tw/)，目前已經將此網址導向至Netlify。
