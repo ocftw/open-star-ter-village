@@ -35,6 +35,6 @@ export default {
     const result = await route(request, { auth, callback, knownRoutes });
     if (result.type === 'response') return result.response;
     if (result.type === 'not-found') return notFound(request, env, ctx);
-    return openNext.fetch(request, env, ctx);
+    return openNext.fetch(result.request, env, ctx);
   },
 } satisfies ExportedHandler;

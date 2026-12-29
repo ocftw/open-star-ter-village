@@ -97,6 +97,19 @@ test('only the locale segment of a known route is case-insensitive', async () =>
   }
 });
 
+test('OpenNext receives the canonical locale with the query and headers intact', async () => {
+  const result = await route(req('/ZH-HANT/cards/?ref=webapp', EN), handlers);
+  assert.equal(result.type, 'next');
+  assert.equal(
+    result.request.url,
+    'https://site.test/zh-Hant/cards/?ref=webapp',
+  );
+  assert.equal(
+    result.request.headers.get('accept-language'),
+    EN['accept-language'],
+  );
+});
+
 test('unknown paths and missing files are not found, never localized', async () => {
   assert.equal(
     (await route(req('/favicon.ico', EN), handlers)).type,

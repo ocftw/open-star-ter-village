@@ -20,7 +20,7 @@ declare module '*/worker-routes.mjs' {
   export type RouteResult =
     | { type: 'response'; response: Response }
     | { type: 'not-found' }
-    | { type: 'next' };
+    | { type: 'next'; request: Request };
   export const route: (
     request: Request,
     deps: { auth: Handler; callback: Handler; knownRoutes: string[] },

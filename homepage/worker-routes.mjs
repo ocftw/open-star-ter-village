@@ -21,10 +21,9 @@ export const isExcludedFromLocaleRedirect = (pathname) =>
 
 export const excludedPathGlobs = localeRedirectConfig.excludedPath;
 
-const normalize = (pathname) => {
-  if (pathname === '/') return pathname;
-  const parts = pathname.replace(/\/+$/, '').split('/');
-  const prefix = parts[1]?.toLowerCase();
+const canonicalizeLocale = (pathname) => {
+  const parts = pathname.split('/');
+  const prefix = parts[1].toLowerCase();
   const locale = locales.find(
     (candidate) => candidate.toLowerCase() === prefix,
   );
@@ -37,16 +36,18 @@ export const isKnownRoute = (pathname, knownRoutes) => {
   if (pathname.startsWith('/_next/') || pathname.startsWith('/.netlify/')) {
     return true;
   }
-  return knownRoutes.includes(normalize(pathname));
+  const key = pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+  return knownRoutes.includes(key);
 };
 
 /**
  * Decide what to do with a request before it reaches OpenNext.
- * Returns `{ type: 'oauth', handler }`, `{ type: 'response', response }`,
- * `{ type: 'not-found' }` or `{ type: 'next' }`.
+ * Returns `{ type: 'response', response }`, `{ type: 'not-found' }`
+ * or `{ type: 'next', request }`.
  */
 export const route = async (request, { auth, callback, knownRoutes }) => {
-  const { pathname } = new URL(request.url);
+  const url = new URL(request.url);
+  const { pathname } = url;
 
   if (pathname === AUTH_PATH) {
     return { type: 'response', response: await auth(request) };
@@ -60,6 +61,11 @@ export const route = async (request, { auth, callback, knownRoutes }) => {
     if (redirect) return { type: 'response', response: redirect };
   }
 
-  if (!isKnownRoute(pathname, knownRoutes)) return { type: 'not-found' };
-  return { type: 'next' };
+  // OpenNext also looks up prerendered pages by their canonical locale.
+  url.pathname = canonicalizeLocale(pathname);
+  if (!isKnownRoute(url.pathname, knownRoutes)) return { type: 'not-found' };
+  return {
+    type: 'next',
+    request: url.pathname === pathname ? request : new Request(url, request),
+  };
 };
