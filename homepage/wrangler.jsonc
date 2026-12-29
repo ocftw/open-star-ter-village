@@ -8,7 +8,7 @@
   "preview_urls": false,
   "assets": {
     "directory": ".open-next/assets",
-    "binding": "ASSETS"
+    "binding": "ASSETS",
   },
   // `routes` is deliberately absent: the production route is created and
   // removed in the dashboard by an account admin, so a deploy can neither
@@ -20,8 +20,8 @@
       "preview_urls": false,
       "assets": {
         "directory": ".open-next/assets",
-        "binding": "ASSETS"
-      }
-    }
-  }
+        "binding": "ASSETS",
+      },
+    },
+  },
 }

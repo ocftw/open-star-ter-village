@@ -51,9 +51,9 @@ const oauthFields = (location, base) => {
     return location;
   }
   const params = new URL(location).searchParams;
-  return `authorize scope=${params.get('scope')} redirect_uri_path=${new URL(
-    params.get('redirect_uri') ?? base,
-  ).pathname} has_state=${params.has('state')}`;
+  return `authorize scope=${params.get('scope')} redirect_uri_path=${
+    new URL(params.get('redirect_uri') ?? base).pathname
+  } has_state=${params.has('state')}`;
 };
 
 export const probe = async (base, path, headers) => {
