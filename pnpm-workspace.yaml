@@ -9,8 +9,10 @@ overrides:
 
 allowBuilds:
   '@sentry/cli': true
+  esbuild: true
   sharp: true
   unrs-resolver: true
+  workerd: true
 
 packageExtensions:
   boardgame.io@0.50.2:

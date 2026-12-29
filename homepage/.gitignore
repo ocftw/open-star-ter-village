@@ -25,6 +25,8 @@ npm-debug.log*
 
 # local env files
 .env*.local
+.dev.vars
+.dev.vars.*
 
 # vercel
 .vercel
@@ -32,3 +34,7 @@ npm-debug.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# opennext / cloudflare
+/.open-next/
+/.wrangler/

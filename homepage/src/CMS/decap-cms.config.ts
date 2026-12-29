@@ -14,8 +14,9 @@ const config: CmsConfig = {
   local_backend: true,
   backend: {
     name: 'github',
-    repo: 'ocftw/open-star-ter-village',
-    branch: 'main',
+    // Build-time override so a staging build can target a disposable repo.
+    repo: process.env.NEXT_PUBLIC_CMS_REPO || 'ocftw/open-star-ter-village',
+    branch: process.env.NEXT_PUBLIC_CMS_BRANCH || 'main',
     base_url: oauthBaseUrl,
     auth_endpoint: '.netlify/functions/auth',
   },

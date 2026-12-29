@@ -1,0 +1,30 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "open-star-ter-village-staging",
+  "main": "worker.ts",
+  // Both direct and OpenNext deploys reach this hook. Only cf:build builds Next.
+  "build": { "command": "node scripts/cf-verify.mjs staging" },
+  "compatibility_date": "2025-04-01",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "workers_dev": true,
+  "preview_urls": false,
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS",
+  },
+  // `routes` is deliberately absent: the production route is created and
+  // removed in the dashboard by an account admin, so a deploy can neither
+  // recreate a removed route nor remove one.
+  "env": {
+    "production": {
+      "name": "open-star-ter-village-production",
+      "build": { "command": "node scripts/cf-verify.mjs production" },
+      "workers_dev": false,
+      "preview_urls": false,
+      "assets": {
+        "directory": ".open-next/assets",
+        "binding": "ASSETS",
+      },
+    },
+  },
+}
