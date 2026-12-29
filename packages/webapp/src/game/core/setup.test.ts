@@ -29,6 +29,30 @@ describe('project card data', () => {
   );
 });
 
+describe('job card data', () => {
+  // 2026 revision: tuned to the job points of the 2026 project cards.
+  const CARDS_BY_JOB = {
+    工程師: 14,
+    議題工作者: 8,
+    文字編輯: 6,
+    公務員: 7,
+    視覺設計: 7,
+    法務合規: 4,
+    社群行銷: 4,
+  };
+
+  it('deals the 50-card job deck of the 2026 revision', () => {
+    const G = setupGame(2);
+    const dealtJobs = [...G.decks.jobs.drawPile, ...G.table.jobSlots].map((card) => card.name);
+    const dealtByJob = Object.fromEntries(
+      Object.keys(CARDS_BY_JOB).map((job) => [job, dealtJobs.filter((name) => name === job).length]),
+    );
+
+    expect(dealtByJob).toEqual(CARDS_BY_JOB);
+    expect(dealtJobs).toHaveLength(50);
+  });
+});
+
 describe('Simplified Mode project deck', () => {
   it('holds every 1-2 star project and no 3-4 star project', () => {
     const G = setupGame(2);

@@ -5,11 +5,11 @@ import { confirmButton, endTurnButton, dismissRoundStartOverlay, selectDevPerspe
 
 const setups = [
   ['player1', '37hg6q', '6tgd3p'],  // Round 1: Alice starts 國民法官 with 公務員.
-  ['player2', 'edfu208', 'jv6e37o'], // Bob starts 公共政策網路參與平臺 with 議題工作者.
+  ['player2', 'edfu208', 'qm86c4o'], // Bob starts 公共政策網路參與平臺 with 議題工作者.
   ['player3', 'i2n71f', '1ts8gf8'],  // Charlie starts Panoramax with 文字編輯.
   ['player1', 'h7v1cs', 's2ujq4'],   // Round 2: Alice starts 新酷音輸入法 with 工程師.
   ['player2', 'ekm2hvo', 'qqu7eno'], // Bob starts 歐噴資料庫 with 工程師.
-  ['player3', 'ilrt64', 'b4d7a5'],   // Charlie starts 國家寶藏 with 文字編輯.
+  ['player3', 'ilrt64', 'kude17'],   // Charlie starts 國家寶藏 with 文字編輯.
 ] as const satisfies readonly (readonly [DevPerspective, string, string])[];
 
 const panel = (page: Page) => page.getByTestId('context-action');

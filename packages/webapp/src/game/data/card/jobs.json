@@ -1,11 +1,11 @@
 [
   {
     "name": "社群行銷",
-    "number_of_cards": 3
+    "number_of_cards": 4
   },
   {
     "name": "法務合規",
-    "number_of_cards": 5
+    "number_of_cards": 4
   },
   {
     "name": "視覺設計",
@@ -17,14 +17,14 @@
   },
   {
     "name": "文字編輯",
-    "number_of_cards": 7
+    "number_of_cards": 6
   },
   {
     "name": "議題工作者",
-    "number_of_cards": 9
+    "number_of_cards": 8
   },
   {
     "name": "工程師",
-    "number_of_cards": 12
+    "number_of_cards": 14
   }
 ]

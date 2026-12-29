@@ -655,7 +655,7 @@ test.describe('Simplified Mode — Action Flow', () => {
     await waitForGameReady(page);
     await contextAction(page).locator('[data-testid="action-createProject"]').click();
     await page.getByTestId('hand-card-2nqaroo').click();
-    await page.getByTestId('job-card-jv6e37o').click();
+    await page.getByTestId('job-card-qm86c4o').click();
     await confirmButton(page).click();
     await waitForGameReady(page);
     await performEndTurn(page);
