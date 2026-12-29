@@ -212,6 +212,10 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
   const [dockOpen, setDockOpen] = React.useState(false);
   const [rulesOpen, setRulesOpen] = React.useState(false);
+  // The desktop-only dialog unmounts on mobile; don't let it reopen on return.
+  React.useEffect(() => {
+    if (isMobile) setRulesOpen(false);
+  }, [isMobile]);
   React.useEffect(() => setDockOpen(false), [gameContext.matchID, ctx.turn, ctx.currentPlayer, playerID]);
   // Choosing a board action hands the screen back to the cards; 行動 reopens the container (#521).
   React.useEffect(() => {
