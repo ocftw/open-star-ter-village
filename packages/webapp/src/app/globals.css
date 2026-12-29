@@ -1697,18 +1697,7 @@ div.job-tile,
 /* ===== end story 7 ===== */
 
 /* ===== story 2: game AppHeader ===== */
-.game-header-round {
-  margin-right: auto;
-  min-width: 0;
-  padding: 4px 10px;
-  border-radius: 999px;
-  background: var(--gr-bg-dk);
-  color: var(--ink-soft);
-  font-size: 13px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+.game-header-spacer { margin-right: auto; }
 .game-header-action {
   flex-shrink: 0;
 }
@@ -2729,3 +2718,26 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 @media (max-width: 480px) {
   .modal:has(.tutorial-dialog) { max-width: calc(100vw - 16px); padding: 16px; }
 }
+
+/* Round progress (#553): desktop block above the ranking, compact chip in the mobile header. */
+.round-progress {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 0 12px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+.round-progress__label { font-size: 14px; font-weight: 800; }
+.round-progress__current { font-family: var(--font-en); font-size: 28px; font-weight: 900; line-height: 1; }
+.round-progress__total { font-size: 16px; font-weight: 700; }
+.round-progress--compact {
+  align-items: center;
+  min-height: 44px;
+  padding: 0 4px;
+  gap: 3px;
+  flex: none;
+}
+.round-progress--compact .round-progress__label { font-size: 13px; }
+.round-progress--compact .round-progress__current { font-size: 18px; }
+.round-progress--compact .round-progress__total { font-size: 13px; }
