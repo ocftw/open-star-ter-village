@@ -12,6 +12,7 @@ import http from 'node:http';
 import { resolve } from 'node:path';
 import { Duplex } from 'node:stream';
 import test from 'node:test';
+import zlib from 'node:zlib';
 import { unstable_readConfig } from 'wrangler';
 
 import auth from '../netlify/functions/auth.mjs';
@@ -430,14 +431,31 @@ test('Wrangler selects a stamp guard for each target and allows unstamped local 
 test('cf:verify rejects an invalid target through a symlink', async (t) => {
   const dir = await mkdtemp('cf-test-');
   t.after(() => rm(dir, { recursive: true, force: true }));
-  const link = `${dir}/verify.mjs`;
-  await symlink(resolve(import.meta.dirname, 'scripts/cf-verify.mjs'), link);
-  const result = spawnSync(process.execPath, [link, 'invalid'], {
-    env: {},
-    encoding: 'utf8',
-  });
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /Unknown Wrangler deployment target/);
+  const link = `${dir}/scripts`;
+  await symlink(resolve(import.meta.dirname, 'scripts'), link, 'dir');
+  for (const flags of [[], ['--preserve-symlinks-main']]) {
+    const result = spawnSync(
+      process.execPath,
+      [...flags, `${link}/cf-verify.mjs`, 'invalid'],
+      { env: {}, encoding: 'utf8' },
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Unknown Wrangler deployment target/);
+  }
+});
+
+test('cf:verify can be imported with a nonexistent argv[1]', () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      "import './scripts/cf-verify.mjs'",
+      'missing.mjs',
+    ],
+    { cwd: import.meta.dirname, env: {}, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
 });
 
 test('cf:deploy runs only for the stamped environment', async (t) => {
@@ -632,8 +650,7 @@ test('row 17 requires Chinese HTML and accepts the old redirect only on the base
   }
 });
 
-test('row 18 requests identity encoding and omits Accept-Language on the wire', async (t) => {
-  let sent = '';
+const mockHttp = (t, reply) =>
   t.mock.method(
     http.globalAgent,
     'createConnection',
@@ -641,18 +658,82 @@ test('row 18 requests identity encoding and omits Accept-Language on the wire', 
       new Duplex({
         read() {},
         write(chunk, encoding, done) {
-          sent += chunk;
-          this.push(
-            'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
-          );
+          reply(this, chunk);
           done();
         },
       }),
   );
+
+test('row 18 requests identity encoding and omits Accept-Language on the wire', async (t) => {
+  let sent = '';
+  mockHttp(t, (socket, chunk) => {
+    sent += chunk;
+    socket.push(
+      'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
+    );
+  });
   assert.equal(await probe('http://site.test', parityRow(18)), 'PASS');
   assert.match(sent, /^GET \/ HTTP/);
   assert.match(sent, /^accept-encoding: identity\r?$/im);
   assert.doesNotMatch(sent, /accept-language/i);
+});
+
+const partialResponse = 'HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\npartial';
+const requestFailed = 'request failed or malformed response';
+
+test('parity sanitizes a connection reset after headers', async (t) => {
+  mockHttp(t, (socket) => {
+    socket.push(partialResponse);
+    setImmediate(() => socket.destroy(new Error('ECONNRESET private data')));
+  });
+  assert.equal(await probe('http://site.test', parityRow(18)), requestFailed);
+});
+
+test('parity bounds the wait for headers and for an incomplete body', async (t) => {
+  t.mock.method(AbortSignal, 'timeout', () => {
+    const controller = new AbortController();
+    setImmediate(() => controller.abort());
+    return controller.signal;
+  });
+  for (const response of ['', partialResponse]) {
+    const connect = mockHttp(t, (socket) => socket.push(response));
+    assert.equal(await probe('http://site.test', parityRow(18)), requestFailed);
+    assert.ok(connect.mock.calls[0].result.destroyed);
+    connect.mock.restore();
+  }
+});
+
+test('parity decodes compressed Chinese HTML and unconfigured callbacks', async (t) => {
+  mockEnv(t, {});
+  const unconfigured = await callback(req('/.netlify/functions/callback'));
+  const html = await unconfigured.text();
+  const cookie = unconfigured.headers.get('set-cookie');
+  const zh = '<html lang="zh-Hant">';
+  const skip = 'SKIP OAuth app not configured';
+  for (const [id, encoding, body, expected] of [
+    [17, 'gzip', zlib.gzipSync(zh), 'PASS'],
+    [17, 'br', zlib.brotliCompressSync(zh), 'PASS'],
+    [20, 'gzip', zlib.gzipSync(html), skip],
+    [20, 'deflate', zlib.deflateSync(html), skip],
+    [20, 'zstd', zlib.zstdCompressSync(html), skip],
+    [17, 'gzip', 'malformed', requestFailed],
+    [17, 'unknown', zh, requestFailed],
+  ]) {
+    const status =
+      id === 17 ? '200 OK' : `400 Bad Request\r\nSet-Cookie: ${cookie}`;
+    const connect = mockHttp(t, (socket) => {
+      socket.push(
+        `HTTP/1.1 ${status}\r\nContent-Encoding: ${encoding}\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`,
+      );
+      socket.push(body);
+    });
+    assert.equal(
+      await probe('http://site.test', parityRow(id)),
+      expected,
+      encoding,
+    );
+    connect.mock.restore();
+  }
 });
 
 test('parity follows only the expected row 13 redirect and requires a terminal 404', async () => {

@@ -1,10 +1,10 @@
-import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import http from 'node:http';
 import https from 'node:https';
-import { text } from 'node:stream/consumers';
+import { buffer } from 'node:stream/consumers';
 import { isDeepStrictEqual } from 'node:util';
-import { mainFile } from './main-file.mjs';
+import zlib from 'node:zlib';
+import { isMain } from './main-file.mjs';
 
 const EN = { 'accept-language': 'en-US,en;q=0.9' };
 const ZH = { 'accept-language': 'zh-TW,zh;q=0.9,en;q=0.8' };
@@ -126,23 +126,44 @@ const checkOAuth = async (response, origin, clientId) => {
     return 'invalid state or cookie';
 };
 
-// fetch adds Accept-Language: * even when the caller omits the header.
-// Node's HTTP clients send only the requested language and never follow redirects.
-const get = async (url, { headers }) => {
-  const client = url.protocol === 'https:' ? https : http;
-  const [res] = await once(
-    client.get(url, { headers: { ...headers, 'accept-encoding': 'identity' } }),
-    'response',
-  );
+const decoders = new Map([
+  ['gzip', zlib.gunzipSync],
+  ['deflate', zlib.inflateSync],
+  ['br', zlib.brotliDecompressSync],
+  ['zstd', zlib.zstdDecompressSync],
+]);
+
+const readResponse = async (res) => {
+  let body = await buffer(res);
   const fields = new Headers();
   for (let i = 0; i < res.rawHeaders.length; i += 2)
     fields.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
-  const body = await text(res);
-  return new Response(body || null, {
+  const encoding = fields.get('content-encoding')?.toLowerCase();
+  if (encoding && encoding !== 'identity') {
+    const decode = decoders.get(encoding);
+    if (!decode) throw new Error('Unsupported content encoding');
+    body = decode(body);
+  }
+  return new Response(body.length ? body : null, {
     status: res.statusCode,
     headers: fields,
   });
 };
+
+// fetch adds Accept-Language: * even when the caller omits the header.
+// Node's HTTP clients send only the requested language and never follow redirects.
+const get = (url, { headers }) =>
+  new Promise((resolve, reject) => {
+    const client = url.protocol === 'https:' ? https : http;
+    const options = {
+      headers: { ...headers, 'accept-encoding': 'identity' },
+      signal: AbortSignal.timeout(10_000),
+    };
+    const request = client.get(url, options, (res) => {
+      readResponse(res).then(resolve, reject);
+    });
+    request.on('error', reject);
+  });
 
 // Return only fixed diagnostics and HTTP statuses. Even a malformed Location,
 // cookie, or fetch error may contain OAuth credentials.
@@ -296,5 +317,4 @@ export const main = async (args, request = get, log = console.log) => {
   return 0;
 };
 
-if (mainFile === import.meta.filename)
-  process.exitCode = await main(process.argv.slice(2));
+if (isMain(import.meta)) process.exitCode = await main(process.argv.slice(2));

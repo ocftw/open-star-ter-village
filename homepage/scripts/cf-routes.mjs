@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { defaultLocale } from '../src/lib/i18n.ts';
-import { mainFile } from './main-file.mjs';
+import { isMain } from './main-file.mjs';
 import { targetStamp } from './cf-build.mjs';
 
 // Next records i18n pages under locale-prefixed keys, including the default
@@ -19,7 +19,7 @@ export const routesFromManifest = (manifest) => {
   return [...routes];
 };
 
-if (mainFile === import.meta.filename) {
+if (isMain(import.meta)) {
   // Direct OpenNext previews need an importable but non-deployable stamp.
   await writeFile(targetStamp, JSON.stringify({ target: null }));
   const manifest = JSON.parse(

@@ -1,7 +1,7 @@
 // Stamp only a successful OpenNext build with a validated CMS target.
 import { spawnSync } from 'node:child_process';
 import { readFile, rm, writeFile } from 'node:fs/promises';
-import { mainFile } from './main-file.mjs';
+import { isMain } from './main-file.mjs';
 
 const PRODUCTION_REPO = 'ocftw/open-star-ter-village';
 const PRODUCTION_BRANCH = 'main';
@@ -96,4 +96,4 @@ const main = async () => {
   await writeFile(targetStamp, JSON.stringify({ target }));
 };
 
-if (mainFile === import.meta.filename) await main();
+if (isMain(import.meta)) await main();

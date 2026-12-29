@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { mainFile } from './main-file.mjs';
+import { isMain } from './main-file.mjs';
 import { targetStamp } from './cf-build.mjs';
 
 export const workerName = (target) => `open-star-ter-village-${target}`;
@@ -28,7 +28,7 @@ export const verifyBuild = async (target, stamp = targetStamp) => {
 // Use the target selected by wrangler.jsonc and check overrides after OpenNext
 // has loaded the workspace and app .env files.
 if (
-  mainFile === import.meta.filename &&
+  isMain(import.meta) &&
   !['dev', 'types'].includes(process.env.WRANGLER_COMMAND)
 ) {
   const target = process.argv[2];
