@@ -239,3 +239,22 @@ it('keeps a completed project when the same board crosses the mobile breakpoint'
   openArchive();
   expect(screen.getByTestId('completed-project').getAttribute('data-card-id')).toBe(settledCard.id);
 });
+
+it('keeps the tutorial closed when a desktop board crosses to mobile and back', async () => {
+  render(
+    <StoreProvider>
+      <Boardgame isLocal matchID="tutorial-breakpoint" playerID="0" numPlayers={2} gameConfig={actionFirstGame} />
+    </StoreProvider>,
+  );
+  const setMobile = (matches: boolean) => act(() => {
+    Object.assign(mobileMediaQuery, { matches });
+    mobileMediaQuery.dispatchEvent(Object.assign(new Event('change'), { matches, media: mobileMediaQuery.media }));
+  });
+  fireEvent.click(await screen.findByTestId('header-rules'));
+  expect(screen.getByRole('dialog', { name: '新手教學' })).toBeTruthy();
+
+  setMobile(true);
+  expect(screen.queryByRole('dialog', { name: '新手教學' })).toBeNull();
+  setMobile(false);
+  expect(screen.queryByRole('dialog', { name: '新手教學' })).toBeNull();
+});

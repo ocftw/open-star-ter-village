@@ -46,7 +46,7 @@ test('desktop AppHeader shows round context and outline actions without player c
   const eventName = await page.getByRole('dialog').getByRole('heading').innerText();
   await page.getByRole('dialog').getByRole('button', { name: '知道了', exact: true }).click();
   await expect(page.getByTestId('header-round')).toHaveText(`第 1 輪 · ${eventName}`);
-  await expect(header.getByRole('link', { name: '規則 RULES' })).toBeVisible();
+  await expect(header.getByRole('button', { name: '規則 RULES' })).toBeVisible();
   await expect(header.getByRole('button', { name: '離開 LEAVE' })).toBeVisible();
   await expect(header.locator('[data-testid^="player-status-"]')).toHaveCount(0);
 });

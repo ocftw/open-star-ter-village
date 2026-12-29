@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { Modal } from '@/components/design';
+import TutorialDialog from '@/components/board/TutorialDialog';
 import { useIsMobile } from '@/lib/useIsMobile';
 import type { DevPerspective, DevTransport } from '@/components/dev/devConfig';
 
@@ -31,6 +32,7 @@ export default function DevToolsWidget({
   hasLocalSetupOverrides = false,
 }: DevToolsWidgetProps) {
   const [open, setOpen] = React.useState(false);
+  const [tutorialOpen, setTutorialOpen] = React.useState(false);
   const isMobile = useIsMobile();
   const anchor = isMobile ? 'bottom' : 'right';
 
@@ -194,6 +196,19 @@ export default function DevToolsWidget({
             <p style={{ margin: '12px 0 0', color: '#666', fontSize: 12 }}>
               Changing transport starts a fresh three-player match.
             </p>
+            <hr style={{ margin: '16px 0', border: 0, borderTop: '1px solid #d8d1c7' }} />
+            {/* DEV TEST ONLY (#519): no production mobile rules entry exists yet. */}
+            <button
+              type="button"
+              data-testid="dev-open-tutorial"
+              onClick={() => {
+                setOpen(false);
+                setTutorialOpen(true);
+              }}
+              style={{ minHeight: 40, padding: '0 12px', cursor: 'pointer' }}
+            >
+              Open tutorial (mobile test only)
+            </button>
             {hasLocalSetupOverrides && (
               <p style={{ margin: '8px 0 0', color: '#9b5d00', fontSize: 12 }}>
                 Seed and demo overrides apply only in Offline mode.
@@ -201,6 +216,7 @@ export default function DevToolsWidget({
             )}
         </div>
       </Modal>
+      <TutorialDialog open={tutorialOpen} onClose={() => setTutorialOpen(false)} variant="mobile" />
     </>
   );
 }
