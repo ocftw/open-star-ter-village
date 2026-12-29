@@ -14,7 +14,7 @@
     "start:all": "next start -p 3100",
     "cf:build": "node scripts/cf-build.mjs",
     "cf:preview": "opennextjs-cloudflare preview",
-    "cf:deploy": "opennextjs-cloudflare deploy",
+    "cf:deploy": "node scripts/cf-deploy.mjs",
     "test:worker": "node --test worker.test.mjs",
     "lint": "prettier --check . && eslint . && tsc --noEmit",
     "lint:fix": "prettier --write . && eslint . --fix",

@@ -1,11 +1,12 @@
 // Workers build: validates the deploy target, then runs the OpenNext build and
 // writes the list of prerendered routes the Worker uses for real 404s.
 import { spawnSync } from 'node:child_process';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { defaultLocale } from '../src/lib/i18n.ts';
 
 const PRODUCTION_REPO = 'ocftw/open-star-ter-village';
 const PRODUCTION_BRANCH = 'main';
+export const targetStamp = '.open-next/cf-target.json';
 
 const normalizeRepo = (repo) =>
   repo
@@ -54,19 +55,25 @@ export const routesFromManifest = (manifest) => {
 };
 
 const main = async () => {
+  await rm(targetStamp, { force: true });
   const error = validateTarget(process.env);
   if (error) {
     console.error(error);
     process.exit(1);
   }
+  const target = process.env.CF_TARGET;
   const args = ['exec', 'opennextjs-cloudflare', 'build'];
-  if (process.env.CF_TARGET === 'production') args.push('--env', 'production');
-  if (process.env.NEXT_PUBLIC_CMS_REPO) {
-    process.env.NEXT_PUBLIC_CMS_REPO = normalizeRepo(
-      process.env.NEXT_PUBLIC_CMS_REPO,
-    );
+  if (target === 'production') args.push('--env', 'production');
+  // Never reuse a Next build or inherit a different Wrangler environment.
+  const env = {
+    ...process.env,
+    CLOUDFLARE_ENV: '',
+    SKIP_NEXT_APP_BUILD: 'false',
+  };
+  if (env.NEXT_PUBLIC_CMS_REPO) {
+    env.NEXT_PUBLIC_CMS_REPO = normalizeRepo(env.NEXT_PUBLIC_CMS_REPO);
   }
-  const build = spawnSync('pnpm', args, { stdio: 'inherit' });
+  const build = spawnSync('pnpm', args, { stdio: 'inherit', env });
   if (build.status !== 0) process.exit(build.status ?? 1);
 
   const manifest = JSON.parse(
@@ -74,6 +81,7 @@ const main = async () => {
   );
   const routes = [...new Set([...routesFromManifest(manifest), '/404'])];
   await writeFile('.open-next/known-routes.json', JSON.stringify(routes));
+  await writeFile(targetStamp, JSON.stringify({ target }));
 };
 
-if (import.meta.url === `file://${process.argv[1]}`) await main();
+if (import.meta.main) await main();

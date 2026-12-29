@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 
 import { locales } from './src/lib/i18n.ts';
@@ -8,6 +9,7 @@ import {
   route,
 } from './worker-routes.mjs';
 import { routesFromManifest, validateTarget } from './scripts/cf-build.mjs';
+import { deploy } from './scripts/cf-deploy.mjs';
 import { rows } from './scripts/parity.mjs';
 
 const knownRoutes = ['/', '/404', '/cards', '/en', '/en/cards', '/zh-Hant'];
@@ -129,6 +131,56 @@ test('CMS repository aliases identify production regardless of case', () => {
   assert.ok(
     validateTarget({ CF_TARGET: 'production', NEXT_PUBLIC_CMS_BRANCH: 'Main' }),
   );
+});
+
+test('cf:deploy runs only for the stamped environment', async (t) => {
+  const dir = await mkdtemp('cf-test-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const stamp = `${dir}/cf-target.json`;
+  const calls = [];
+  const run = (bin, args, options) => {
+    assert.equal(options.env.CLOUDFLARE_ENV, '');
+    calls.push([bin, ...args]);
+  };
+  const check = (...args) => deploy(args, run, stamp);
+
+  await assert.rejects(check(), /Missing or invalid build stamp/);
+  await writeFile(stamp, '{');
+  await assert.rejects(check(), /Missing or invalid build stamp/);
+  await writeFile(stamp, JSON.stringify({ target: 'staging' }));
+  await assert.rejects(
+    check('--env', 'production'),
+    /staging build to production/,
+  );
+  assert.deepEqual(calls, []);
+
+  const base = ['pnpm', 'exec', 'opennextjs-cloudflare', 'deploy'];
+  await check();
+  assert.deepEqual(calls.pop(), [...base, '--', '--keep-vars']);
+
+  await writeFile(stamp, JSON.stringify({ target: 'production' }));
+  await assert.rejects(check(), /production build to staging/);
+  await assert.rejects(check('--env=staging'), /production build to staging/);
+  for (const args of [
+    ['--env', 'production', '--env=staging'],
+    ['--env=production', '--', '-e', 'staging'],
+    ['--env', 'production', '--config', 'other.jsonc'],
+    ['--env', 'unknown'],
+  ]) {
+    await assert.rejects(check(...args), /Usage/);
+  }
+  assert.deepEqual(calls, []);
+
+  for (const args of [['--env', 'production'], ['--env=production']]) {
+    await check(...args);
+    assert.deepEqual(calls.pop(), [
+      ...base,
+      '--env',
+      'production',
+      '--',
+      '--keep-vars',
+    ]);
+  }
 });
 
 test('route manifest keys are normalized and the parity matrix is complete', () => {
