@@ -36,7 +36,7 @@ export const deploy = async (args, run, stamp) => {
   run('pnpm', command, { stdio: 'inherit', env });
 };
 
-if (import.meta.main) {
+if (process.argv[1] === import.meta.filename) {
   try {
     await deploy(process.argv.slice(2), execFileSync);
   } catch (error) {

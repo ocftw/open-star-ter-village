@@ -58,6 +58,22 @@ Netlify 必須從 repository 根目錄讀取 `pnpm-lock.yaml` 與 `netlify.toml`
 - 如果發生上述情況，請用該環境正確、已驗證的建置重新部署。
 - 任何擁有 Cloudflare 部署權限的人都可以這樣做，因此請限制 Cloudflare 的部署權限。
 
+以 `CF_TARGET=staging` 執行 `pnpm cf:build` 時，Worker 和靜態資源的回應都會加上 `X-Robots-Tag: noindex`。Production 與 Netlify 建置不會加入這個標頭。
+
+#### 比對 Netlify 與 Worker
+
+在 `homepage` 目錄執行。預設會檢查已核准的五項差異，不需要另外指定豁免。
+
+```bash
+node scripts/parity.mjs <Netlify網址> <Worker網址>
+# 切換前儲存比對基準
+node scripts/parity.mjs <Netlify網址> <Worker網址> --save-baseline=baseline.json
+# 切換後只連線到 Worker
+node scripts/parity.mjs --baseline=baseline.json <Worker網址>
+```
+
+驗證 OAuth 時，請設定 `PARITY_BASELINE_CLIENT_ID` 和 `PARITY_CANDIDATE_CLIENT_ID`（讀取基準檔時只需要後者）。缺少預期的 client ID 或 callback 尚未設定時，該項會列為 `SKIP`，不計入通過，也不會單獨造成指令失敗。比對失敗時不會寫入基準檔。基準檔只記錄各請求的比對結果，不含 Cookie、OAuth 參數或回應本文。
+
 ## 網域設定
 
 開源星手村在ocf.tw底下有一個子網域，網址為[https://openstartervillage.ocf.tw/](https://openstartervillage.ocf.tw/)，目前已經將此網址導向至Netlify。

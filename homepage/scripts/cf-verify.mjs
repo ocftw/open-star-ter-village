@@ -27,7 +27,7 @@ export const verifyBuild = async (target, stamp = targetStamp) => {
 // Use the target selected by wrangler.jsonc and check overrides after OpenNext
 // has loaded the workspace and app .env files.
 if (
-  import.meta.main &&
+  process.argv[1] === import.meta.filename &&
   !['dev', 'types'].includes(process.env.WRANGLER_COMMAND)
 ) {
   const target = process.argv[2];

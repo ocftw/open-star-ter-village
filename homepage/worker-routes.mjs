@@ -7,6 +7,19 @@ import { locales } from './src/lib/i18n.ts';
 export const AUTH_PATH = '/.netlify/functions/auth';
 export const CALLBACK_PATH = '/.netlify/functions/callback';
 
+export const finishResponse = (response, target, notFound) => {
+  if (!notFound && target !== 'staging') return response;
+  // Redirects can have immutable headers. Copy before changing them.
+  const result = new Response(
+    response.body,
+    notFound ? { status: 404, headers: response.headers } : response,
+  );
+  // The prerendered error page has a year-long shared cache lifetime.
+  if (notFound) result.headers.set('Cache-Control', 'private, no-store');
+  if (target === 'staging') result.headers.set('X-Robots-Tag', 'noindex');
+  return result;
+};
+
 // Same rules as the Netlify edge function's `config.excludedPath`, which
 // Netlify evaluates before invoking the function. Workers has no such layer,
 // so the Worker applies them itself (a drift test compares both).
