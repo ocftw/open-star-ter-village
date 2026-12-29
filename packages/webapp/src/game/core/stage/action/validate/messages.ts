@@ -49,6 +49,10 @@ const MESSAGES: Record<ActionErrorCode, (d: Details) => string> = {
     '尚未分配任何貢獻點。 · No contribution points allocated yet.',
   CONTRIBUTION_EXCEEDS_LIMIT: (d) =>
     `本次最多可貢獻 ${d.limit} 點。 · You may contribute at most ${d.limit} points.`,
+  CONTRIBUTION_EXCEEDS_REQUIREMENT: (d) =>
+    `「${d.jobName}」最多還能貢獻 ${d.remaining} 點。 · ${d.jobName} can take at most ${d.remaining} more points.`,
+  CONTRIBUTION_VALUE_INVALID: () =>
+    '貢獻點數必須是正整數。 · Contribution points must be a positive whole number.',
   NO_JOB_CARDS_SELECTED: () =>
     '請先選擇要更換的人力卡。 · Select at least one worker card to replace.',
   JOB_CARDS_NOT_ON_TABLE: () =>
