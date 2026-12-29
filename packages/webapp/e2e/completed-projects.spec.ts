@@ -6,11 +6,11 @@ import { confirmButton, dismissRoundStartOverlay, selectDevPerspective, type Dev
 // Same seeded openings as contribute-flow: Alice owns 國民法官 (slot 0, needs 法務 3 / 公務 3 / 工程 2).
 const setups = [
   ['player1', '37hg6q', '6tgd3p'],
-  ['player2', 'edfu208', 'jv6e37o'],
+  ['player2', 'edfu208', 'qm86c4o'],
   ['player3', 'i2n71f', '1ts8gf8'],
   ['player1', 'h7v1cs', 's2ujq4'],
-  ['player2', '2nqaroo', '3mak1o8'],
-  ['player3', 'ilrt64', 'b4d7a5'],
+  ['player2', '2nqaroo', 'b4d7a5'],
+  ['player3', 'ilrt64', 'kude17'],
 ] as const satisfies readonly (readonly [DevPerspective, string, string])[];
 
 const panel = (page: Page) => page.getByTestId('context-action');
