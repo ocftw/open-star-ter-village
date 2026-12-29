@@ -242,7 +242,7 @@ const validateContributions = (
     entry.total += value;
     allocated.set(key, entry);
   }
-  for (const { projectSlotId, jobName, total } of allocated.values()) {
+  for (const { projectSlotId, jobName, total } of Array.from(allocated.values())) {
     const projectSlot = ProjectBoardSelector.getBySlotId(G.table.projectBoard, projectSlotId);
     if (!projectSlot || !projectSlot.card) {
       return invalid('PROJECT_SLOT_NOT_FOUND');
