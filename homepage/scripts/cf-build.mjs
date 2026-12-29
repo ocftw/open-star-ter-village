@@ -45,6 +45,22 @@ export const validateTarget = (env) => {
   return undefined;
 };
 
+// Next and OpenNext load .env files after validation. Supply both values even
+// when production relies on defaults so a file cannot change the CMS target.
+export const buildEnvironment = (env) => ({
+  ...env,
+  NEXT_PUBLIC_CMS_REPO:
+    env.CF_TARGET === 'production'
+      ? PRODUCTION_REPO
+      : normalizeRepo(env.NEXT_PUBLIC_CMS_REPO),
+  NEXT_PUBLIC_CMS_BRANCH:
+    env.CF_TARGET === 'production'
+      ? PRODUCTION_BRANCH
+      : env.NEXT_PUBLIC_CMS_BRANCH,
+  CLOUDFLARE_ENV: '',
+  SKIP_NEXT_APP_BUILD: 'false',
+});
+
 const main = async () => {
   await rm(targetStamp, { force: true });
   const error = validateTarget(process.env);
@@ -55,16 +71,10 @@ const main = async () => {
   const target = process.env.CF_TARGET;
   const args = ['exec', 'opennextjs-cloudflare', 'build'];
   if (target === 'production') args.push('--env', 'production');
-  // Never reuse a Next build or inherit a different Wrangler environment.
-  const env = {
-    ...process.env,
-    CLOUDFLARE_ENV: '',
-    SKIP_NEXT_APP_BUILD: 'false',
-  };
-  if (env.NEXT_PUBLIC_CMS_REPO) {
-    env.NEXT_PUBLIC_CMS_REPO = normalizeRepo(env.NEXT_PUBLIC_CMS_REPO);
-  }
-  const build = spawnSync('pnpm', args, { stdio: 'inherit', env });
+  const build = spawnSync('pnpm', args, {
+    stdio: 'inherit',
+    env: buildEnvironment(process.env),
+  });
   if (build.status !== 0) process.exit(build.status ?? 1);
 
   await writeFile(targetStamp, JSON.stringify({ target }));

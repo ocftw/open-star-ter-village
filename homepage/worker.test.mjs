@@ -1,7 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { spawnSync } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import test from 'node:test';
+import { unstable_readConfig } from 'wrangler';
 
+import auth from '../netlify/functions/auth.mjs';
+import callback from '../netlify/functions/callback.mjs';
 import { locales } from './src/lib/i18n.ts';
 import {
   excludedPathGlobs,
@@ -9,7 +14,7 @@ import {
   route,
 } from './worker-routes.mjs';
 import { routesFromManifest } from './scripts/cf-routes.mjs';
-import { validateTarget } from './scripts/cf-build.mjs';
+import { buildEnvironment, validateTarget } from './scripts/cf-build.mjs';
 import { deploy } from './scripts/cf-deploy.mjs';
 import { probe, rows } from './scripts/parity.mjs';
 
@@ -18,8 +23,10 @@ const knownRoutes = [
   '/404',
   '/cards',
   '/en',
+  '/en/404',
   '/en/cards',
   '/zh-Hant',
+  '/zh-Hant/404',
   '/zh-Hant/cards',
 ];
 const ok = async () => new Response('ok');
@@ -64,6 +71,66 @@ test('OAuth paths go to the existing handlers', async () => {
   await route(req('/.netlify/functions/auth', EN), deps);
   await route(req('/.netlify/functions/callback'), deps);
   assert.deepEqual(seen, ['auth', 'callback']);
+});
+
+test('Worker token exchange sends the full registered callback URL', async (t) => {
+  t.mock.property(process, 'env', {
+    GITHUB_CLIENT_ID: 'test-client',
+    GITHUB_CLIENT_SECRET: 'test-secret',
+    OAUTH_STATE_SECRET: 'test-state-secret',
+  });
+  const exchange = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ access_token: 'mock-token' }),
+  );
+  const deps = { ...handlers, auth, callback };
+  const { response } = await route(req('/.netlify/functions/auth'), deps);
+  const url = new URL(response.headers.get('location'));
+  const cookie = response.headers.get('set-cookie').split(';')[0];
+  const result = await route(
+    req(
+      `/.netlify/functions/callback?code=abc&state=${url.searchParams.get('state')}`,
+      { cookie },
+    ),
+    deps,
+  );
+  assert.equal(result.response.status, 200);
+  assert.equal(exchange.mock.callCount(), 1);
+  const [endpoint, options] = exchange.mock.calls[0].arguments;
+  assert.equal(endpoint, 'https://github.com/login/oauth/access_token');
+  assert.equal(
+    JSON.parse(options.body).redirect_uri,
+    'https://site.test/.netlify/functions/callback',
+  );
+});
+
+test('root passes the highest-ranked supported locale and cookie to OpenNext', async () => {
+  for (const [language, expected] of [
+    ['zh-TW,en;q=0.8', 'zh-Hant'],
+    ['zh-TW,zh;q=0.9,en;q=0.8', 'zh-Hant'],
+    ['fr,zh-HK;q=0.8,en;q=0.2', 'zh-Hant'],
+    ['zh-TW;q=0.2,en;q=0.8', 'en'],
+  ]) {
+    const cookie = expected === 'en' ? 'NEXT_LOCALE=zh-Hant' : 'NEXT_LOCALE=en';
+    const result = await route(
+      req('/?ref=webapp', { 'accept-language': language, cookie }),
+      handlers,
+    );
+    assert.equal(result.type, 'next');
+    assert.equal(result.request.headers.get('accept-language'), expected);
+    assert.equal(result.request.headers.get('cookie'), cookie);
+    assert.equal(result.request.url, 'https://site.test/?ref=webapp');
+  }
+});
+
+test('direct error pages use the uncached 404 response even with English headers', async () => {
+  for (const path of ['/404/', '/en/404/', '/zh-Hant/404/', '/EN/404']) {
+    const result = await route(req(path, EN), handlers);
+    assert.equal(result.type, 'not-found', path);
+    assert.equal(
+      new URL(result.request.url).pathname,
+      path === '/EN/404' ? '/en/404/' : path,
+    );
+  }
 });
 
 test('locale redirect applies to unprefixed pages only', async () => {
@@ -237,32 +304,90 @@ test('both builds reject invalid GitHub paths before Decap can resolve them', ()
   );
 });
 
+test('the Next subprocess receives explicit CMS settings before dotenv loads', () => {
+  const production = buildEnvironment({ CF_TARGET: 'production' });
+  assert.equal(production.NEXT_PUBLIC_CMS_REPO, 'ocftw/open-star-ter-village');
+  assert.equal(production.NEXT_PUBLIC_CMS_BRANCH, 'main');
+  const staging = buildEnvironment({
+    CF_TARGET: 'staging',
+    NEXT_PUBLIC_CMS_REPO: 'Me/Test.git',
+    NEXT_PUBLIC_CMS_BRANCH: 'preview',
+  });
+  assert.equal(staging.NEXT_PUBLIC_CMS_REPO, 'me/test');
+  assert.equal(staging.NEXT_PUBLIC_CMS_BRANCH, 'preview');
+});
+
+test('Wrangler selects a stamp guard for each target and allows unstamped local dev', async (t) => {
+  const dir = await mkdtemp('cf-test-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(`${dir}/.open-next`);
+  for (const target of ['staging', 'production']) {
+    const config = unstable_readConfig({
+      config: resolve(import.meta.dirname, 'wrangler.jsonc'),
+      env: target === 'production' ? target : '',
+    });
+    assert.equal(config.name, `open-star-ter-village-${target}`);
+    const [node, script, ...args] = config.build.command.split(' ');
+    assert.equal(node, 'node');
+    const run = (env = {}) =>
+      spawnSync(
+        process.execPath,
+        [resolve(import.meta.dirname, script), ...args],
+        {
+          cwd: dir,
+          env: { WRANGLER_COMMAND: 'deploy', ...env },
+          encoding: 'utf8',
+        },
+      );
+    const stamp = `${dir}/.open-next/cf-target.json`;
+    await rm(stamp, { force: true });
+    assert.equal(run({ WRANGLER_COMMAND: 'dev' }).status, 0);
+    assert.match(run().stderr, /Missing or invalid build stamp/);
+    const other = target === 'production' ? 'staging' : 'production';
+    await writeFile(stamp, JSON.stringify({ target: other }));
+    assert.match(run().stderr, /Cannot deploy/);
+    await writeFile(stamp, JSON.stringify({ target }));
+    assert.equal(run().status, 0);
+    assert.equal(run({ WRANGLER_CI_OVERRIDE_NAME: config.name }).status, 0);
+    assert.match(
+      run({ WRANGLER_CI_OVERRIDE_NAME: `open-star-ter-village-${other}` })
+        .stderr,
+      /target override/,
+    );
+    assert.match(
+      run({ CLOUDFLARE_ENV: 'production' }).stderr,
+      /target override/,
+    );
+  }
+});
+
 test('cf:deploy runs only for the stamped environment', async (t) => {
   const dir = await mkdtemp('cf-test-');
   t.after(() => rm(dir, { recursive: true, force: true }));
   const stamp = `${dir}/cf-target.json`;
   const overrides = [
-    'WRANGLER_CI_OVERRIDE_NAME',
     'WRANGLER_API_ENVIRONMENT',
     'CLOUDFLARE_API_BASE_URL',
     'CF_API_BASE_URL',
     'CLOUDFLARE_BASE_URL',
     'CLOUDFLARE_COMPLIANCE_REGION',
   ];
-  for (const name of [
-    ...overrides,
-    'CLOUDFLARE_ENV',
-    'WRANGLER_CI_MATCH_TAG',
-  ]) {
-    const original = process.env[name];
-    t.after(() => {
-      if (original === undefined) delete process.env[name];
-      else process.env[name] = original;
-    });
-    process.env[name] = 'test-override';
-  }
+  t.mock.property(process, 'env', {
+    ...Object.fromEntries(overrides.map((name) => [name, 'test-override'])),
+    WRANGLER_CI_OVERRIDE_NAME: 'wrong-worker',
+    CLOUDFLARE_ENV: 'wrong-environment',
+    WRANGLER_CI_MATCH_TAG: 'test-override',
+  });
   const calls = [];
   const run = (bin, args, options) => {
+    // Simulate OpenNext filling missing keys from app or workspace .env files.
+    options.env.WRANGLER_CI_OVERRIDE_NAME ??= 'wrong-worker';
+    options.env.CLOUDFLARE_ENV ??= 'wrong-environment';
+    const target = args.includes('production') ? 'production' : 'staging';
+    assert.equal(
+      options.env.WRANGLER_CI_OVERRIDE_NAME,
+      `open-star-ter-village-${target}`,
+    );
     assert.equal(options.env.CLOUDFLARE_ENV, '');
     for (const name of overrides) assert.ok(!(name in options.env), name);
     assert.equal(options.env.WRANGLER_CI_MATCH_TAG, 'test-override');
@@ -291,6 +416,7 @@ test('cf:deploy runs only for the stamped environment', async (t) => {
     ['--env', 'production', '--env=staging'],
     ['--env=production', '--', '-e', 'staging'],
     ['--env', 'production', '--config', 'other.jsonc'],
+    ['--name', 'open-star-ter-village-production'],
     ['--env', 'unknown'],
   ]) {
     await assert.rejects(check(...args), /Usage/);
@@ -354,7 +480,6 @@ test('parity rejects identical wrong results and limits waivers to exact respons
   for (const [row, status, location] of [
     [parityRow(12, '/admin'), 308, '/admin/'],
     [parityRow(16), 307, '/en/'],
-    [parityRow(17), 200, null],
   ]) {
     const response = new Response(null, {
       status,
@@ -379,6 +504,59 @@ test('parity rejects identical wrong results and limits waivers to exact respons
     ),
     /unexpected/,
   );
+});
+
+test('row 17 requires Chinese HTML and accepts the old redirect only on the baseline', async () => {
+  for (const row of rows.filter(([id]) => id === 17)) {
+    const redirect = Response.redirect('https://site.test/en/', 301);
+    assert.equal(
+      await probeResponse(row, redirect, { baseline: true }),
+      'LEGACY',
+    );
+    assert.match(
+      await probeResponse(row, redirect, { waive: true }),
+      /unexpected/,
+    );
+    for (const baseline of [true, false]) {
+      assert.equal(
+        await probeResponse(row, new Response('<html lang="zh-Hant">'), {
+          baseline,
+        }),
+        'PASS',
+      );
+      assert.match(
+        await probeResponse(row, new Response('<html lang="en">'), {
+          baseline,
+        }),
+        /Chinese/,
+      );
+    }
+  }
+});
+
+test('legacy redirects take precedence over English and preserve the intended query', async () => {
+  for (const [id, path, location] of [
+    [14, '/zh-tw/cards/?ref=webapp', '/zh-Hant/cards/?ref=webapp'],
+    [
+      15,
+      '/s/manual?ref=webapp',
+      'https://drive.google.com/file/d/1PQQfFv0QSdt3qymEEu5B_NrmKSsn34UI/view?usp=sharing',
+    ],
+  ]) {
+    const row = parityRow(id, path);
+    assert.deepEqual(row[2], EN);
+    assert.equal(
+      await probeResponse(
+        row,
+        new Response(null, { status: 301, headers: { location } }),
+      ),
+      'PASS',
+    );
+    assert.match(
+      await probeResponse(row, Response.redirect('https://site.test/en/', 307)),
+      /unexpected/,
+    );
+  }
 });
 
 test('parity follows only the expected row 13 redirect and requires a terminal 404', async () => {
@@ -430,7 +608,11 @@ test('OAuth parity checks the app, same-origin callback, state and cookie withou
       }),
       { clientId },
     );
-  assert.equal(await check(location), 'PASS');
+  assert.equal(await check(location), 'missing expected client id');
+  assert.equal(
+    await check(location, cookie, ' '),
+    'missing expected client id',
+  );
   assert.equal(await check(location, cookie, 'private-id'), 'PASS');
   assert.equal(await check(location, cookie, 'different'), 'invalid client id');
   for (const url of [
@@ -442,13 +624,13 @@ test('OAuth parity checks the app, same-origin callback, state and cookie withou
     location.replace('github.com', 'github.com.invalid'),
     'https://[invalid?' + params,
   ]) {
-    const result = await check(url);
+    const result = await check(url, cookie, 'private-id');
     assert.notEqual(result, 'PASS');
     assert.doesNotMatch(result, /private-|signature|client_id|redirect_uri/);
   }
   for (const attr of ['Secure', 'HttpOnly', 'Lax', '600', 'Path=/']) {
     assert.equal(
-      await check(location, cookie.replace(attr, 'wrong')),
+      await check(location, cookie.replace(attr, 'wrong'), 'private-id'),
       'invalid state or cookie',
     );
   }

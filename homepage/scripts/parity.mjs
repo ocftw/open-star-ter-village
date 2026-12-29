@@ -1,6 +1,6 @@
-// Usage: node scripts/parity.mjs <baseline-url> <candidate-url> [--waive=12,16,17]
-// Enable only approved differences. Optional PARITY_BASELINE_CLIENT_ID and
-// PARITY_CANDIDATE_CLIENT_ID pin each OAuth app in addition to checking presence.
+// Usage: node scripts/parity.mjs <baseline-url> <candidate-url> [--waive=12,16]
+// Enable only approved differences. PARITY_BASELINE_CLIENT_ID and
+// PARITY_CANDIDATE_CLIENT_ID are required to verify the OAuth apps.
 const EN = { 'accept-language': 'en-US,en;q=0.9' };
 const ZH = { 'accept-language': 'zh-TW,zh;q=0.9,en;q=0.8' };
 const AUTHORIZE = 'https://github.com/login/oauth/authorize';
@@ -30,9 +30,12 @@ export const rows = [
   [12, '/admin', EN, 200, null, [308, '/admin/']],
   [13, '/nope/', EN, 307, '/en/nope/'],
   [14, '/zh-tw/cards/', {}, 301, '/zh-Hant/cards/'],
+  [14, '/zh-tw/cards/?ref=webapp', EN, 301, '/zh-Hant/cards/?ref=webapp'],
   [15, '/s/manual', {}, 301, MANUAL],
+  [15, '/s/manual?ref=webapp', EN, 301, MANUAL],
   [16, '/', EN, 301, '/en/', [307, '/en/']],
-  [17, '/', ZH, 301, '/en/', [200]],
+  [17, '/', ZH, 200],
+  [17, '/', { 'accept-language': 'zh-TW,en;q=0.8' }, 200],
   [18, '/', {}, 200],
   [19, '/.netlify/functions/auth', {}, 302, AUTHORIZE],
   [20, CALLBACK, {}, 400],
@@ -76,9 +79,7 @@ const checkOAuth = async (response, origin, clientId) => {
     const values = url.searchParams.getAll(key);
     return values.length === 1 ? values[0] : null;
   };
-  const client = single('client_id');
-  if (!client?.trim() || (clientId && client !== clientId))
-    return 'invalid client id';
+  if (single('client_id') !== clientId) return 'invalid client id';
   if (single('scope') !== 'public_repo') return 'invalid scope';
   if (single('redirect_uri') !== origin + CALLBACK) return 'invalid callback';
   const state = single('state');
@@ -91,9 +92,10 @@ const checkOAuth = async (response, origin, clientId) => {
 export const probe = async (
   base,
   row,
-  { waive = false, clientId, request = fetch } = {},
+  { baseline = false, waive = false, clientId, request = fetch } = {},
 ) => {
   const [id, path, headers, status, target, alternative] = row;
+  if (id === 19 && !clientId?.trim()) return 'missing expected client id';
   const options = { headers, redirect: 'manual' };
   try {
     const url = new URL(path, base);
@@ -105,10 +107,18 @@ export const probe = async (
       response.status === code &&
       (dest ? redirect?.href === new URL(dest, url).href : !redirect);
     if (!matches(status, target)) {
+      // Netlify has served both responses. Only the baseline may redirect.
+      if (baseline && id === 17 && matches(301, '/en/')) return 'LEGACY';
       if (waive && alternative && matches(...alternative)) return 'WAIVED';
       return `unexpected status or Location (HTTP ${response.status})`;
     }
 
+    if (
+      id === 17 &&
+      !/<html\b[^>]*\slang=["']zh-Hant["']/i.test(await response.text())
+    ) {
+      return 'expected Chinese homepage';
+    }
     if (id === 13) {
       // Only follow the verified same-origin redirect, and only once.
       const last = await request(redirect, options);
@@ -131,10 +141,10 @@ const main = async () => {
     !baseline ||
     !candidate ||
     extra.length ||
-    (flag !== undefined && !/^--waive=(12|16|17)(,(12|16|17))*$/.test(flag))
+    (flag !== undefined && !/^--waive=(12|16)(,(12|16))*$/.test(flag))
   ) {
     console.error(
-      'usage: parity.mjs <baseline-url> <candidate-url> [--waive=12,16,17]',
+      'usage: parity.mjs <baseline-url> <candidate-url> [--waive=12,16]',
     );
     process.exitCode = 2;
     return;
@@ -143,13 +153,17 @@ const main = async () => {
   for (const row of rows) {
     const [id, path] = row;
     const [a, b] = await Promise.all([
-      probe(baseline, row, { clientId: process.env.PARITY_BASELINE_CLIENT_ID }),
+      probe(baseline, row, {
+        baseline: true,
+        clientId: process.env.PARITY_BASELINE_CLIENT_ID,
+      }),
       probe(candidate, row, {
         clientId: process.env.PARITY_CANDIDATE_CLIENT_ID,
         waive: waivers.includes(id),
       }),
     ]);
-    const failed = a !== 'PASS' || (b !== 'PASS' && b !== 'WAIVED');
+    const failed =
+      (a !== 'PASS' && a !== 'LEGACY') || (b !== 'PASS' && b !== 'WAIVED');
     if (failed) process.exitCode = 1;
     console.log(
       `${failed ? 'FAIL' : b} row ${id} ${path} (baseline ${a}, candidate ${b})`,

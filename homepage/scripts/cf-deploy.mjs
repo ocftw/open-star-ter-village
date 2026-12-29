@@ -1,6 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
-import { targetStamp } from './cf-build.mjs';
+import { verifyBuild, workerName } from './cf-verify.mjs';
 
 const deployTarget = (args) => {
   if (args.length === 0) return 'staging';
@@ -14,28 +13,21 @@ const deployTarget = (args) => {
   throw new Error('Usage: cf:deploy [--env staging|production]');
 };
 
-export const deploy = async (args, run, stamp = targetStamp) => {
+export const deploy = async (args, run, stamp) => {
   const target = deployTarget(args);
-  let builtFor;
-  try {
-    builtFor = JSON.parse(await readFile(stamp, 'utf8'))?.target;
-  } catch {
-    throw new Error('Missing or invalid build stamp. Run cf:build first.');
-  }
-  if (builtFor !== target) {
-    throw new Error(
-      `Cannot deploy a ${builtFor} build to ${target}. Run cf:build for ${target} first.`,
-    );
-  }
+  await verifyBuild(target, stamp);
 
   // Staging is the top-level Wrangler config, not a named environment.
   const command = ['exec', 'opennextjs-cloudflare', 'deploy'];
   if (target === 'production') command.push('--env', 'production');
   command.push('--', '--keep-vars');
-  // Wrangler's CI name takes precedence over even an explicit --env.
-  // Keep account credentials and the CI match tag, which verifies the Worker.
-  const env = { ...process.env, CLOUDFLARE_ENV: '' };
-  delete env.WRANGLER_CI_OVERRIDE_NAME;
+  // OpenNext fills absent keys from .env files. Pin the name because Wrangler
+  // treats even an empty CI override as a literal Worker name.
+  const env = {
+    ...process.env,
+    CLOUDFLARE_ENV: '',
+    WRANGLER_CI_OVERRIDE_NAME: workerName(target),
+  };
   delete env.WRANGLER_API_ENVIRONMENT;
   delete env.CLOUDFLARE_API_BASE_URL;
   delete env.CF_API_BASE_URL;

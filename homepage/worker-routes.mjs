@@ -1,5 +1,6 @@
 import localeRedirect, {
   config as localeRedirectConfig,
+  preferredLocale,
 } from '../netlify/edge-functions/locale-redirect.mjs';
 import { locales } from './src/lib/i18n.ts';
 
@@ -59,15 +60,27 @@ export const route = async (request, { auth, callback, knownRoutes }) => {
     return { type: 'response', response: await callback(request) };
   }
 
-  if (!isExcludedFromLocaleRedirect(pathname)) {
+  // Next's root matcher can skip zh-TW in favour of a lower-ranked en.
+  // Give OpenNext the canonical preference and let it apply NEXT_LOCALE first.
+  if (pathname === '/') {
+    const locale = preferredLocale(request.headers.get('accept-language'));
+    if (locale) {
+      request = new Request(request);
+      request.headers.set('accept-language', locale);
+    }
+  }
+
+  // The prerender manifest includes the error pages as ordinary SSG routes.
+  const locale = canonicalizeLocale(url);
+  const errorPath = locale ? `/${locale}/404` : '/404';
+  const isErrorPage = url.pathname.replace(/\/+$/, '') === errorPath;
+  if (!isErrorPage && !isExcludedFromLocaleRedirect(pathname)) {
     const redirect = await localeRedirect(request);
     if (redirect) return { type: 'response', response: redirect };
   }
 
-  // OpenNext also looks up prerendered pages by their canonical locale.
-  const locale = canonicalizeLocale(url);
-  if (!isKnownRoute(url.pathname, knownRoutes)) {
-    url.pathname = locale ? `/${locale}/404/` : '/404/';
+  if (isErrorPage || !isKnownRoute(url.pathname, knownRoutes)) {
+    url.pathname = `${errorPath}/`;
     url.search = '';
     return {
       type: 'not-found',
