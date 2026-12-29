@@ -1,5 +1,5 @@
 import { cookies } from 'next/headers';
-import NextAuth, { type NextAuthConfig, type Session } from 'next-auth';
+import NextAuth, { AuthError, type NextAuthConfig, type Session } from 'next-auth';
 import type { Pool } from 'pg';
 import { memberAdapter, rethrowSessionLookupFailure } from './adapter';
 import { memberDatabase, memberFeaturesEnabled } from './database';
@@ -8,6 +8,15 @@ import { memberProviders } from './providers';
 export const SESSION_MAX_AGE_SECONDS = 30 * 24 * 60 * 60;
 export const SESSION_COOKIE_NAME = 'authjs.session-token';
 export const SECURE_SESSION_COOKIE_NAME = `__Secure-${SESSION_COOKIE_NAME}`;
+
+/**
+ * A label for logs that never carries the message, email or tokens. Auth.js
+ * class names are minified in production builds; its `type` is stable.
+ */
+export function memberErrorType(error: unknown): string {
+  if (error instanceof AuthError) return error.type;
+  return error instanceof Error ? error.name : 'Unknown';
+}
 
 /** The Auth.js configuration for the member database (exported for tests). */
 export function memberAuthConfig(db: Pool): NextAuthConfig {
@@ -28,7 +37,7 @@ export function memberAuthConfig(db: Pool): NextAuthConfig {
       },
     },
     logger: {
-      error: (error) => console.error('Member authentication failed', { type: error.name }),
+      error: (error) => console.error('Member authentication failed', { type: memberErrorType(error) }),
       warn: () => console.warn('Member authentication configuration warning'),
       debug: () => {},
     },
