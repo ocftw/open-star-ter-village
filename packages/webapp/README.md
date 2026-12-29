@@ -416,7 +416,9 @@ values. The host-token secret must be at least 32 UTF-8 bytes.
 ### Member sign-in
 
 Next.js uses Auth.js on the Node runtime with 30-day PostgreSQL sessions.
-Each provider account has its own member record. First sign-in asks the player
+Each provider account has its own member record. A signed-in browser cannot add
+a second provider: its callback returns to `/sign-in`, which offers to continue
+or sign out. First sign-in asks the player
 for a nickname and records their contact-list choice with the consent version
 and timestamp. The database keeps the provider's contact email in
 `users.contact_email` and leaves `users.email`, `name`, and `image` empty.

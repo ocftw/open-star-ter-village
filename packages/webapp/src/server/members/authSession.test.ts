@@ -5,8 +5,9 @@
  */
 import { createServer, type Socket } from 'node:net';
 import { cookies, headers } from 'next/headers';
+import { AuthError } from 'next-auth';
 import type { Pool } from 'pg';
-import { currentMember } from './auth';
+import { currentMember, memberErrorType } from './auth';
 import { MEMBER_POOL_OPTIONS, MemberDatabaseWakingError, memberDatabase, WakeTolerantPool } from './database';
 
 jest.mock('next/headers', () => ({ cookies: jest.fn(), headers: jest.fn() }));
@@ -85,4 +86,13 @@ test('a failed session refresh (updateSession) throws too, instead of signing th
   }) as never);
   jest.mocked(memberDatabase).mockResolvedValue(pool);
   await expect(currentMember()).rejects.toBeInstanceOf(MemberDatabaseWakingError);
+});
+
+test('labels an Auth.js error by its stable type, not its minified class name or message', () => {
+  class v extends AuthError { static type = 'InvalidCheck' as const; }
+  const error = new v('private detail');
+  error.name = 'v';
+  expect(memberErrorType(error)).toBe('InvalidCheck');
+  expect(memberErrorType(new MemberDatabaseWakingError())).toBe('MemberDatabaseWakingError');
+  expect(memberErrorType('private detail')).toBe('Unknown');
 });
