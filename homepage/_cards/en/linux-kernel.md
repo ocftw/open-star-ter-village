@@ -1,14 +1,15 @@
 ---
 image: ""
 title: Linux Kernel
-description: An open-source operating system kernel that's similar to Unix.
+description: The free, open-source core of a Unix-like operating system, running
+  servers and Android devices.
 draft: false
 type: project
+card_number: 6
 tags:
-  - open source
   - engineer
   - advance
 ---
-Linux Kernel is an open-source operating system kernel that is similar to Unix. In 1991, Finnish hacker Linus Torvalds created Linux kernel and started the Linux kernel project. More than 12,000 engineers have dedicated to this project up until now.
+Started by Linus Torvalds in 1991, the Linux kernel is a free, open-source operating system kernel and one of the world's most famous open-source projects. It powers countless servers, supercomputers, and Android devices worldwide.
 
 - [Website](https://www.kernel.org/)

@@ -1,17 +1,16 @@
 ---
 image: ""
 title: BigBlueButton
-description: An open-source online meeting system that doesn’t require users to
-  download the system and can be integrated with multiple learning management
-  systems.
+description: An open-source web conferencing system that needs no download and
+  works with many learning platforms.
 draft: false
 type: project
+card_number: 12
 tags:
-  - open source
-  - designer
   - engineer
+  - designer
   - basic
 ---
-BBB (BigBlueButton) is an open-source software, which fulfills distance learning and working through audio/video meetings. It can integrate itself with multiple learning systems, provide functions such as text messaging, group discussion, notes sharing and a digital whiteboard, and be executed on browsers directly. It's the current solution recommended by the French government to educational organizations and public sectors for organizing online meetings.
+Designed for online teaching, BigBlueButton is an open-source video conferencing tool that runs directly in the browser. It supports screen sharing, breakout rooms, and a shared whiteboard, and integrates with learning platforms like Moodle and Canvas.
 
 - [Website](https://bigbluebutton.org/)

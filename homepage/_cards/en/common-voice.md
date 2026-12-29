@@ -1,18 +1,17 @@
 ---
 image: ""
-title: Common Voice
-description: "A database that invites speakers of any language to contribute
-  their voices to teach computers how to speak any language with correct
-  pronounciation. "
+title: Mozilla Common Voice
+description: A crowdsourced voice dataset teaching computers how real people
+  speak many languages.
 draft: false
 type: project
+card_number: 25
 tags:
-  - open data
   - designer
   - writer
   - engineer
   - basic
 ---
-Common Voice is an open-source project developed by Mozilla. Recordings provided by contributors around the world are released to the public domain under CC0. This free and open speech database includes every language, which allows everyone to use and develop speech-related technology.
+Led by Mozilla, Common Voice invites volunteers worldwide to read aloud and validate sentences in their native languages. The project builds an open speech-recognition dataset that no single tech giant controls.
 
-* [Website](https://commonvoice.mozilla.org/zh-TW)
+- [Website](https://commonvoice.mozilla.org/en)

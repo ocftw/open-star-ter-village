@@ -1,17 +1,16 @@
 ---
 image: ""
 title: vTaiwan
-description: 供民眾針對台灣法規表達意見、納入政策討論過程的平台
+description: 供民眾針對台灣法規表達意見與納入政策討論過程的平台
 draft: false
 type: project
+card_number: 28
 tags:
-  - open gov
   - legal
-  - civil servants
-  - writer
   - advocator
-  - advance
+  - civil servants
+  - basic
 ---
-vTaiwan 是一個供民眾針對台灣法規表達意見的平台，行政與立法機關必須彙整該平台的意見，納入決策討論或回覆，並在法規修改後說明採納的意見，或是未採納意見的理由。透過公開線上平台匯聚各利害關係人的意見與期待，可望發展對議題的深度討論，並增進政府與民間雙方相互理解。
+由 g0v 志工與政府協作建立的法規諮詢開放討論平台，結合線上意見徵集（Pol.is）與實體諮詢會議，成功推動 Uber、數位通訊等新興法規共識凝聚。
 
-- [vTaiwan](https://vtaiwan.tw/)
+- [vTaiwan 官方網站](https://vtaiwan.tw/)

@@ -42,7 +42,7 @@ beforeEach(() => {
 });
 
 const card: ProjectCard = {
-  id: 'action-first-hand', name: '行動優先測試', type: '開放政府', difficulty: 1,
+  id: 'action-first-hand', name: '行動優先測試', difficulty: 1,
   description: '', requirements: { 工程師: 8 },
 };
 const actionFirstGame: typeof game = {

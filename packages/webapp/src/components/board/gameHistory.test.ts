@@ -22,7 +22,7 @@ function move(type: string, turn = 1, args: unknown[] | null = [], stateID = tur
     _stateID: stateID, turn, phase: '',
   };
 }
-const project = { id: 'project', name: '國家寶藏', type: '', difficulty: 1, description: '', requirements: {} };
+const project = { id: 'project', name: '國家寶藏', difficulty: 1, description: '', requirements: {} };
 const event = (name: string) => ({ id: name, name, description: '', function_name: '', type: 'basic' });
 const texts = (state: ReturnType<typeof buildGameHistory>) => state.entries.map((entry) => entry.text);
 

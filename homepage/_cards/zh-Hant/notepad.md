@@ -1,14 +1,14 @@
 ---
 image: ""
 title: Notepad++
-description: 萬能開源純文字編輯器，支援超多語言/程式語言！
+description: 萬能開源純文字編輯器，支援超多語言 / 程式語言
 draft: false
 type: project
+card_number: 13
 tags:
-  - open source
   - engineer
   - basic
 ---
-Notepad++ 專案的作者／維護者是一位臺灣人。此專案是以 GPL 授權釋出的自由及開放原始碼軟體，支援多國語言。除製作純文字文件，亦可作為撰寫程式的編輯器。其不僅可自訂快捷鍵，還有語法突顯顯示、語法摺疊、內建巨集錄製播放功能，並支援多種外掛模組。
+在 Windows 環境下極受歡迎的免費開源原始碼與文字編輯器，輕巧快速，支援語法醒目提示、巨集錄製與高度客製化外掛生態。
 
 - [Notepad++ 官方網站](https://notepad-plus-plus.org/)

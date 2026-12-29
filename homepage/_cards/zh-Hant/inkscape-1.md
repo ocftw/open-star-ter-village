@@ -1,16 +1,16 @@
 ---
 image: ""
 title: Inkscape
-description: 一款通用公眾授權條款釋出的開源向量圖形編輯器
+description: 通用公眾授權條款釋出的開源向量圖形編輯器
 draft: false
 type: project
+card_number: 10
 tags:
-  - open source
-  - designer
   - writer
+  - designer
   - engineer
   - basic
 ---
-Inkscape 是以 GNU 通用公眾授權條款釋出的開源向量圖形編輯器，除一般圖形繪製外，也可以做到立體及特殊色彩等功能。目前有 27 種語言版本，並支援多種作業系統。該軟體使用可縮放向量圖形 (SVG) 作為預設，並可匯入及匯出多種檔案格式。
+以 GPL 授權釋出的免費開源向量繪圖軟體，支援 SVG 等標準格式，提供完整的路徑編輯、特殊色彩與排版功能，是開源設計師的必備利器。
 
 - [Inkscape 官方網站](https://inkscape.org/)

@@ -1,4 +1,5 @@
 import { Ctx } from 'boardgame.io';
+import rawJobCards from '../data/card/jobs.json';
 import rawProjectCards from '../data/card/projects.json';
 import { RuleSelector } from '../store/slice/rule';
 import { setup } from './setup';
@@ -12,6 +13,21 @@ const setupGame = (numPlayers: number) =>
   } as never);
 
 const namesOf = (cards: { name: string }[]) => cards.map((card) => card.name).sort();
+
+describe('project card data', () => {
+  const POINTS_BY_STARS: Record<number, number> = { 1: 8, 2: 16, 3: 22, 4: 24 };
+  const jobNames = rawJobCards.map((job) => job.name);
+
+  it.each(rawProjectCards.map((card) => [card.name, card] as const))(
+    '%s only needs jobs in the job deck and has the points of its star level',
+    (_name, card) => {
+      const requirements = Object.entries(card.requirements);
+
+      expect(jobNames).toEqual(expect.arrayContaining(requirements.map(([job]) => job)));
+      expect(requirements.reduce((sum, [, points]) => sum + points, 0)).toBe(POINTS_BY_STARS[card.difficulty]);
+    },
+  );
+});
 
 describe('Simplified Mode project deck', () => {
   it('holds every 1-2 star project and no 3-4 star project', () => {

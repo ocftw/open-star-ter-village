@@ -1,15 +1,15 @@
 ---
 image: ""
 title: BigBlueButton
-description: 開源線上會議系統，免下載，可與多種學習管理系統整合。
+description: 開源線上會議系統，免下載，可與多種學習管理系統整合
 draft: false
 type: project
+card_number: 12
 tags:
-  - open source
-  - designer
   - engineer
+  - designer
   - basic
 ---
-BBB（BigBlueButton）為一款專為遠距教學所設計的開源軟體，可透過音訊／視訊會議的方式實現遠距教學和遠端工作。其能與多種學習系統整合，並提供文字訊息、分組討論、共享筆記、數位白板等功能，並可透過瀏覽器直接執行。現為法國政府向教育機構和公部門推薦用於組織線上會議的解方。
+專為遠距教學設計的開源視訊會議系統，支援螢幕共享、分組討論室、白板協作，並能無縫串接 Moodle、Canvas 等教學平台。
 
 - [BigBlueButton 官方網站](https://bigbluebutton.org/)

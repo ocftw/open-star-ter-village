@@ -1,16 +1,16 @@
 ---
 image: ""
 title: Firefox
-description: A browser with free and open source code
+description: A free and open-source web browser built around user privacy.
 draft: false
 type: project
+card_number: 7
 tags:
-  - open source
   - marketing
   - designer
   - engineer
   - advance
 ---
-Mozilla Firefox, a browser with free and open source code, was created and launched by the Mozilla Foundation and its subsidiary in 2004. The browser’s predecessor was the independent "Phoenix Browser" also created by the Mozilla community.
+Developed and maintained by the Mozilla Foundation and its subsidiary, Firefox is a free and open-source web browser focused on privacy protection, open web standards, and user control online.
 
-- [Website](https://www.mozilla.org/zh-TW/firefox/)
+- [Website](https://www.firefox.com/en-US/)

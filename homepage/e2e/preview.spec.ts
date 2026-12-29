@@ -65,6 +65,14 @@ test('project card modal is interactive on Netlify', async ({
   baseURL,
 }) => {
   const failures = monitorFirstPartyFailures(page, baseURL!);
+  // Netlify redirects by browser language, so pin the locale the card title is in.
+  await page.context().addCookies([
+    {
+      name: 'NEXT_LOCALE',
+      value: 'zh-Hant',
+      url: new URL('/', baseURL!).href,
+    },
+  ]);
   const response = await page.goto('/cards/', {
     waitUntil: 'domcontentloaded',
   });
@@ -75,7 +83,7 @@ test('project card modal is interactive on Netlify', async ({
   const dialog = page.getByRole('dialog');
   await expect(dialog).toBeVisible();
   await expect(
-    dialog.getByRole('heading', { name: 'Democracy OS' }),
+    dialog.getByRole('heading', { name: '網路自由小聚' }),
   ).toBeVisible();
   expect(failures.pageErrors).toEqual([]);
   expect(failures.requestFailures).toEqual([]);

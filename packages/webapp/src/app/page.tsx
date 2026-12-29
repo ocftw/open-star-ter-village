@@ -12,10 +12,10 @@ const STATS = [
 /** Floating character stickers on the hero's right side. */
 const HERO_CHARACTERS: Array<{ role: JobRole; zh: string; rotate: number; x: string; y: string }> = [
   { role: 'eng', zh: '工程師', rotate: -6, x: '4%', y: '6%' },
-  { role: 'design', zh: '美術設計', rotate: 5, x: '56%', y: '0%' },
-  { role: 'civil', zh: '公務人員', rotate: 3, x: '10%', y: '52%' },
+  { role: 'design', zh: '視覺設計', rotate: 5, x: '56%', y: '0%' },
+  { role: 'civil', zh: '公務員', rotate: 3, x: '10%', y: '52%' },
   { role: 'issue', zh: '議題工作者', rotate: -4, x: '62%', y: '46%' },
-  { role: 'writer', zh: '文字工作者', rotate: 8, x: '34%', y: '26%' },
+  { role: 'writer', zh: '文字編輯', rotate: 8, x: '34%', y: '26%' },
 ];
 
 export default function Home() {

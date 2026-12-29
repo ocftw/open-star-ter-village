@@ -24,7 +24,6 @@ const slot: ProjectSlotState = {
   card: {
     id: 'project-test',
     name: '測試專案',
-    type: '開放政府',
     difficulty: 2,
     description: '',
     requirements: { 工程師: 8, 設計師: 4, 行銷企劃: 4 },
@@ -155,15 +154,14 @@ const visualSlot: ProjectSlotState = {
   card: {
     id: 'project-visual',
     name: '資料申請小幫手',
-    type: '開放資料',
     difficulty: 3,
     description: '',
-    requirements: { 工程師: 2, 美術設計: 4, 行銷公關: 3 },
+    requirements: { 工程師: 2, 視覺設計: 4, 社群行銷: 3 },
   },
   contributions: [
     { jobName: '工程師', worker: '0', value: 2 },
-    { jobName: '美術設計', worker: '1', value: 3 },
-    { jobName: '行銷公關', worker: '0', value: 1 },
+    { jobName: '視覺設計', worker: '1', value: 3 },
+    { jobName: '社群行銷', worker: '0', value: 1 },
   ],
 };
 
@@ -218,15 +216,14 @@ describe('BoardProjectSlot card content', () => {
     expect(getByLabelText(`難度 ${difficulty}`).textContent).toBe('★'.repeat(difficulty));
   });
 
-  it('shows the initiator, title, type, ownership, progress fractions and contributor chips', () => {
-    const { getByTestId, getByText, queryByText, getByLabelText, getByRole } = renderVisualSlot();
+  it('shows the initiator, title, ownership, progress fractions and contributor chips', () => {
+    const { getByTestId, getByText, getByLabelText, getByRole } = renderVisualSlot();
     expect(getByTestId(visualSlot.id).getAttribute('data-job-requirements')).toBe(
       JSON.stringify(visualSlot.card!.requirements),
     );
     expect(getByText('Claire')).toBeTruthy();
     expect(getByRole('heading', { name: '資料申請小幫手' })).toBeTruthy();
     expect(getByLabelText('難度 3').textContent).toBe('★★★');
-    expect(queryByText('開放資料')).toBeNull();
     expect(getByText('YOUR PROJECT')).toBeTruthy();
     ['2/2', '3/4', '1/3'].forEach((fraction) => expect(getByText(fraction)).toBeTruthy());
     expect(getByText('貢獻者 CONTRIBUTORS')).toBeTruthy();
@@ -250,7 +247,7 @@ describe.each([1280, 390])('BoardProjectSlot visual states at %ipx', (width) => 
     'renders %s with its own visual treatment and preserves slot/row selectors',
     (visualState) => {
       const { getByTestId, container } = renderVisualSlot(
-        { visualState, hintJobName: '美術設計' },
+        { visualState, hintJobName: '視覺設計' },
         makeStore(),
         width,
       );
@@ -271,7 +268,7 @@ describe.each([1280, 390])('BoardProjectSlot visual states at %ipx', (width) => 
       const hintedRows = card.querySelectorAll('.project-card__progress-row--hinted');
       expect(hintedRows).toHaveLength(visualState === 'jobHint' ? 1 : 0);
       if (visualState === 'jobHint') {
-        expect(within(hintedRows[0] as HTMLElement).getByAltText('美術設計')).toBeTruthy();
+        expect(within(hintedRows[0] as HTMLElement).getByAltText('視覺設計')).toBeTruthy();
         expect(hintedRows[0].getAttribute('data-job-hint')).toBe('true');
       }
     },
@@ -362,14 +359,14 @@ describe('BoardProjectSlot interactions', () => {
     const onIdleTap = jest.fn();
     const { getByRole, getByText, getByLabelText } = renderVisualSlot({ idle: true, onIdleTap }, store);
     expect((getByRole('button', { name: '增加 工程師 貢獻' }) as HTMLButtonElement).disabled).toBe(true);
-    fireEvent.click(getByRole('button', { name: '增加 行銷公關 貢獻' }));
+    fireEvent.click(getByRole('button', { name: '增加 社群行銷 貢獻' }));
     expect(getByText('2/3')).toBeTruthy();
     expect(getByLabelText('Claire 貢獻 3')).toBeTruthy();
-    fireEvent.click(getByRole('button', { name: '減少 行銷公關 貢獻' }));
+    fireEvent.click(getByRole('button', { name: '減少 社群行銷 貢獻' }));
     expect(getByText('1/3')).toBeTruthy();
     expect(onIdleTap).not.toHaveBeenCalled();
     const cardControl = getByRole('button', { name: '查看專案 資料申請小幫手（Claire）' });
-    const increment = getByRole('button', { name: '增加 行銷公關 貢獻' });
+    const increment = getByRole('button', { name: '增加 社群行銷 貢獻' });
     expect(cardControl.contains(increment)).toBe(false);
     expect(increment.parentElement!.closest('button')).toBeNull();
     expect(increment.classList.contains('project-card__stepper')).toBe(true);
@@ -382,21 +379,21 @@ describe('BoardProjectSlot interactions', () => {
       idle: true,
       onIdleTap,
       visualState: 'jobHint',
-      hintJobName: '美術設計',
+      hintJobName: '視覺設計',
       professionPicker: {
-        eligibleJobNames: ['美術設計', '行銷公關'],
-        selectedJobName: '行銷公關',
+        eligibleJobNames: ['視覺設計', '社群行銷'],
+        selectedJobName: '社群行銷',
         onPick,
       },
     });
-    const hintedRow = getByTestId('profession-target-美術設計');
+    const hintedRow = getByTestId('profession-target-視覺設計');
     expect(hintedRow.classList.contains('project-card__progress-row--hinted')).toBe(true);
     expect(hintedRow.getAttribute('aria-pressed')).toBe('false');
     expect(hintedRow.closest('button')).toBeNull();
-    expect(getByTestId('profession-target-行銷公關').getAttribute('aria-pressed')).toBe('true');
+    expect(getByTestId('profession-target-社群行銷').getAttribute('aria-pressed')).toBe('true');
     expect(queryByTestId('profession-target-工程師')).toBeNull();
     fireEvent.click(hintedRow);
-    expect(onPick).toHaveBeenCalledWith('美術設計');
+    expect(onPick).toHaveBeenCalledWith('視覺設計');
     expect(onIdleTap).not.toHaveBeenCalled();
   });
 });

@@ -1,16 +1,16 @@
 ---
 image: ""
 title: OPass
-description: "A sign-up app used at symposiums held by all major open-source
-  groups across Taiwan "
+description: An open-source check-in app uniting major tech and open-source
+  conferences in Taiwan.
 draft: false
 type: project
+card_number: 3
 tags:
-  - open source
   - civil servants
   - engineer
   - basic
 ---
-OPass was originally designed as a registration app for the Taiwan Open Source Information Community Seminar. It has been used many times at SITCON (Students’ Information Technology Conference) and COSCUP (Conference for Open Source Coders, Users & Promoters). In order to meet the needs of various events, the integration plan was launched and OPass was thereby born, which continues to optimize sign-up experiences and provides first-hand information of various annual meetings.
+OPass is an open-source project that brings together the event needs of open-source community conferences across Taiwan. Attendees use it for digital check-in, browsing multi-track schedules, joining booth games, and receiving live event announcements.
 
-- [OPass 官方網站](https://opass.app/)
+- [Website](https://opass.app/)

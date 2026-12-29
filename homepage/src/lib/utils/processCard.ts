@@ -2,6 +2,8 @@ import { getJobCardColor } from './getJobCardColor';
 import { titleToAnchorId } from './titleToAnchorId';
 import type { Card, CardColor, CardData, RawCard } from '../../types/content';
 
+const PROJECT_CARD_FRAME_COLOR = '#efac49';
+
 export const processCard = (card: RawCard, cards: RawCard[]): Card => {
   const { content } = card;
 
@@ -41,23 +43,7 @@ export const processCard = (card: RawCard, cards: RawCard[]): Card => {
   }
   // project card
   if (data.type === 'project') {
-    const color: CardColor = {};
-    const mainTag = data.tags.find((tag) =>
-      ['open gov', 'open data', 'open source'].includes(tag),
-    );
-    switch (mainTag) {
-      case 'open gov':
-        color.background = '#efac49';
-        break;
-      case 'open data':
-        color.background = '#73a09b';
-        break;
-      case 'open source':
-        color.background = '#9b2123';
-        break;
-      default:
-        color.background = '#ffffff';
-    }
+    const color: CardColor = { background: PROJECT_CARD_FRAME_COLOR };
 
     const tags = data.tags || [];
     const jobCards = cards.filter((card) => card.data.type === 'job');

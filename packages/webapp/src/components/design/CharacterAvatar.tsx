@@ -9,10 +9,11 @@ type CharacterAvatarProps = {
 
 export default function CharacterAvatar({ role, size = 'md', title }: CharacterAvatarProps) {
   const meta = JOB_META[role];
+  const label = title ?? meta.zh;
   const classes = ['job-char', role, size !== 'md' ? size : null].filter(Boolean).join(' ');
   return (
-    <div className={classes} title={title ?? meta.zh}>
-      <img src={meta.image} alt={meta.zh} draggable={false} />
+    <div className={classes} title={label}>
+      <img src={meta.image} alt={label} draggable={false} />
     </div>
   );
 }

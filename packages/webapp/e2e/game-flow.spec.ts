@@ -649,10 +649,14 @@ test.describe('Simplified Mode — Action Flow', () => {
     // Alice: end turn immediately so Bob can create a project.
     await performEndTurn(page);
 
-    // Bob: create a project with 2+ job types so Alice can recruit on it later.
+    // Bob: start 舉辦開源黑客松 with 議題工作者. Its 社群行銷 row needs 5 points, and
+    // that job reaches the market by Alice's next turn, so her 2 points leave room.
     await selectDevPerspective(page, 'player2');
     await waitForGameReady(page);
-    await createProject(page, true); // requireMultipleJobTypes
+    await contextAction(page).locator('[data-testid="action-createProject"]').click();
+    await page.getByTestId('hand-card-2nqaroo').click();
+    await page.getByTestId('job-card-jv6e37o').click();
+    await confirmButton(page).click();
     await waitForGameReady(page);
     await performEndTurn(page);
 

@@ -20,12 +20,12 @@ describe.each([1280, 390])('JobTile at %ipx', (width) => {
 
   it.each([
     ['工程師', '/characters/engineer.png'],
-    ['美術設計', '/characters/designer.png'],
-    ['公務人員', '/characters/civil-servant.png'],
-    ['法務專家', '/characters/legal.png'],
-    ['文字工作者', '/characters/writer.png'],
+    ['視覺設計', '/characters/designer.png'],
+    ['公務員', '/characters/civil-servant.png'],
+    ['法務合規', '/characters/legal.png'],
+    ['文字編輯', '/characters/writer.png'],
     ['議題工作者', '/characters/issue-worker.png'],
-    ['行銷公關', '/characters/marketing.png'],
+    ['社群行銷', '/characters/marketing.png'],
   ])('shows the character avatar and name for %s', (name, image) => {
     render(<JobTile id="role" name={name} />);
     const card = screen.getByTestId('job-card-role');
@@ -36,15 +36,28 @@ describe.each([1280, 390])('JobTile at %ipx', (width) => {
     expect(card.hasAttribute('data-selected')).toBe(false);
   });
 
+  // Matches dealt before the 2026 job rename still carry the old names.
+  it.each([
+    ['美術設計', '/characters/designer.png'],
+    ['公務人員', '/characters/civil-servant.png'],
+    ['法務專家', '/characters/legal.png'],
+    ['文字工作者', '/characters/writer.png'],
+    ['行銷公關', '/characters/marketing.png'],
+  ])('keeps the avatar for the pre-rename name %s', (name, image) => {
+    render(<JobTile id="legacy" name={name} />);
+    const card = screen.getByTestId('job-card-legacy');
+    expect(within(card).getByRole('img', { name }).getAttribute('src')).toBe(image);
+  });
+
   it.each(states)('keeps the %s visual state and tap callback', (visualState) => {
     const onClick = jest.fn();
-    render(<JobTile id="market-1" name="文字工作者" visualState={visualState} onClick={onClick} />);
-    const card = screen.getByRole('button', { name: '文字工作者' });
+    render(<JobTile id="market-1" name="文字編輯" visualState={visualState} onClick={onClick} />);
+    const card = screen.getByRole('button', { name: '文字編輯' });
     expect(card.getAttribute('data-testid')).toBe('job-card-market-1');
-    expect(card.getAttribute('data-job-name')).toBe('文字工作者');
+    expect(card.getAttribute('data-job-name')).toBe('文字編輯');
     expect(card.getAttribute('data-visual-state')).toBe(visualState);
     expect(card.hasAttribute('data-selected')).toBe(false);
-    expect(within(card).getByRole('img', { name: '文字工作者' })).toBeTruthy();
+    expect(within(card).getByRole('img', { name: '文字編輯' })).toBeTruthy();
     expect(card.querySelector('.job-tile-change')).toBeNull();
     fireEvent.click(card);
     expect(onClick).toHaveBeenCalledTimes(1);
@@ -53,7 +66,7 @@ describe.each([1280, 390])('JobTile at %ipx', (width) => {
   it('maps selection to Focused and preserves the market e2e selectors', () => {
     const onClick = jest.fn();
     const { container, rerender } = render(
-      <JobTile id="market-2" name="行銷公關" selected onClick={onClick} />,
+      <JobTile id="market-2" name="社群行銷" selected onClick={onClick} />,
     );
     const card = screen.getByTestId('job-card-market-2');
     expect(card.getAttribute('data-visual-state')).toBe('focused');
@@ -63,7 +76,7 @@ describe.each([1280, 390])('JobTile at %ipx', (width) => {
     fireEvent.click(card);
     expect(onClick).toHaveBeenCalledTimes(1);
 
-    rerender(<JobTile id="market-2" name="行銷公關" selected={false} onClick={onClick} />);
+    rerender(<JobTile id="market-2" name="社群行銷" selected={false} onClick={onClick} />);
     expect(card.getAttribute('data-visual-state')).toBe('default');
     expect(card.getAttribute('aria-pressed')).toBe('false');
     expect(container.querySelector('[data-testid^="job-card-"][data-selected]')).toBeNull();
@@ -106,12 +119,12 @@ describe.each([1280, 390])('JobTile at %ipx', (width) => {
 
   it('ghost: removed tile has no × and no controls', () => {
     const { container } = render(
-      <JobTile id="r2" name="美術設計" visualState="ghost" onRemove={jest.fn()} />,
+      <JobTile id="r2" name="視覺設計" visualState="ghost" onRemove={jest.fn()} />,
     );
     const tile = screen.getByTestId('job-card-r2');
     expect(tile.getAttribute('data-visual-state')).toBe('ghost');
     expect(container.querySelector('button')).toBeNull();
-    expect(within(tile).getByText('美術設計')).toBeTruthy();
+    expect(within(tile).getByText('視覺設計')).toBeTruthy();
   });
 });
 
