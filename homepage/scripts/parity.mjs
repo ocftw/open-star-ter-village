@@ -4,6 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { text } from 'node:stream/consumers';
 import { isDeepStrictEqual } from 'node:util';
+import { mainFile } from './main-file.mjs';
 
 const EN = { 'accept-language': 'en-US,en;q=0.9' };
 const ZH = { 'accept-language': 'zh-TW,zh;q=0.9,en;q=0.8' };
@@ -129,7 +130,10 @@ const checkOAuth = async (response, origin, clientId) => {
 // Node's HTTP clients send only the requested language and never follow redirects.
 const get = async (url, { headers }) => {
   const client = url.protocol === 'https:' ? https : http;
-  const [res] = await once(client.get(url, { headers }), 'response');
+  const [res] = await once(
+    client.get(url, { headers: { ...headers, 'accept-encoding': 'identity' } }),
+    'response',
+  );
   const fields = new Headers();
   for (let i = 0; i < res.rawHeaders.length; i += 2)
     fields.append(res.rawHeaders[i], res.rawHeaders[i + 1]);
@@ -292,5 +296,5 @@ export const main = async (args, request = get, log = console.log) => {
   return 0;
 };
 
-if (process.argv[1] === import.meta.filename)
+if (mainFile === import.meta.filename)
   process.exitCode = await main(process.argv.slice(2));

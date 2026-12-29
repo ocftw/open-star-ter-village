@@ -1,6 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import http from 'node:http';
 import { resolve } from 'node:path';
 import { Duplex } from 'node:stream';
@@ -42,6 +49,14 @@ const req = (path, headers = {}) =>
   new Request(`https://site.test${path}`, { headers });
 const EN = { 'accept-language': 'en-US,en;q=0.9' };
 
+const mockEnv = (t, env) => {
+  const original = process.env;
+  t.after(() => {
+    process.env = original;
+  });
+  process.env = env;
+};
+
 // Netlify glob: `/x/*` matches `/x/` and anything below, other globs are exact.
 const globMatches = (glob, pathname) =>
   glob.endsWith('/*')
@@ -81,7 +96,7 @@ test('OAuth paths go to the existing handlers', async () => {
 });
 
 test('Worker token exchange sends the full registered callback URL', async (t) => {
-  t.mock.property(process, 'env', {
+  mockEnv(t, {
     GITHUB_CLIENT_ID: 'test-client',
     GITHUB_CLIENT_SECRET: 'test-secret',
     OAUTH_STATE_SECRET: 'test-state-secret',
@@ -412,6 +427,19 @@ test('Wrangler selects a stamp guard for each target and allows unstamped local 
   }
 });
 
+test('cf:verify rejects an invalid target through a symlink', async (t) => {
+  const dir = await mkdtemp('cf-test-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const link = `${dir}/verify.mjs`;
+  await symlink(resolve(import.meta.dirname, 'scripts/cf-verify.mjs'), link);
+  const result = spawnSync(process.execPath, [link, 'invalid'], {
+    env: {},
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /Unknown Wrangler deployment target/);
+});
+
 test('cf:deploy runs only for the stamped environment', async (t) => {
   const dir = await mkdtemp('cf-test-');
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -423,7 +451,7 @@ test('cf:deploy runs only for the stamped environment', async (t) => {
     'CLOUDFLARE_BASE_URL',
     'CLOUDFLARE_COMPLIANCE_REGION',
   ];
-  t.mock.property(process, 'env', {
+  mockEnv(t, {
     ...Object.fromEntries(overrides.map((name) => [name, 'test-override'])),
     WRANGLER_CI_OVERRIDE_NAME: 'wrong-worker',
     CLOUDFLARE_ENV: 'wrong-environment',
@@ -604,7 +632,7 @@ test('row 17 requires Chinese HTML and accepts the old redirect only on the base
   }
 });
 
-test('row 18 omits Accept-Language on the wire', async (t) => {
+test('row 18 requests identity encoding and omits Accept-Language on the wire', async (t) => {
   let sent = '';
   t.mock.method(
     http.globalAgent,
@@ -623,6 +651,7 @@ test('row 18 omits Accept-Language on the wire', async (t) => {
   );
   assert.equal(await probe('http://site.test', parityRow(18)), 'PASS');
   assert.match(sent, /^GET \/ HTTP/);
+  assert.match(sent, /^accept-encoding: identity\r?$/im);
   assert.doesNotMatch(sent, /accept-language/i);
 });
 
@@ -721,7 +750,7 @@ test('callback parity requires the error handshake and expired state cookie', as
 });
 
 test('the real callback distinguishes missing secrets from missing state', async (t) => {
-  t.mock.property(process, 'env', {
+  mockEnv(t, {
     GITHUB_CLIENT_ID: 'test-id',
     OAUTH_STATE_SECRET: 'test-state-secret',
   });
@@ -748,7 +777,7 @@ test('parity saves sanitized variants, replays only against the candidate and re
     PARITY_BASELINE_CLIENT_ID: 'private-id',
     PARITY_CANDIDATE_CLIENT_ID: 'private-id',
   };
-  t.mock.property(process, 'env', env);
+  mockEnv(t, env);
   const output = [];
   const hosts = new Set();
   let regression = false;
