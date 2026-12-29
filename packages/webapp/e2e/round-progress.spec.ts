@@ -65,6 +65,8 @@ test('round progress reads 回合 2 / 6 on desktop and mobile after three projec
     const header = (await page.getByTestId('app-header').boundingBox())!;
     const logo = (await page.getByRole('link', { name: '回首頁 Home' }).boundingBox())!;
     expect(chip.height).toBeGreaterThanOrEqual(44);
+    expect(chip.y).toBeGreaterThanOrEqual(header.y);
+    expect(chip.y + chip.height).toBeLessThanOrEqual(header.y + header.height);
     expect(chip.x).toBeGreaterThanOrEqual(logo.x + logo.width);
     expect(chip.x + chip.width).toBeLessThanOrEqual(header.x + header.width);
     expect(chip.x + chip.width / 2).toBeGreaterThan(header.x + header.width / 2);
