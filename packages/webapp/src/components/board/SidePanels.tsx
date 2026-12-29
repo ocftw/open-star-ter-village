@@ -4,6 +4,7 @@ import { ScoreBoardSelector } from '@/game/store/slice/scoreBoard';
 import { getPlayerName } from '@/components/playerNameMap';
 import { PlayersSelector } from '@/game/store/slice/players';
 import { RuleSelector } from '@/game/store/slice/rule';
+import RoundProgress from './RoundProgress';
 
 /** Influence ranking: score ties retain seat order, regardless of turn order. */
 export function ScorePanel({ gameContext }: { gameContext: GameContext }) {
@@ -15,6 +16,8 @@ export function ScorePanel({ gameContext }: { gameContext: GameContext }) {
   const maxScore = Math.max(1, ...entries.map(([, score]) => score));
   const maxWorkers = RuleSelector.getPlayerMaxWorkerTokens(G.rules);
   return (
+    <>
+    <RoundProgress gameContext={gameContext} />
     <section className="influence-ranking" aria-label="影響力排行" data-testid="influence-ranking">
       <h3>影響力排行</h3>
       <ol>
@@ -83,5 +86,6 @@ export function ScorePanel({ gameContext }: { gameContext: GameContext }) {
         })}
       </ol>
     </section>
+    </>
   );
 }

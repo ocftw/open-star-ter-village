@@ -3,10 +3,12 @@ import Link from 'next/link';
 import { AppHeader, Button } from '@/components/design';
 import { GameContext } from '@/components/GameContextHelpers';
 import ExitDialog from './ExitDialog';
+import RoundProgress from './RoundProgress';
 
 /**
- * Shared app shell with round context. The compact (mobile) bar is brand-only:
- * rules/leave have no mobile in-room entry yet (known design gap, #522).
+ * Shared app shell. The compact (mobile) bar is the brand plus a round-progress chip:
+ * rules/leave have no mobile in-room entry yet (known design gap, #522). On desktop the
+ * round lives above the influence ranking (#553); the event stays on 事件 EVENT.
  */
 export default function GameHeader({
   gameContext,
@@ -18,12 +20,12 @@ export default function GameHeader({
   /** Desktop only: opens the in-room rules dialog. Falls back to /rules. */
   onOpenRules?: () => void;
 }) {
-  if (compact) return <AppHeader sticky compact />;
+  if (compact) return <AppHeader sticky compact right={<RoundProgress gameContext={gameContext} compact />} />;
   return <DesktopGameHeader gameContext={gameContext} onOpenRules={onOpenRules} />;
 }
 
 function DesktopGameHeader({ gameContext, onOpenRules }: { gameContext: GameContext; onOpenRules?: () => void }) {
-  const { G, matchID } = gameContext;
+  const { matchID } = gameContext;
   const [exitOpen, setExitOpen] = React.useState(false);
 
   return (
@@ -31,10 +33,7 @@ function DesktopGameHeader({ gameContext, onOpenRules }: { gameContext: GameCont
       sticky
       right={
         <>
-          <span className="game-header-round" data-testid="header-round">
-            第 {G.table.round} 輪
-            {G.table.eventSlot && ` · ${G.table.eventSlot.name}`}
-          </span>
+          <span className="game-header-spacer" />
           {onOpenRules ? (
             <Button
               variant="sec"

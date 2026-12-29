@@ -69,9 +69,10 @@ describe('shared application header shell', () => {
     expect(game.style).toEqual(lobbyStyle);
   });
 
-  it('shows the round and current event with Rules and Leave, without player chips', () => {
+  it('shows Rules and Leave without the round pill or player chips (#553)', () => {
     render(<GameHeader gameContext={gameContext} />);
-    expect(screen.getByTestId('header-round').textContent).toBe('第 2 輪 · 四大自由');
+    expect(screen.queryByTestId('header-round')).toBeNull();
+    expect(screen.queryByTestId('round-progress')).toBeNull();
     expect(screen.getByRole('button', { name: '離開 LEAVE' })).toBeTruthy();
     const rules = screen.getByRole('link', { name: '規則 RULES' });
     expect(rules.getAttribute('href')).toBe('/rules');
@@ -79,25 +80,7 @@ describe('shared application header shell', () => {
     expect(screen.getByTestId('app-header').querySelector('[data-testid^="player-status-"]')).toBeNull();
   });
 
-  it('shows just the round when no event is on the table', () => {
-    const withoutEvent = {
-      ...gameContext,
-      G: { ...gameContext.G, table: { ...gameContext.G.table, eventSlot: null } },
-    };
-    render(<GameHeader gameContext={withoutEvent} />);
-    expect(screen.getByTestId('header-round').textContent).toBe('第 2 輪');
-  });
-
-  it('follows round updates', () => {
-    const { rerender } = render(<GameHeader gameContext={gameContext} />);
-    rerender(<GameHeader gameContext={{
-      ...gameContext,
-      G: { ...gameContext.G, table: { ...gameContext.G.table, round: 3 } },
-    }} />);
-    expect(screen.getByTestId('header-round').textContent).toBe('第 3 輪 · 四大自由');
-  });
-
-  it('compact mobile variant is brand-only: full wordmark, no round, menu, rules or leave (#522)', () => {
+  it('compact mobile variant: full wordmark, no pill, menu, rules or leave (#522)', () => {
     const compact = shellOf(<GameHeader gameContext={gameContext} compact />);
     expect(compact.hasLogoLink).toBe(true);
     expect(compact.el.textContent).toContain('開源星手村');
