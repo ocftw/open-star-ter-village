@@ -179,6 +179,8 @@ test.describe('Mobile layout', () => {
     await expect(page.getByRole('link', { name: /RULES|規則/ })).toHaveCount(0);
     await expect(page.locator('.game-history')).toHaveCount(0);
     expect((await header.boundingBox())!.width).toBeLessThanOrEqual(390);
+    // #553: the round lives in a compact header chip, not the old pill.
+    await expect(header.getByTestId('round-progress')).toHaveText('回合 1 / 6');
   });
 });
 

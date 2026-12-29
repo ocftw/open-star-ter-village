@@ -48,7 +48,7 @@ try {
     captures.push({
       file: `${stem}.png`, comparison: `${stem}-comparison.png`,
       viewport: page.viewportSize(), url: page.url(),
-      round: await page.getByTestId('header-round').innerText(),
+      round: await page.getByTestId('round-progress').innerText(),
       menuOpen: await page.getByRole('menu').isVisible(), reference: referenceName,
     });
     const comparison = await browser.newPage();
@@ -87,7 +87,7 @@ try {
   await expect(overlay).toHaveCount(0);
   const header = page.getByTestId('app-header');
   await expect(header).toContainText('開源星手村');
-  await expect(header.getByTestId('header-round')).toHaveText(/^第 1 輪 · .+/);
+  await expect(page.getByTestId('round-progress')).toHaveText('回合 1 / 6');
   await expect(header.getByRole('link', { name: '規則 RULES' })).toHaveAttribute('target', '_blank');
   await expect(header.getByTestId('header-leave')).toBeVisible();
   await expect(header.locator('[data-testid^="player-status-"]')).toHaveCount(0);
@@ -95,7 +95,7 @@ try {
 
   await page.setViewportSize({ width: 390, height: 844 });
   await expect(header).not.toContainText('開源星手村');
-  await expect(header.getByTestId('header-round')).toHaveText('第 1 輪');
+  await expect(header.getByTestId('round-progress')).toHaveText('回合 1 / 6');
   await header.getByTestId('header-menu').click();
   await expect(page.getByRole('menuitem', { name: /遊戲規則/ })).toBeVisible();
   await expect(page.getByTestId('menu-leave')).toBeVisible();

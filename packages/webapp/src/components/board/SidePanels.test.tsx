@@ -7,6 +7,7 @@ import { GameContext } from '@/components/GameContextHelpers';
 import GameStore from '@/game/store/store';
 import { PlayersMutator } from '@/game/store/slice/players';
 import { ScoreBoardMutator } from '@/game/store/slice/scoreBoard';
+import { RuleMutator } from '@/game/store/slice/rule';
 import { ScorePanel } from './SidePanels';
 
 function context(scores = [2, 8, 4, 0], playerID: string | null = '1'): GameContext {
@@ -111,5 +112,34 @@ describe('ScorePanel influence ranking', () => {
       expect(screen.getByTitle(name).textContent).toBe(name);
       expect(screen.getByTestId(`ranking-row-${name}`)).toBeTruthy();
     }
+  });
+});
+
+describe('ScorePanel round progress (#553)', () => {
+  const withRound = (round: number, numPlayers = 4) => {
+    const gameContext = context();
+    RuleMutator.setNumNonEndGameEventCards(gameContext.G.rules, numPlayers);
+    gameContext.G.table.round = round;
+    return gameContext;
+  };
+
+  it('renders 回合 N / T above 影響力排行 with a bilingual accessible name', () => {
+    render(<ScorePanel gameContext={withRound(2, 3)} />);
+    const progress = screen.getByTestId('round-progress');
+    expect(progress.textContent).toBe('回合 2 / 6');
+    expect(screen.getByRole('group', { name: '第 2 輪，共 6 輪 · Round 2 of 6' })).toBe(progress);
+    expect(progress.compareDocumentPosition(screen.getByTestId('influence-ranking')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('shows T / T in the last round and follows round updates', () => {
+    const { rerender } = render(<ScorePanel gameContext={withRound(6, 2)} />);
+    expect(screen.getByRole('group', { name: '第 6 輪，共 7 輪 · Round 6 of 7' })).toBeTruthy();
+    rerender(<ScorePanel gameContext={withRound(7, 2)} />);
+    expect(screen.getByTestId('round-progress').textContent).toBe('回合 7 / 7');
+  });
+
+  it('shows nothing before round 1', () => {
+    render(<ScorePanel gameContext={withRound(0)} />);
+    expect(screen.queryByTestId('round-progress')).toBeNull();
   });
 });
