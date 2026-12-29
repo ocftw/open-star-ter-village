@@ -16,8 +16,13 @@ export function memberCallback(value: unknown): string {
   return '/lobby';
 }
 
-/** `waking`: the member database was waking up; `retry`: anything else that stopped sign-in. */
-export function memberEntry(path: '/sign-in' | '/onboarding', destination: string, error?: 'retry' | 'waking'): string {
+/**
+ * `waking`: the member database was waking up; `signed-in`: the browser already
+ * has a member session; `retry`: anything else that stopped sign-in.
+ */
+export type SignInError = 'retry' | 'waking' | 'signed-in';
+
+export function memberEntry(path: '/sign-in' | '/onboarding', destination: string, error?: SignInError): string {
   const params = new URLSearchParams();
   if (destination !== '/lobby') params.set('callbackUrl', destination);
   if (error) params.set('error', error);

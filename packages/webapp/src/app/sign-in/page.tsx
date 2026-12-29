@@ -20,9 +20,20 @@ export default async function SignInPage({
   const { authEnabled, providers, showTestLogin } = memberSignInOptions();
   const destination = memberCallback(searchParams.callbackUrl ??
     (searchParams.error ? cookies().get(RETURN_COOKIE)?.value : undefined));
-  const member = await currentMember().catch(() => undefined);
+  let member;
+  // A failed lookup is not "signed out": offering providers then would send a
+  // signed-in member through OAuth only to be refused at the callback.
+  let lookupFailure: 'waking' | 'unavailable' | undefined;
+  try {
+    member = await currentMember();
+  } catch (error) {
+    lookupFailure = error instanceof MemberDatabaseWakingError ? 'waking' : 'unavailable';
+  }
+  const alreadySignedIn = Boolean(member && searchParams.error === 'signed-in');
   const reauthenticating = Boolean(member && searchParams.reauth === '1');
-  if (member && !reauthenticating) redirect(member.nickname ? destination : memberEntry('/onboarding', destination));
+  const memberHome = member && !member.nickname ? memberEntry('/onboarding', destination) : destination;
+  if (member && !alreadySignedIn && !reauthenticating) redirect(memberHome);
+  const canSignIn = !member && !lookupFailure;
 
   const providerButtons = providers.map((provider) => typeof provider === 'function' ? provider() : provider);
 
@@ -33,6 +44,14 @@ export default async function SignInPage({
     if (typeof provider !== 'string' || !available.some(({ id }) => id === provider)) {
       redirect(memberEntry('/sign-in', destination, 'retry'));
     }
+    // This tab may be older than a sign-in made in another one.
+    let signedIn;
+    try {
+      signedIn = await currentMember();
+    } catch (error) {
+      redirect(memberEntry('/sign-in', destination, error instanceof MemberDatabaseWakingError ? 'waking' : 'retry'));
+    }
+    if (signedIn) redirect(memberEntry('/sign-in', destination, 'signed-in'));
     // Auth.js's error redirect carries only an error code. Keep the safe return
     // path in a short-lived cookie for that redirect.
     cookies().set(RETURN_COOKIE, destination, { path: '/sign-in', httpOnly: true, sameSite: 'lax', maxAge: 30 * 60 });
@@ -62,11 +81,17 @@ export default async function SignInPage({
       <AppHeader />
       <PaperCard className="member-card" padding={28}>
         <h1>會員登入 <span className="en-cap">Sign in</span></h1>
-        {searchParams.error === 'waking' ? (
+        {alreadySignedIn ? (
+          <p className="member-error" role="alert">
+            你已經登入，要換帳號請先登出。 You are already signed in. To switch accounts, sign out first.
+          </p>
+        ) : lookupFailure === 'waking' || (!lookupFailure && searchParams.error === 'waking') ? (
           <p className="member-error" role="alert">
             會員資料庫正在啟動，請幾秒後再試一次。 The member database is waking up. Try again in a few seconds.
           </p>
-        ) : searchParams.error && (
+        ) : lookupFailure ? (
+          <p className="member-error" role="alert">{MEMBER_NOTICE_COPY.unavailable.full}</p>
+        ) : searchParams.error && searchParams.error !== 'signed-in' && (
           <p className="member-error" role="alert">
             登入未完成，請再試一次。 Sign-in did not complete. Try again.
           </p>
@@ -75,12 +100,20 @@ export default async function SignInPage({
         {authEnabled && providerButtons.length === 0 && !showTestLogin && (
           <p>{MEMBER_NOTICE_COPY['coming-soon'].full}</p>
         )}
-        {reauthenticating && (
+        {(alreadySignedIn || reauthenticating) && (
           <form action={restartSignIn}>
-            <StickerButton type="submit">重新登入 · Sign in again</StickerButton>
+            <StickerButton type="submit">
+              {alreadySignedIn ? '登出並換帳號 · Sign out and switch' : '重新登入 · Sign in again'}
+            </StickerButton>
           </form>
         )}
-        {!reauthenticating && providerButtons.length > 0 && (
+        {lookupFailure && (
+          <form action="/sign-in" method="get">
+            <input type="hidden" name="callbackUrl" value={destination} />
+            <StickerButton type="submit">再試一次 · Try again</StickerButton>
+          </form>
+        )}
+        {canSignIn && providerButtons.length > 0 && (
           <form action={signInWithProvider} className="member-card-actions">
             {providerButtons.map(({ id, name }) => (
               <StickerButton key={id} type="submit" name="provider" value={id}>
@@ -89,7 +122,7 @@ export default async function SignInPage({
             ))}
           </form>
         )}
-        {!reauthenticating && showTestLogin && (
+        {canSignIn && showTestLogin && (
           <form action="/api/test-login" method="post">
             <input type="hidden" name="callbackUrl" value={destination} />
             <StickerButton type="submit">
@@ -97,7 +130,9 @@ export default async function SignInPage({
             </StickerButton>
           </form>
         )}
-        <Link href={destination}>以訪客身分繼續 · Continue as guest</Link>
+        {alreadySignedIn
+          ? <Link href={memberHome}>以目前帳號繼續 · Continue with this account</Link>
+          : <Link href={destination}>以訪客身分繼續 · Continue as guest</Link>}
       </PaperCard>
     </main>
   );
