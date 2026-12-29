@@ -61,7 +61,7 @@ test.describe('Developer widget', () => {
     const launcher = page.getByTestId('dev-tools-open');
     const drawer = page.getByTestId('dev-tools-drawer');
     const closeButton = page.getByTestId('dev-tools-close');
-    const lastControl = page.getByTestId('dev-transport-offline').getByRole('radio');
+    const lastControl = page.getByTestId('dev-open-tutorial');
 
     await launcher.focus();
     await page.keyboard.press('Enter');
