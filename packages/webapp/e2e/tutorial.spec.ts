@@ -43,6 +43,8 @@ for (const width of [390, 420]) {
     await page.goto('/dev?user=player1&mode=offline&seed=e2e-2');
     await dismissRoundStartOverlay(page);
     await expect(page.getByRole('link', { name: /規則|RULES/ })).toHaveCount(0);
+    await expect(page.getByRole('button', { name: /規則|RULES/ })).toHaveCount(0);
+    await expect(page.getByTestId('header-rules')).toHaveCount(0);
 
     await page.getByTestId('dev-tools-open').click();
     await page.getByTestId('dev-open-tutorial').click();
@@ -57,6 +59,12 @@ for (const width of [390, 420]) {
 
     await body.evaluate((el) => { el.scrollTop = el.scrollHeight; });
     await expect(body).toContainText(TAIL);
+    const lastParagraph = body.locator('p').last();
+    await expect(lastParagraph).toContainText(TAIL);
+    const bodyBox = (await body.boundingBox())!;
+    const tailBox = (await lastParagraph.boundingBox())!;
+    expect(tailBox.y).toBeGreaterThanOrEqual(bodyBox.y - 1);
+    expect(tailBox.y + tailBox.height).toBeLessThanOrEqual(bodyBox.y + bodyBox.height + 1);
     const close = page.getByTestId('tutorial-close');
     await expect(close).toBeInViewport();
     await close.click();

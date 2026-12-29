@@ -31,6 +31,8 @@ test('mobile default page has no in-room rules/leave entry yet (#522 known desig
   await expect(page.getByTestId('mobile-dock')).toBeVisible();
   await expect(page.getByTestId('header-menu')).toHaveCount(0);
   await expect(page.getByRole('link', { name: /RULES|規則/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /RULES|規則/ })).toHaveCount(0);
+  await expect(page.getByTestId('header-rules')).toHaveCount(0);
   // The standalone rules route stays reachable.
   await page.goto('/rules');
   await expect(page.getByRole('heading', { name: '一起玩開源星手村' })).toBeVisible();
