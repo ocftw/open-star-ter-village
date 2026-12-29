@@ -27,5 +27,5 @@ export function getTutorialText(variant: TutorialVariant): string {
  * the 遊戲目標 lead). Pure partition: `blocks.join('') === text`.
  */
 export function splitTutorialBlocks(text: string): string[] {
-  return text.split(/(?= ?[①②③④⑤⑥⑦•])|(?<=^遊戲目標)/u).filter((block) => block.length > 0);
+  return text.split(/(?= ?[①②③④⑤⑥⑦•])|(?<=^遊戲目標)/).filter((block) => block.length > 0);
 }
