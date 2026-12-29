@@ -19,7 +19,7 @@ declare module '*/worker-routes.mjs' {
   type Handler = (request: Request) => Promise<Response | undefined>;
   export type RouteResult =
     | { type: 'response'; response: Response }
-    | { type: 'not-found' }
+    | { type: 'not-found'; request: Request }
     | { type: 'next'; request: Request };
   export const route: (
     request: Request,

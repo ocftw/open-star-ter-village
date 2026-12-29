@@ -32,10 +32,16 @@ export const deploy = async (args, run, stamp = targetStamp) => {
   const command = ['exec', 'opennextjs-cloudflare', 'deploy'];
   if (target === 'production') command.push('--env', 'production');
   command.push('--', '--keep-vars');
-  run('pnpm', command, {
-    stdio: 'inherit',
-    env: { ...process.env, CLOUDFLARE_ENV: '' },
-  });
+  // Wrangler's CI name takes precedence over even an explicit --env.
+  // Keep account credentials and the CI match tag, which verifies the Worker.
+  const env = { ...process.env, CLOUDFLARE_ENV: '' };
+  delete env.WRANGLER_CI_OVERRIDE_NAME;
+  delete env.WRANGLER_API_ENVIRONMENT;
+  delete env.CLOUDFLARE_API_BASE_URL;
+  delete env.CF_API_BASE_URL;
+  delete env.CLOUDFLARE_BASE_URL;
+  delete env.CLOUDFLARE_COMPLIANCE_REGION;
+  run('pnpm', command, { stdio: 'inherit', env });
 };
 
 if (import.meta.main) {

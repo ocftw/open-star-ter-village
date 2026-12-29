@@ -1,26 +1,33 @@
-// Workers build: validates the deploy target, then runs the OpenNext build and
-// writes the list of prerendered routes the Worker uses for real 404s.
+// Stamp only a successful OpenNext build with a validated CMS target.
 import { spawnSync } from 'node:child_process';
-import { readFile, rm, writeFile } from 'node:fs/promises';
-import { defaultLocale } from '../src/lib/i18n.ts';
+import { rm, writeFile } from 'node:fs/promises';
 
 const PRODUCTION_REPO = 'ocftw/open-star-ter-village';
 const PRODUCTION_BRANCH = 'main';
 export const targetStamp = '.open-next/cf-target.json';
 
-const normalizeRepo = (repo) =>
-  repo
-    ?.trim()
-    .toLowerCase()
-    .replace(/\/+$/, '')
-    .replace(/\.git$/, '');
+// Reject paths that URL parsing could resolve to another GitHub repository.
+const normalizeRepo = (repo) => {
+  const [owner, name, extra] = repo.split('/');
+  if (extra !== undefined || !name || owner.length > 39 || name.length > 100)
+    return;
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/i.test(owner)) return;
+  if (!/^[a-z0-9_.-]+$/i.test(name)) return;
+  const slug = name.replace(/\.git$/i, '');
+  if (!slug || slug === '.' || slug === '..' || /\.git$/i.test(slug)) return;
+  return `${owner}/${slug}`.toLowerCase();
+};
 
 export const validateTarget = (env) => {
   const target = env.CF_TARGET;
   if (target !== 'staging' && target !== 'production') {
     return 'CF_TARGET must be "staging" or "production"';
   }
-  const repo = normalizeRepo(env.NEXT_PUBLIC_CMS_REPO);
+  const rawRepo = env.NEXT_PUBLIC_CMS_REPO;
+  const repo = rawRepo === undefined ? undefined : normalizeRepo(rawRepo);
+  if (rawRepo !== undefined && !repo) {
+    return 'NEXT_PUBLIC_CMS_REPO must be a GitHub owner/name';
+  }
   const branch = env.NEXT_PUBLIC_CMS_BRANCH;
   if (target === 'staging') {
     if (!repo || !branch?.trim()) {
@@ -30,28 +37,12 @@ export const validateTarget = (env) => {
       return 'staging must not target the production CMS repo';
     }
   } else if (
-    (env.NEXT_PUBLIC_CMS_REPO && repo !== PRODUCTION_REPO) ||
+    (repo && repo !== PRODUCTION_REPO) ||
     (branch && branch !== PRODUCTION_BRANCH)
   ) {
     return 'production must use the default CMS repo and branch';
   }
   return undefined;
-};
-
-// Next records i18n pages under locale-prefixed keys, including the default
-// locale (`/zh-Hant/cards`). The default locale is also served unprefixed, so
-// add those aliases (`/cards`, `/`).
-export const routesFromManifest = (manifest) => {
-  const routes = new Set();
-  for (const key of Object.keys(manifest.routes ?? {})) {
-    const route = key.length > 1 ? key.replace(/\/+$/, '') : key;
-    routes.add(route);
-    const prefix = `/${defaultLocale}`;
-    if (route === prefix) routes.add('/');
-    else if (route.startsWith(`${prefix}/`))
-      routes.add(route.slice(prefix.length));
-  }
-  return [...routes];
 };
 
 const main = async () => {
@@ -76,11 +67,6 @@ const main = async () => {
   const build = spawnSync('pnpm', args, { stdio: 'inherit', env });
   if (build.status !== 0) process.exit(build.status ?? 1);
 
-  const manifest = JSON.parse(
-    await readFile('.next/prerender-manifest.json', 'utf8'),
-  );
-  const routes = [...new Set([...routesFromManifest(manifest), '/404'])];
-  await writeFile('.open-next/known-routes.json', JSON.stringify(routes));
   await writeFile(targetStamp, JSON.stringify({ target }));
 };
 

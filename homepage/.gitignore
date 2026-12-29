@@ -25,6 +25,8 @@ npm-debug.log*
 
 # local env files
 .env*.local
+.dev.vars
+.dev.vars.*
 
 # vercel
 .vercel

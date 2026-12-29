@@ -21,14 +21,17 @@ export const isExcludedFromLocaleRedirect = (pathname) =>
 
 export const excludedPathGlobs = localeRedirectConfig.excludedPath;
 
-const canonicalizeLocale = (pathname) => {
-  const parts = pathname.split('/');
+const canonicalizeLocale = (url) => {
+  const parts = url.pathname.split('/');
   const prefix = parts[1].toLowerCase();
   const locale = locales.find(
     (candidate) => candidate.toLowerCase() === prefix,
   );
-  if (locale) parts[1] = locale;
-  return parts.join('/');
+  if (locale) {
+    parts[1] = locale;
+    url.pathname = parts.join('/');
+  }
+  return locale;
 };
 
 /** Paths that are neither static files nor prerendered pages get a real 404. */
@@ -42,7 +45,7 @@ export const isKnownRoute = (pathname, knownRoutes) => {
 
 /**
  * Decide what to do with a request before it reaches OpenNext.
- * Returns `{ type: 'response', response }`, `{ type: 'not-found' }`
+ * Returns `{ type: 'response', response }`, `{ type: 'not-found', request }`
  * or `{ type: 'next', request }`.
  */
 export const route = async (request, { auth, callback, knownRoutes }) => {
@@ -62,8 +65,15 @@ export const route = async (request, { auth, callback, knownRoutes }) => {
   }
 
   // OpenNext also looks up prerendered pages by their canonical locale.
-  url.pathname = canonicalizeLocale(pathname);
-  if (!isKnownRoute(url.pathname, knownRoutes)) return { type: 'not-found' };
+  const locale = canonicalizeLocale(url);
+  if (!isKnownRoute(url.pathname, knownRoutes)) {
+    url.pathname = locale ? `/${locale}/404/` : '/404/';
+    url.search = '';
+    return {
+      type: 'not-found',
+      request: new Request(url, { headers: request.headers }),
+    };
+  }
   return {
     type: 'next',
     request: url.pathname === pathname ? request : new Request(url, request),

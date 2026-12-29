@@ -8,9 +8,10 @@ import {
   isExcludedFromLocaleRedirect,
   route,
 } from './worker-routes.mjs';
-import { routesFromManifest, validateTarget } from './scripts/cf-build.mjs';
+import { routesFromManifest } from './scripts/cf-routes.mjs';
+import { validateTarget } from './scripts/cf-build.mjs';
 import { deploy } from './scripts/cf-deploy.mjs';
-import { rows } from './scripts/parity.mjs';
+import { probe, rows } from './scripts/parity.mjs';
 
 const knownRoutes = [
   '/',
@@ -110,6 +111,20 @@ test('OpenNext receives the canonical locale with the query and headers intact',
   );
 });
 
+test('missing pages use the canonical locale without forwarding the query', async () => {
+  for (const [path, fallback] of [
+    ['/en/nope/', '/en/404/'],
+    ['/EN/nope/?ref=abc', '/en/404/'],
+    ['/ZH-HANT/nope/', '/zh-Hant/404/'],
+    ['/enough/', '/404/'],
+    ['/favicon.ico', '/404/'],
+  ]) {
+    const result = await route(req(path), handlers);
+    assert.equal(result.type, 'not-found');
+    assert.equal(result.request.url, 'https://site.test' + fallback);
+  }
+});
+
 test('unknown paths and missing files are not found, never localized', async () => {
   assert.equal(
     (await route(req('/favicon.ico', EN), handlers)).type,
@@ -150,7 +165,7 @@ test('cf-build validates the deploy target', () => {
 test('CMS repository aliases identify production regardless of case', () => {
   for (const repo of [
     'OCFTW/open-star-ter-village',
-    ' ocftw/Open-Star-Ter-Village.GIT/ ',
+    'ocftw/Open-Star-Ter-Village.GIT',
   ]) {
     const cms = { NEXT_PUBLIC_CMS_REPO: repo, NEXT_PUBLIC_CMS_BRANCH: 'main' };
     assert.match(
@@ -167,13 +182,90 @@ test('CMS repository aliases identify production regardless of case', () => {
   );
 });
 
+test('both builds reject invalid GitHub paths before Decap can resolve them', () => {
+  for (const repo of [
+    'ocftw/open-star-ter-village/.',
+    'ocftw/open-star-ter-village/%2e',
+    'ocftw/open-star-ter-village/',
+    ' ocftw/open-star-ter-village ',
+    'user',
+    '',
+    '/name',
+    'user/',
+    'user//name',
+    'user/a/b',
+    'user/.',
+    'user/..',
+    'user/..git',
+    'user/...git',
+    'user/.git',
+    'ocftw/open-star-ter-village.git.git',
+    'user/%2Fname',
+    'user/name?x',
+    'user/name#x',
+    'user/a b',
+    'user/a\\b',
+    '-org/name',
+    'org-/name',
+    'o--rg/name',
+    'org_1/name',
+    'org.x/name',
+    'org/na\nme',
+    'org/K',
+    'x'.repeat(40) + '/name',
+    'org/' + 'x'.repeat(101),
+  ]) {
+    for (const CF_TARGET of ['staging', 'production']) {
+      assert.match(
+        validateTarget({
+          CF_TARGET,
+          NEXT_PUBLIC_CMS_REPO: repo,
+          NEXT_PUBLIC_CMS_BRANCH: 'main',
+        }),
+        /owner\/name/,
+        repo,
+      );
+    }
+  }
+  assert.equal(
+    validateTarget({
+      CF_TARGET: 'staging',
+      NEXT_PUBLIC_CMS_REPO: 'org-1/Test.repo_2',
+      NEXT_PUBLIC_CMS_BRANCH: 'main',
+    }),
+    undefined,
+  );
+});
+
 test('cf:deploy runs only for the stamped environment', async (t) => {
   const dir = await mkdtemp('cf-test-');
   t.after(() => rm(dir, { recursive: true, force: true }));
   const stamp = `${dir}/cf-target.json`;
+  const overrides = [
+    'WRANGLER_CI_OVERRIDE_NAME',
+    'WRANGLER_API_ENVIRONMENT',
+    'CLOUDFLARE_API_BASE_URL',
+    'CF_API_BASE_URL',
+    'CLOUDFLARE_BASE_URL',
+    'CLOUDFLARE_COMPLIANCE_REGION',
+  ];
+  for (const name of [
+    ...overrides,
+    'CLOUDFLARE_ENV',
+    'WRANGLER_CI_MATCH_TAG',
+  ]) {
+    const original = process.env[name];
+    t.after(() => {
+      if (original === undefined) delete process.env[name];
+      else process.env[name] = original;
+    });
+    process.env[name] = 'test-override';
+  }
   const calls = [];
   const run = (bin, args, options) => {
     assert.equal(options.env.CLOUDFLARE_ENV, '');
+    for (const name of overrides) assert.ok(!(name in options.env), name);
+    assert.equal(options.env.WRANGLER_CI_MATCH_TAG, 'test-override');
     calls.push([bin, ...args]);
   };
   const check = (...args) => deploy(args, run, stamp);
@@ -240,4 +332,141 @@ test('route manifest keys are normalized and the parity matrix is complete', () 
     ],
   );
   assert.equal(new Set(rows.map(([id]) => id)).size, 21);
+});
+
+const parityRow = (id, path) =>
+  rows.find(([n, p]) => n === id && (!path || p === path));
+
+const probeResponse = (row, response, options) =>
+  probe('https://site.test', row, {
+    request: async () => response,
+    ...options,
+  });
+
+test('parity rejects identical wrong results and limits waivers to exact responses', async () => {
+  const soft404 = new Response('ok');
+  for (const host of ['https://a.test', 'https://b.test']) {
+    assert.match(
+      await probe(host, parityRow(10), { request: async () => soft404 }),
+      /unexpected/,
+    );
+  }
+  for (const [row, status, location] of [
+    [parityRow(12, '/admin'), 308, '/admin/'],
+    [parityRow(16), 307, '/en/'],
+    [parityRow(17), 200, null],
+  ]) {
+    const response = new Response(null, {
+      status,
+      headers: location ? { location } : {},
+    });
+    assert.match(await probeResponse(row, response), /unexpected/);
+    assert.equal(await probeResponse(row, response, { waive: true }), 'WAIVED');
+    assert.match(
+      await probeResponse(
+        row,
+        Response.redirect('https://wrong.test/en/', 307),
+        { waive: true },
+      ),
+      /unexpected/,
+    );
+  }
+  assert.match(
+    await probeResponse(
+      parityRow(12, '/admin/'),
+      Response.redirect('https://site.test/admin/', 308),
+      { waive: true },
+    ),
+    /unexpected/,
+  );
+});
+
+test('parity follows only the expected row 13 redirect and requires a terminal 404', async () => {
+  for (const [destination, status, expected] of [
+    ['/en/nope/', 404, 'PASS'],
+    ['/en/nope/', 200, 'expected terminal 404'],
+    [
+      'https://elsewhere.test/en/nope/',
+      404,
+      'unexpected status or Location (HTTP 307)',
+    ],
+  ]) {
+    const seen = [];
+    const request = async (url, options) => {
+      seen.push([url.pathname, options.redirect]);
+      return seen.length === 1
+        ? new Response(null, {
+            status: 307,
+            headers: { location: destination },
+          })
+        : new Response(null, { status });
+    };
+    assert.equal(
+      await probe('https://site.test', parityRow(13), { request }),
+      expected,
+    );
+    const paths = [['/nope/', 'manual']];
+    if (destination.startsWith('/')) paths.push(['/en/nope/', 'manual']);
+    assert.deepEqual(seen, paths);
+  }
+});
+
+test('OAuth parity checks the app, same-origin callback, state and cookie without leaking fields', async () => {
+  const params = new URLSearchParams({
+    client_id: 'private-id',
+    state: 'private-state',
+    scope: 'public_repo',
+    redirect_uri: 'https://site.test/.netlify/functions/callback',
+  });
+  const location = 'https://github.com/login/oauth/authorize?' + params;
+  const cookie =
+    'osv_oauth_state=private-state.signature; Secure; Max-Age=600; Path=/; HttpOnly; SameSite=Lax';
+  const check = (url, value = cookie, clientId) =>
+    probeResponse(
+      parityRow(19),
+      new Response(null, {
+        status: 302,
+        headers: { location: url, 'set-cookie': value },
+      }),
+      { clientId },
+    );
+  assert.equal(await check(location), 'PASS');
+  assert.equal(await check(location, cookie, 'private-id'), 'PASS');
+  assert.equal(await check(location, cookie, 'different'), 'invalid client id');
+  for (const url of [
+    location.replace('client_id=', 'missing='),
+    location.replace('private-id', ''),
+    location.replace('site.test', 'wrong.test'),
+    location.replace('public_repo', 'repo'),
+    location.replace('private-state', 'other'),
+    location.replace('github.com', 'github.com.invalid'),
+    'https://[invalid?' + params,
+  ]) {
+    const result = await check(url);
+    assert.notEqual(result, 'PASS');
+    assert.doesNotMatch(result, /private-|signature|client_id|redirect_uri/);
+  }
+  for (const attr of ['Secure', 'HttpOnly', 'Lax', '600', 'Path=/']) {
+    assert.equal(
+      await check(location, cookie.replace(attr, 'wrong')),
+      'invalid state or cookie',
+    );
+  }
+});
+
+test('callback parity requires the error handshake and expired state cookie', async () => {
+  const body = 'authorizing:github authorization:github:error:';
+  const check = (age, html = body) =>
+    probeResponse(
+      parityRow(20),
+      new Response(html, {
+        status: 400,
+        headers: {
+          'set-cookie': `osv_oauth_state=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${age}`,
+        },
+      }),
+    );
+  assert.equal(await check(0), 'PASS');
+  assert.equal(await check(600), 'invalid clearing cookie');
+  assert.equal(await check(0, 'error'), 'missing error handshake');
 });

@@ -7,25 +7,6 @@ import openNext from './.open-next/worker.js';
 import knownRoutes from './.open-next/known-routes.json';
 import { route } from './worker-routes.mjs';
 
-const notFound = async (
-  request: Request,
-  env: unknown,
-  ctx: ExecutionContext,
-): Promise<Response> => {
-  const url = new URL(request.url);
-  url.pathname = '/404/';
-  url.search = '';
-  const page = await openNext.fetch(
-    new Request(url, { headers: request.headers }),
-    env,
-    ctx,
-  );
-  return new Response(page.body, {
-    status: 404,
-    headers: page.headers,
-  });
-};
-
 export default {
   async fetch(
     request: Request,
@@ -34,7 +15,12 @@ export default {
   ): Promise<Response> {
     const result = await route(request, { auth, callback, knownRoutes });
     if (result.type === 'response') return result.response;
-    if (result.type === 'not-found') return notFound(request, env, ctx);
-    return openNext.fetch(result.request, env, ctx);
+    const page = await openNext.fetch(result.request, env, ctx);
+    if (result.type === 'next') return page;
+
+    // The prerendered page itself has a year-long shared cache lifetime.
+    const headers = new Headers(page.headers);
+    headers.set('Cache-Control', 'private, no-store');
+    return new Response(page.body, { status: 404, headers });
   },
 } satisfies ExportedHandler;
