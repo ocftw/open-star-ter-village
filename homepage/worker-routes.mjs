@@ -21,8 +21,16 @@ export const isExcludedFromLocaleRedirect = (pathname) =>
 
 export const excludedPathGlobs = localeRedirectConfig.excludedPath;
 
-const normalize = (pathname) =>
-  pathname.length > 1 ? pathname.replace(/\/+$/, '') : pathname;
+const normalize = (pathname) => {
+  if (pathname === '/') return pathname;
+  const parts = pathname.replace(/\/+$/, '').split('/');
+  const prefix = parts[1]?.toLowerCase();
+  const locale = locales.find(
+    (candidate) => candidate.toLowerCase() === prefix,
+  );
+  if (locale) parts[1] = locale;
+  return parts.join('/');
+};
 
 /** Paths that are neither static files nor prerendered pages get a real 404. */
 export const isKnownRoute = (pathname, knownRoutes) => {

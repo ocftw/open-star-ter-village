@@ -12,7 +12,15 @@ import { routesFromManifest, validateTarget } from './scripts/cf-build.mjs';
 import { deploy } from './scripts/cf-deploy.mjs';
 import { rows } from './scripts/parity.mjs';
 
-const knownRoutes = ['/', '/404', '/cards', '/en', '/en/cards', '/zh-Hant'];
+const knownRoutes = [
+  '/',
+  '/404',
+  '/cards',
+  '/en',
+  '/en/cards',
+  '/zh-Hant',
+  '/zh-Hant/cards',
+];
 const ok = async () => new Response('ok');
 const handlers = { auth: ok, callback: ok, knownRoutes };
 const req = (path, headers = {}) =>
@@ -65,7 +73,7 @@ test('locale redirect applies to unprefixed pages only', async () => {
     '/en/cards/?ref=webapp',
   );
 
-  for (const path of ['/en/cards/', '/ZH-HANT/cards/', '/admin/', '/']) {
+  for (const path of ['/en/cards/', '/admin/', '/']) {
     const result = await route(req(path, EN), handlers);
     assert.notEqual(result.type, 'response', path);
   }
@@ -74,6 +82,19 @@ test('locale redirect applies to unprefixed pages only', async () => {
     handlers,
   );
   assert.equal(cookie.type, 'next');
+});
+
+test('only the locale segment of a known route is case-insensitive', async () => {
+  for (const path of ['/EN/cards/', '/ZH-HANT/cards/', '/En/cards/', '/EN/']) {
+    assert.equal((await route(req(path, EN), handlers)).type, 'next', path);
+  }
+  for (const path of ['/EN/nope/', '/EN/Cards/']) {
+    assert.equal(
+      (await route(req(path, EN), handlers)).type,
+      'not-found',
+      path,
+    );
+  }
 });
 
 test('unknown paths and missing files are not found, never localized', async () => {
