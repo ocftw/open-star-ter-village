@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { isMain } from './main-file.mjs';
 import { verifyBuild, workerName } from './cf-verify.mjs';
 
 const deployTarget = (args) => {
@@ -36,7 +37,7 @@ export const deploy = async (args, run, stamp) => {
   run('pnpm', command, { stdio: 'inherit', env });
 };
 
-if (import.meta.main) {
+if (isMain(import.meta)) {
   try {
     await deploy(process.argv.slice(2), execFileSync);
   } catch (error) {

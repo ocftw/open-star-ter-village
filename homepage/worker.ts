@@ -4,8 +4,9 @@
 import auth from '../netlify/functions/auth.mjs';
 import callback from '../netlify/functions/callback.mjs';
 import openNext from './.open-next/worker.js';
+import build from './.open-next/cf-target.json';
 import knownRoutes from './.open-next/known-routes.json';
-import { route } from './worker-routes.mjs';
+import { finishResponse, route } from './worker-routes.mjs';
 
 export default {
   async fetch(
@@ -14,13 +15,10 @@ export default {
     ctx: ExecutionContext,
   ): Promise<Response> {
     const result = await route(request, { auth, callback, knownRoutes });
-    if (result.type === 'response') return result.response;
-    const page = await openNext.fetch(result.request, env, ctx);
-    if (result.type === 'next') return page;
-
-    // The prerendered page itself has a year-long shared cache lifetime.
-    const headers = new Headers(page.headers);
-    headers.set('Cache-Control', 'private, no-store');
-    return new Response(page.body, { status: 404, headers });
+    const response =
+      result.type === 'response'
+        ? result.response
+        : await openNext.fetch(result.request, env, ctx);
+    return finishResponse(response, build.target, result.type === 'not-found');
   },
 } satisfies ExportedHandler;

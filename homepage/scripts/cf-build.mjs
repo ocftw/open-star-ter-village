@@ -1,6 +1,7 @@
 // Stamp only a successful OpenNext build with a validated CMS target.
 import { spawnSync } from 'node:child_process';
-import { rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
+import { isMain } from './main-file.mjs';
 
 const PRODUCTION_REPO = 'ocftw/open-star-ter-village';
 const PRODUCTION_BRANCH = 'main';
@@ -61,6 +62,20 @@ export const buildEnvironment = (env) => ({
   SKIP_NEXT_APP_BUILD: 'false',
 });
 
+// Static files and _redirects can bypass worker.ts. Always start from the
+// shared public rules, never from a previous target's generated assets.
+export const writeAssetHeaders = async (
+  target,
+  file = '.open-next/assets/_headers',
+) => {
+  const rules = await readFile(
+    new URL('../public/_headers', import.meta.url),
+    'utf8',
+  );
+  const robots = target === 'staging' ? '\n/*\n  X-Robots-Tag: noindex\n' : '';
+  await writeFile(file, rules + robots);
+};
+
 const main = async () => {
   await rm(targetStamp, { force: true });
   const error = validateTarget(process.env);
@@ -77,7 +92,8 @@ const main = async () => {
   });
   if (build.status !== 0) process.exit(build.status ?? 1);
 
+  await writeAssetHeaders(target);
   await writeFile(targetStamp, JSON.stringify({ target }));
 };
 
-if (import.meta.main) await main();
+if (isMain(import.meta)) await main();

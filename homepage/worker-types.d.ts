@@ -10,12 +10,22 @@ declare module '*/.open-next/worker.js' {
   export default handler;
 }
 
+declare module '*/.open-next/cf-target.json' {
+  const build: { target: string | null };
+  export default build;
+}
+
 declare module '*/.open-next/known-routes.json' {
   const routes: string[];
   export default routes;
 }
 
 declare module '*/worker-routes.mjs' {
+  export function finishResponse(
+    response: Response,
+    target: string | null,
+    notFound: boolean,
+  ): Response;
   type Handler = (request: Request) => Promise<Response | undefined>;
   export type RouteResult =
     | { type: 'response'; response: Response }

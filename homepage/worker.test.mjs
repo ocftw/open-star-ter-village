@@ -1,8 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
+import http from 'node:http';
 import { resolve } from 'node:path';
+import { Duplex } from 'node:stream';
 import test from 'node:test';
+import zlib from 'node:zlib';
 import { unstable_readConfig } from 'wrangler';
 
 import auth from '../netlify/functions/auth.mjs';
@@ -10,13 +20,18 @@ import callback from '../netlify/functions/callback.mjs';
 import { locales } from './src/lib/i18n.ts';
 import {
   excludedPathGlobs,
+  finishResponse,
   isExcludedFromLocaleRedirect,
   route,
 } from './worker-routes.mjs';
 import { routesFromManifest } from './scripts/cf-routes.mjs';
-import { buildEnvironment, validateTarget } from './scripts/cf-build.mjs';
+import {
+  writeAssetHeaders,
+  buildEnvironment,
+  validateTarget,
+} from './scripts/cf-build.mjs';
 import { deploy } from './scripts/cf-deploy.mjs';
-import { probe, rows } from './scripts/parity.mjs';
+import { main, probe, rows } from './scripts/parity.mjs';
 
 const knownRoutes = [
   '/',
@@ -34,6 +49,14 @@ const handlers = { auth: ok, callback: ok, knownRoutes };
 const req = (path, headers = {}) =>
   new Request(`https://site.test${path}`, { headers });
 const EN = { 'accept-language': 'en-US,en;q=0.9' };
+
+const mockEnv = (t, env) => {
+  const original = process.env;
+  t.after(() => {
+    process.env = original;
+  });
+  process.env = env;
+};
 
 // Netlify glob: `/x/*` matches `/x/` and anything below, other globs are exact.
 const globMatches = (glob, pathname) =>
@@ -74,7 +97,7 @@ test('OAuth paths go to the existing handlers', async () => {
 });
 
 test('Worker token exchange sends the full registered callback URL', async (t) => {
-  t.mock.property(process, 'env', {
+  mockEnv(t, {
     GITHUB_CLIENT_ID: 'test-client',
     GITHUB_CLIENT_SECRET: 'test-secret',
     OAUTH_STATE_SECRET: 'test-state-secret',
@@ -200,6 +223,50 @@ test('unknown paths and missing files are not found, never localized', async () 
   assert.equal((await route(req('/en/nope/', EN), handlers)).type, 'not-found');
   assert.equal((await route(req('/en/cards/'), handlers)).type, 'next');
   assert.equal((await route(req('/_next/data/x.json'), handlers)).type, 'next');
+});
+
+test('consecutive builds isolate static asset and redirect rules from Netlify', async (t) => {
+  const dir = await mkdtemp('cf-test-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const output = dir + '/_headers';
+  const source = resolve(import.meta.dirname, 'public/_headers');
+  const rules = await readFile(source, 'utf8');
+  assert.doesNotMatch(rules, /noindex/i);
+  for (const target of ['production', 'staging', 'production']) {
+    await writeAssetHeaders(target, output);
+    const robots =
+      target === 'staging' ? '\n/*\n  X-Robots-Tag: noindex\n' : '';
+    assert.equal(await readFile(output, 'utf8'), rules + robots);
+    assert.equal(await readFile(source, 'utf8'), rules);
+  }
+});
+
+test('only staging adds noindex to pages, redirects, OAuth and real 404s', async () => {
+  for (const target of ['staging', 'production']) {
+    for (const [response, missing = false] of [
+      [new Response('page', { headers: { 'cache-control': 'public' } })],
+      [Response.redirect('https://site.test/en/', 307)],
+      [
+        new Response('callback', {
+          status: 400,
+          headers: { 'set-cookie': 'test=; Max-Age=0' },
+        }),
+      ],
+      [
+        new Response('error page', { headers: { 'cache-control': 'public' } }),
+        true,
+      ],
+    ]) {
+      const body = await response.clone().text();
+      const expected = new Headers(response.headers);
+      if (target === 'staging') expected.set('X-Robots-Tag', 'noindex');
+      if (missing) expected.set('Cache-Control', 'private, no-store');
+      const result = finishResponse(response, target, missing);
+      assert.deepEqual([...result.headers], [...expected]);
+      assert.equal(result.status, missing ? 404 : response.status);
+      assert.equal(await result.text(), body);
+    }
+  }
 });
 
 test('cf-build validates the deploy target', () => {
@@ -361,6 +428,36 @@ test('Wrangler selects a stamp guard for each target and allows unstamped local 
   }
 });
 
+test('cf:verify rejects an invalid target through a symlink', async (t) => {
+  const dir = await mkdtemp('cf-test-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const link = `${dir}/scripts`;
+  await symlink(resolve(import.meta.dirname, 'scripts'), link, 'dir');
+  for (const flags of [[], ['--preserve-symlinks-main']]) {
+    const result = spawnSync(
+      process.execPath,
+      [...flags, `${link}/cf-verify.mjs`, 'invalid'],
+      { env: {}, encoding: 'utf8' },
+    );
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /Unknown Wrangler deployment target/);
+  }
+});
+
+test('cf:verify can be imported with a nonexistent argv[1]', () => {
+  const result = spawnSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      "import './scripts/cf-verify.mjs'",
+      'missing.mjs',
+    ],
+    { cwd: import.meta.dirname, env: {}, encoding: 'utf8' },
+  );
+  assert.equal(result.status, 0, result.stderr);
+});
+
 test('cf:deploy runs only for the stamped environment', async (t) => {
   const dir = await mkdtemp('cf-test-');
   t.after(() => rm(dir, { recursive: true, force: true }));
@@ -372,7 +469,7 @@ test('cf:deploy runs only for the stamped environment', async (t) => {
     'CLOUDFLARE_BASE_URL',
     'CLOUDFLARE_COMPLIANCE_REGION',
   ];
-  t.mock.property(process, 'env', {
+  mockEnv(t, {
     ...Object.fromEntries(overrides.map((name) => [name, 'test-override'])),
     WRANGLER_CI_OVERRIDE_NAME: 'wrong-worker',
     CLOUDFLARE_ENV: 'wrong-environment',
@@ -469,41 +566,63 @@ const probeResponse = (row, response, options) =>
     ...options,
   });
 
-test('parity rejects identical wrong results and limits waivers to exact responses', async () => {
-  const soft404 = new Response('ok');
-  for (const host of ['https://a.test', 'https://b.test']) {
-    assert.match(
-      await probe(host, parityRow(10), { request: async () => soft404 }),
-      /unexpected/,
-    );
-  }
-  for (const [row, status, location] of [
-    [parityRow(12, '/admin'), 308, '/admin/'],
-    [parityRow(16), 307, '/en/'],
+test('only the named requests accept the approved Netlify and Worker results', async () => {
+  const redirect = (status, location) =>
+    new Response(null, { status, headers: location ? { location } : {} });
+  for (const [id, path, oldStatus, oldLocation, status, location] of [
+    [12, '/admin', 200, null, 308, '/admin/'],
+    [16, '/', 301, '/en/', 307, '/en/'],
+    [
+      14,
+      '/zh-tw/cards/?ref=webapp',
+      307,
+      '/en/zh-tw/cards/?ref=webapp',
+      301,
+      '/zh-Hant/cards/?ref=webapp',
+    ],
+    [
+      15,
+      '/s/manual?ref=webapp',
+      307,
+      '/en/s/manual?ref=webapp',
+      301,
+      'https://drive.google.com/file/d/1PQQfFv0QSdt3qymEEu5B_NrmKSsn34UI/view?usp=sharing',
+    ],
   ]) {
-    const response = new Response(null, {
-      status,
-      headers: location ? { location } : {},
-    });
-    assert.match(await probeResponse(row, response), /unexpected/);
-    assert.equal(await probeResponse(row, response, { waive: true }), 'WAIVED');
-    assert.match(
-      await probeResponse(
-        row,
-        Response.redirect('https://wrong.test/en/', 307),
-        { waive: true },
-      ),
-      /unexpected/,
-    );
+    const row = parityRow(id, path);
+    assert.deepEqual(row[2], EN);
+    for (const baseline of [true, false]) {
+      const check = (code, dest) =>
+        probeResponse(row, redirect(code, dest), { baseline });
+      const [code, dest] = baseline
+        ? [oldStatus, oldLocation]
+        : [status, location];
+      assert.equal(await check(code, dest), baseline ? 'LEGACY' : 'PASS');
+      assert.match(await check(302, dest), /unexpected/);
+      assert.match(await check(code, 'https://wrong.test/en/'), /unexpected/);
+      assert.match(
+        await check(
+          baseline ? status : oldStatus,
+          baseline ? location : oldLocation,
+        ),
+        /unexpected/,
+      );
+    }
   }
-  assert.match(
-    await probeResponse(
-      parityRow(12, '/admin/'),
-      Response.redirect('https://site.test/admin/', 308),
-      { waive: true },
-    ),
-    /unexpected/,
-  );
+  for (const baseline of [true, false]) {
+    for (const [id, path, status, location] of [
+      [10, '/favicon.ico', 200],
+      [12, '/admin/', 308, '/admin/'],
+      [14, '/zh-tw/cards/', 307, '/en/zh-tw/cards/'],
+      [15, '/s/manual', 307, '/en/s/manual'],
+    ])
+      assert.match(
+        await probeResponse(parityRow(id, path), redirect(status, location), {
+          baseline,
+        }),
+        /unexpected/,
+      );
+  }
 });
 
 test('row 17 requires Chinese HTML and accepts the old redirect only on the baseline', async () => {
@@ -513,10 +632,7 @@ test('row 17 requires Chinese HTML and accepts the old redirect only on the base
       await probeResponse(row, redirect, { baseline: true }),
       'LEGACY',
     );
-    assert.match(
-      await probeResponse(row, redirect, { waive: true }),
-      /unexpected/,
-    );
+    assert.match(await probeResponse(row, redirect), /unexpected/);
     for (const baseline of [true, false]) {
       assert.equal(
         await probeResponse(row, new Response('<html lang="zh-Hant">'), {
@@ -534,28 +650,89 @@ test('row 17 requires Chinese HTML and accepts the old redirect only on the base
   }
 });
 
-test('legacy redirects take precedence over English and preserve the intended query', async () => {
-  for (const [id, path, location] of [
-    [14, '/zh-tw/cards/?ref=webapp', '/zh-Hant/cards/?ref=webapp'],
-    [
-      15,
-      '/s/manual?ref=webapp',
-      'https://drive.google.com/file/d/1PQQfFv0QSdt3qymEEu5B_NrmKSsn34UI/view?usp=sharing',
-    ],
+const mockHttp = (t, reply) =>
+  t.mock.method(
+    http.globalAgent,
+    'createConnection',
+    () =>
+      new Duplex({
+        read() {},
+        write(chunk, encoding, done) {
+          reply(this, chunk);
+          done();
+        },
+      }),
+  );
+
+test('row 18 requests identity encoding and omits Accept-Language on the wire', async (t) => {
+  let sent = '';
+  mockHttp(t, (socket, chunk) => {
+    sent += chunk;
+    socket.push(
+      'HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n',
+    );
+  });
+  assert.equal(await probe('http://site.test', parityRow(18)), 'PASS');
+  assert.match(sent, /^GET \/ HTTP/);
+  assert.match(sent, /^accept-encoding: identity\r?$/im);
+  assert.doesNotMatch(sent, /accept-language/i);
+});
+
+const partialResponse = 'HTTP/1.1 200 OK\r\nContent-Length: 20\r\n\r\npartial';
+const requestFailed = 'request failed or malformed response';
+
+test('parity sanitizes a connection reset after headers', async (t) => {
+  mockHttp(t, (socket) => {
+    socket.push(partialResponse);
+    setImmediate(() => socket.destroy(new Error('ECONNRESET private data')));
+  });
+  assert.equal(await probe('http://site.test', parityRow(18)), requestFailed);
+});
+
+test('parity bounds the wait for headers and for an incomplete body', async (t) => {
+  t.mock.method(AbortSignal, 'timeout', () => {
+    const controller = new AbortController();
+    setImmediate(() => controller.abort());
+    return controller.signal;
+  });
+  for (const response of ['', partialResponse]) {
+    const connect = mockHttp(t, (socket) => socket.push(response));
+    assert.equal(await probe('http://site.test', parityRow(18)), requestFailed);
+    assert.ok(connect.mock.calls[0].result.destroyed);
+    connect.mock.restore();
+  }
+});
+
+test('parity decodes compressed Chinese HTML and unconfigured callbacks', async (t) => {
+  mockEnv(t, {});
+  const unconfigured = await callback(req('/.netlify/functions/callback'));
+  const html = await unconfigured.text();
+  const cookie = unconfigured.headers.get('set-cookie');
+  const zh = '<html lang="zh-Hant">';
+  const skip = 'SKIP OAuth app not configured';
+  for (const [id, encoding, body, expected] of [
+    [17, 'gzip', zlib.gzipSync(zh), 'PASS'],
+    [17, 'br', zlib.brotliCompressSync(zh), 'PASS'],
+    [20, 'gzip', zlib.gzipSync(html), skip],
+    [20, 'deflate', zlib.deflateSync(html), skip],
+    [20, 'zstd', zlib.zstdCompressSync(html), skip],
+    [17, 'gzip', 'malformed', requestFailed],
+    [17, 'unknown', zh, requestFailed],
   ]) {
-    const row = parityRow(id, path);
-    assert.deepEqual(row[2], EN);
+    const status =
+      id === 17 ? '200 OK' : `400 Bad Request\r\nSet-Cookie: ${cookie}`;
+    const connect = mockHttp(t, (socket) => {
+      socket.push(
+        `HTTP/1.1 ${status}\r\nContent-Encoding: ${encoding}\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n`,
+      );
+      socket.push(body);
+    });
     assert.equal(
-      await probeResponse(
-        row,
-        new Response(null, { status: 301, headers: { location } }),
-      ),
-      'PASS',
+      await probe('http://site.test', parityRow(id)),
+      expected,
+      encoding,
     );
-    assert.match(
-      await probeResponse(row, Response.redirect('https://site.test/en/', 307)),
-      /unexpected/,
-    );
+    connect.mock.restore();
   }
 });
 
@@ -608,10 +785,10 @@ test('OAuth parity checks the app, same-origin callback, state and cookie withou
       }),
       { clientId },
     );
-  assert.equal(await check(location), 'missing expected client id');
+  assert.equal(await check(location), 'SKIP missing expected client id');
   assert.equal(
     await check(location, cookie, ' '),
-    'missing expected client id',
+    'SKIP missing expected client id',
   );
   assert.equal(await check(location, cookie, 'private-id'), 'PASS');
   assert.equal(await check(location, cookie, 'different'), 'invalid client id');
@@ -648,7 +825,118 @@ test('callback parity requires the error handshake and expired state cookie', as
         },
       }),
     );
-  assert.equal(await check(0), 'PASS');
+  assert.equal(await check(0), 'unexpected callback error');
   assert.equal(await check(600), 'invalid clearing cookie');
   assert.equal(await check(0, 'error'), 'missing error handshake');
+});
+
+test('the real callback distinguishes missing secrets from missing state', async (t) => {
+  mockEnv(t, {
+    GITHUB_CLIENT_ID: 'test-id',
+    OAUTH_STATE_SECRET: 'test-state-secret',
+  });
+  const check = () =>
+    probe('https://site.test', parityRow(20), {
+      request: async (url) =>
+        (await route(new Request(url), { ...handlers, callback })).response,
+    });
+  assert.equal(await check(), 'SKIP OAuth app not configured');
+  process.env.GITHUB_CLIENT_SECRET = 'test-secret';
+  assert.equal(await check(), 'PASS');
+});
+
+test('parity saves sanitized variants, replays only against the candidate and rejects invalid files', async (t) => {
+  const dir = await mkdtemp('parity-');
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const file = dir + '/baseline.json';
+  const baseline = 'https://baseline.test';
+  const candidate = 'https://candidate.test';
+  const env = {
+    GITHUB_CLIENT_ID: 'private-id',
+    GITHUB_CLIENT_SECRET: 'private-secret',
+    OAUTH_STATE_SECRET: 'private-signing-key',
+    PARITY_BASELINE_CLIENT_ID: 'private-id',
+    PARITY_CANDIDATE_CLIENT_ID: 'private-id',
+  };
+  mockEnv(t, env);
+  const output = [];
+  const hosts = new Set();
+  let regression = false;
+  const request = async (url, { headers }) => {
+    hosts.add(url.origin);
+    const path = url.pathname + url.search;
+    if (path === '/en/nope/') return new Response(null, { status: 404 });
+    const [id, , , status, location] = rows.find(
+      ([, p, h]) => p === path && h === headers,
+    );
+    if (id === 19) return auth(new Request(url));
+    if (id === 20) return callback(new Request(url));
+    if (regression && id === 10) return new Response('soft 404');
+    if (url.origin === baseline) {
+      if (path === '/admin') return new Response('admin');
+      if (
+        id === 16 ||
+        (id === 17 && headers['accept-language'] === 'zh-TW,en;q=0.8')
+      )
+        return Response.redirect(baseline + '/en/', 301);
+      if ((id === 14 || id === 15) && url.search)
+        return Response.redirect(baseline + '/en' + path, 307);
+    }
+    return new Response('<html lang="zh-Hant">private-body', {
+      status,
+      headers: location ? { location } : {},
+    });
+  };
+  const run = (...args) => main(args, request, (line) => output.push(line));
+  const replay = () => run('--baseline=' + file, candidate);
+  assert.equal(await run(baseline, candidate, '--save-baseline=' + file), 0);
+  assert.equal(output.at(-1), '29 passed, 0 skipped, 0 failed');
+  const raw = await readFile(file, 'utf8');
+  assert.doesNotMatch(
+    raw + output.join(''),
+    /private-|NEXT_LOCALE|osv_oauth|client_id|state=|signature|<html/,
+  );
+  const entries = JSON.parse(raw);
+  assert.equal(new Set(entries.map((e) => e.variant)).size, rows.length);
+  assert.deepEqual(
+    entries.filter((e) => e.variant.startsWith('17 ')).map((e) => e.status),
+    [200, 301],
+  );
+  const save = (data) => writeFile(file, JSON.stringify(data));
+  await save(entries.reverse());
+  hosts.clear();
+  assert.equal(await replay(), 0);
+  assert.deepEqual([...hosts], [candidate]);
+
+  delete env.PARITY_CANDIDATE_CLIENT_ID;
+  delete env.PARITY_BASELINE_CLIENT_ID;
+  delete env.GITHUB_CLIENT_SECRET;
+  assert.equal(await replay(), 0);
+  assert.equal(output.at(-1), '27 passed, 2 skipped, 0 failed');
+  regression = true;
+  assert.equal(await replay(), 1);
+  assert.equal(output.at(-1), '26 passed, 2 skipped, 1 failed');
+  regression = false;
+  assert.equal(await run(baseline, candidate, '--save-baseline=' + file), 0);
+  Object.assign(env, {
+    GITHUB_CLIENT_SECRET: 'private-secret',
+    PARITY_CANDIDATE_CLIENT_ID: 'private-id',
+  });
+  assert.equal(await replay(), 0);
+  assert.equal(output.at(-1), '27 passed, 2 skipped, 0 failed');
+
+  hosts.clear();
+  await writeFile(file, '{');
+  assert.equal(await replay(), 2);
+  for (const invalid of [
+    entries.slice(1),
+    [entries[1], ...entries.slice(1)],
+    [{ ...entries[0], status: 301 }, ...entries.slice(1)],
+    [{ ...entries[0], location: '/wrong' }, ...entries.slice(1)],
+    [{ ...entries[0], extra: 'private' }, ...entries.slice(1)],
+  ]) {
+    await save(invalid);
+    assert.equal(await replay(), 2);
+  }
+  assert.equal(hosts.size, 0);
 });
