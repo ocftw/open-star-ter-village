@@ -111,6 +111,26 @@ test('cf-build validates the deploy target', () => {
   );
 });
 
+test('CMS repository aliases identify production regardless of case', () => {
+  for (const repo of [
+    'OCFTW/open-star-ter-village',
+    ' ocftw/Open-Star-Ter-Village.GIT/ ',
+  ]) {
+    const cms = { NEXT_PUBLIC_CMS_REPO: repo, NEXT_PUBLIC_CMS_BRANCH: 'main' };
+    assert.match(
+      validateTarget({ ...cms, CF_TARGET: 'staging' }),
+      /production CMS repo/,
+    );
+    assert.equal(
+      validateTarget({ ...cms, CF_TARGET: 'production' }),
+      undefined,
+    );
+  }
+  assert.ok(
+    validateTarget({ CF_TARGET: 'production', NEXT_PUBLIC_CMS_BRANCH: 'Main' }),
+  );
+});
+
 test('route manifest keys are normalized and the parity matrix is complete', () => {
   assert.deepEqual(
     routesFromManifest({

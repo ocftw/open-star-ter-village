@@ -7,22 +7,29 @@ import { defaultLocale } from '../src/lib/i18n.ts';
 const PRODUCTION_REPO = 'ocftw/open-star-ter-village';
 const PRODUCTION_BRANCH = 'main';
 
+const normalizeRepo = (repo) =>
+  repo
+    ?.trim()
+    .toLowerCase()
+    .replace(/\/+$/, '')
+    .replace(/\.git$/, '');
+
 export const validateTarget = (env) => {
   const target = env.CF_TARGET;
   if (target !== 'staging' && target !== 'production') {
     return 'CF_TARGET must be "staging" or "production"';
   }
-  const repo = env.NEXT_PUBLIC_CMS_REPO;
+  const repo = normalizeRepo(env.NEXT_PUBLIC_CMS_REPO);
   const branch = env.NEXT_PUBLIC_CMS_BRANCH;
   if (target === 'staging') {
-    if (!repo || !branch) {
+    if (!repo || !branch?.trim()) {
       return 'staging needs NEXT_PUBLIC_CMS_REPO and NEXT_PUBLIC_CMS_BRANCH';
     }
     if (repo === PRODUCTION_REPO) {
       return 'staging must not target the production CMS repo';
     }
   } else if (
-    (repo && repo !== PRODUCTION_REPO) ||
+    (env.NEXT_PUBLIC_CMS_REPO && repo !== PRODUCTION_REPO) ||
     (branch && branch !== PRODUCTION_BRANCH)
   ) {
     return 'production must use the default CMS repo and branch';
@@ -54,6 +61,11 @@ const main = async () => {
   }
   const args = ['exec', 'opennextjs-cloudflare', 'build'];
   if (process.env.CF_TARGET === 'production') args.push('--env', 'production');
+  if (process.env.NEXT_PUBLIC_CMS_REPO) {
+    process.env.NEXT_PUBLIC_CMS_REPO = normalizeRepo(
+      process.env.NEXT_PUBLIC_CMS_REPO,
+    );
+  }
   const build = spawnSync('pnpm', args, { stdio: 'inherit' });
   if (build.status !== 0) process.exit(build.status ?? 1);
 
