@@ -2741,3 +2741,23 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 .round-progress--compact .round-progress__label { font-size: 13px; }
 .round-progress--compact .round-progress__current { font-size: 18px; }
 .round-progress--compact .round-progress__total { font-size: 13px; }
+
+/* Game-room header member entry (#547) */
+.game-header-member { flex-shrink: 0; }
+.game-header-member .lobby-member-menu { white-space: nowrap; }
+.game-header-nickname {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+@media (max-width: 600px) {
+  .game-header-member summary,
+  .game-header-signin {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+    max-width: 96px;
+  }
+  .game-header-member summary { display: block; line-height: 44px; }
+}

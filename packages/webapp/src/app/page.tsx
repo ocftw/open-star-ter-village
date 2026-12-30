@@ -2,6 +2,8 @@ import Link from 'next/link';
 import { CharacterAvatar } from '@/components/design';
 import type { JobRole } from '@/components/design';
 import LobbyNav from '@/components/lobby/LobbyNav';
+import { leaveMemberSessionTo } from '@/server/members/auth';
+import { resolveHeaderMember } from '@/server/members/headerMember';
 
 const STATS = [
   { value: '2–4', zh: '玩家', en: 'PLAYERS' },
@@ -18,10 +20,14 @@ const HERO_CHARACTERS: Array<{ role: JobRole; zh: string; rotate: number; x: str
   { role: 'writer', zh: '文字編輯', rotate: 8, x: '34%', y: '26%' },
 ];
 
-export default function Home() {
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export default async function Home() {
+  const member = await resolveHeaderMember('/');
   return (
     <main style={{ minHeight: '100vh' }}>
-      <LobbyNav />
+      <LobbyNav member={{ ...member, signOut: leaveMemberSessionTo.bind(null, '/') }} />
       <div className="page-pad grid-hero">
         <div>
           <div

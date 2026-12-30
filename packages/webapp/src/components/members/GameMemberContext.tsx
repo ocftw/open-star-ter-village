@@ -1,5 +1,6 @@
 'use client';
 
+import type { MemberNotice } from '@/components/lobby/LobbyNav';
 import { createContext, useContext, type ReactNode } from 'react';
 
 interface GameMember {
@@ -11,6 +12,12 @@ interface GameMember {
    * a guest without the member link their sign-in was meant to give.
    */
   sessionUnavailable?: boolean;
+  /** Header entry: which notice to show when member features are not available. */
+  notice?: MemberNotice;
+  /** Sign-in (or onboarding) link that returns to this game room. */
+  signInHref?: string;
+  /** Signs out and returns to this game room. */
+  signOut?: () => Promise<void>;
 }
 
 export const SESSION_UNAVAILABLE_COPY =

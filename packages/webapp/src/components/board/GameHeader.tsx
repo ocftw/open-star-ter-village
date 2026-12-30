@@ -2,11 +2,12 @@ import React from 'react';
 import Link from 'next/link';
 import { AppHeader, Button } from '@/components/design';
 import { GameContext } from '@/components/GameContextHelpers';
+import HeaderMember from '@/components/members/HeaderMember';
 import ExitDialog from './ExitDialog';
 import RoundProgress from './RoundProgress';
 
 /**
- * Shared app shell. The compact (mobile) bar is the brand plus a round-progress chip:
+ * Shared app shell. The compact (mobile) bar is the brand, a round-progress chip and the member entry:
  * rules/leave have no mobile in-room entry yet (known design gap, #522). On desktop the
  * round lives above the influence ranking (#553); the event stays on 事件 EVENT.
  */
@@ -20,7 +21,17 @@ export default function GameHeader({
   /** Desktop only: opens the in-room rules dialog. Falls back to /rules. */
   onOpenRules?: () => void;
 }) {
-  if (compact) return <AppHeader sticky compact right={<RoundProgress gameContext={gameContext} compact />} />;
+  if (compact) {
+    return (
+      <AppHeader sticky compact right={
+        <>
+          <RoundProgress gameContext={gameContext} compact />
+          <span className="game-header-spacer" />
+          <HeaderMember compact />
+        </>
+      } />
+    );
+  }
   return <DesktopGameHeader gameContext={gameContext} onOpenRules={onOpenRules} />;
 }
 
@@ -57,6 +68,7 @@ function DesktopGameHeader({ gameContext, onOpenRules }: { gameContext: GameCont
           >
             離開 <span className="tag-en">LEAVE</span>
           </Button>
+          <HeaderMember />
           {/* Mounted lazily: ExitDialog uses the app router, which only exists
               once the user can actually open it. */}
           {exitOpen && <ExitDialog open onClose={() => setExitOpen(false)} matchID={matchID} />}

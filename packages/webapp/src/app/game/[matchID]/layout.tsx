@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { redirect } from 'next/navigation';
 import { GameMemberProvider } from '@/components/members/GameMemberContext';
 import { memberCallback, memberEntry } from '@/lib/memberCallback';
-import { currentMember } from '@/server/members/auth';
+import { currentMember, leaveMemberSessionTo } from '@/server/members/auth';
 import { memberSignInOptions } from '@/server/members/providers';
 
 export default async function GameLayout({ children, params }: {
@@ -17,16 +17,20 @@ export default async function GameLayout({ children, params }: {
     sessionUnavailable = true;
     return undefined;
   });
+  const destination = memberCallback(`/game/${params.matchID}`);
   if (member && !member.nickname) {
-    redirect(memberEntry('/onboarding', memberCallback(`/game/${params.matchID}`)));
+    redirect(memberEntry('/onboarding', destination));
   }
-  const { providers, showTestLogin } = memberSignInOptions();
+  const { authEnabled, providers, showTestLogin } = memberSignInOptions();
   const nickname = member?.nickname ?? undefined;
   return (
     <GameMemberProvider value={{
       available: !sessionUnavailable && (Boolean(nickname) || providers.length > 0 || showTestLogin),
       nickname,
       sessionUnavailable,
+      notice: authEnabled && !sessionUnavailable ? 'coming-soon' : 'unavailable',
+      signInHref: memberEntry('/sign-in', destination),
+      signOut: leaveMemberSessionTo.bind(null, destination),
     }}>
       {children}
     </GameMemberProvider>

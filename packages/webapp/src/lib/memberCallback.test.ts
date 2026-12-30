@@ -12,6 +12,15 @@ test.each([
   expect(memberCallback(callback)).toBe(destination);
 });
 
+test.each(['/', '/rules'])('keeps the exact path %s', (path) => {
+  expect(memberCallback(path)).toBe(path);
+});
+
+test.each(['/rules?x', '/rules#x', '/?x=1', '//evil', '/%2F%2Fevil', '/account', '/rules/extra', '/unknown'])(
+  'maps %s to the lobby', (callback) => {
+    expect(memberCallback(callback)).toBe('/lobby');
+  });
+
 test('keeps the pending join when building a retry link', () => {
   const destination = '/lobby?intent=join&room=room_1';
   const url = new URL(memberEntry('/sign-in', destination, 'retry'), 'https://example.test');

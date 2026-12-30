@@ -6,6 +6,8 @@ export function memberCallback(value: unknown): string {
 
   const url = new URL(value, 'https://member.invalid');
   if (url.hash) return '/lobby';
+  // Home and Rules are kept only as exact paths: no query, no hash.
+  if ((url.pathname === '/' || url.pathname === '/rules') && !url.search && !value.includes('?')) return url.pathname;
   if (/^\/game\/[a-zA-Z0-9_-]{1,64}$/.test(url.pathname)) return url.pathname;
   if (url.pathname !== '/lobby') return '/lobby';
 
