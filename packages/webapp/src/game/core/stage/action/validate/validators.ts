@@ -205,7 +205,10 @@ const validateContributions = (
     return invalid('CONTRIBUTION_EMPTY');
   }
 
-  for (const { projectSlotId, jobName } of contributions) {
+  for (const { projectSlotId, jobName, value } of contributions) {
+    if (!Number.isInteger(value) || value <= 0) {
+      return invalid('CONTRIBUTION_VALUE_INVALID');
+    }
     const projectSlot = ProjectBoardSelector.getBySlotId(G.table.projectBoard, projectSlotId);
     if (!projectSlot || !projectSlot.card) {
       return invalid('PROJECT_SLOT_NOT_FOUND');
@@ -217,6 +220,9 @@ const validateContributions = (
     if (actionName === 'contributeJoinedProjects' && projectOwner.owner === playerID) {
       return invalid('PROJECT_NOT_JOINED');
     }
+    if (projectSlot.card.requirements[jobName] === undefined) {
+      return invalid('PROJECT_JOB_NOT_REQUIRED', { jobName });
+    }
     if (!ProjectSlotSelector.hasWorker(projectSlot, jobName, playerID)) {
       return invalid('NO_WORKER_ON_JOB', { jobName });
     }
@@ -226,6 +232,29 @@ const validateContributions = (
   const limit = RuleSelector.getMaxContributionValue(G.rules, actionName);
   if (totalContributions > limit) {
     return invalid('CONTRIBUTION_EXCEEDS_LIMIT', { limit });
+  }
+
+  // Sum duplicate entries per position, then cap against the remaining requirement.
+  const allocated = new Map<string, { projectSlotId: ContributionAction['projectSlotId']; jobName: string; total: number }>();
+  for (const { projectSlotId, jobName, value } of contributions) {
+    const key = JSON.stringify([projectSlotId, jobName]);
+    const entry = allocated.get(key) ?? { projectSlotId, jobName, total: 0 };
+    entry.total += value;
+    allocated.set(key, entry);
+  }
+  for (const { projectSlotId, jobName, total } of Array.from(allocated.values())) {
+    const projectSlot = ProjectBoardSelector.getBySlotId(G.table.projectBoard, projectSlotId);
+    if (!projectSlot || !projectSlot.card) {
+      return invalid('PROJECT_SLOT_NOT_FOUND');
+    }
+    const need = projectSlot.card.requirements[jobName];
+    const committed = ProjectSlotSelector.getJobContribution(projectSlot, jobName);
+    if (committed >= need) {
+      return invalid('JOB_REQUIREMENT_FULFILLED', { jobName });
+    }
+    if (committed + total > need) {
+      return invalid('CONTRIBUTION_EXCEEDS_REQUIREMENT', { jobName, remaining: need - committed });
+    }
   }
 
   return VALID;

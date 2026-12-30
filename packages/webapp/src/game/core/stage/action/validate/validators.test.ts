@@ -272,6 +272,56 @@ describe('validateContributeOwnedProjects / validateContributeJoinedProjects', (
   });
 });
 
+describe.each([
+  ['owned', validateContributeOwnedProjects, '0'],
+  ['joined', validateContributeJoinedProjects, '1'],
+] as const)('contribution requirement cap (%s)', (_name, validate, owner) => {
+  const setup = (committed: number) => {
+    const G = makeG();
+    const slot = withActiveProject(G, owner === '0' ? '0' : '1');
+    // withActiveProject recruits player '0' on 工程師 (need 4); use 視覺設計 (need 2) for the cap cases.
+    ProjectSlotMutator.assignWorker(slot, '視覺設計', '0', committed);
+    return { G, slot };
+  };
+  const entry = (slotId: string, value: number, jobName = '視覺設計') => ({ projectSlotId: slotId, jobName, value });
+
+  it('CONTRIBUTION_EXCEEDS_REQUIREMENT with remaining', () => {
+    const { G, slot } = setup(1);
+    const r = validate(G, '0', [entry(slot.id, 2)]);
+    expectReason(r, 'CONTRIBUTION_EXCEEDS_REQUIREMENT');
+    if (!r.valid) expect(r.details).toEqual({ jobName: '視覺設計', remaining: 1 });
+  });
+
+  it('sums duplicate entries; exact fill is valid', () => {
+    const { G, slot } = setup(1);
+    expectReason(validate(G, '0', [entry(slot.id, 1), entry(slot.id, 1)]), 'CONTRIBUTION_EXCEEDS_REQUIREMENT');
+    expect(validate(G, '0', [entry(slot.id, 1)]).valid).toBe(true);
+  });
+
+  it('JOB_REQUIREMENT_FULFILLED for a full position', () => {
+    const { G, slot } = setup(2);
+    expectReason(validate(G, '0', [entry(slot.id, 1)]), 'JOB_REQUIREMENT_FULFILLED');
+  });
+
+  it.each([0, -1, 1.5])('CONTRIBUTION_VALUE_INVALID for %s', (v) => {
+    const { G, slot } = setup(1);
+    expectReason(validate(G, '0', [entry(slot.id, v)]), 'CONTRIBUTION_VALUE_INVALID');
+  });
+
+  it('PROJECT_JOB_NOT_REQUIRED for an unknown job', () => {
+    const { G, slot } = setup(1);
+    expectReason(validate(G, '0', [entry(slot.id, 1, '法務合規')]), 'PROJECT_JOB_NOT_REQUIRED');
+  });
+
+  it('rejects the whole move when one entry is over-allocated', () => {
+    const { G, slot } = setup(1);
+    expectReason(
+      validate(G, '0', [entry(slot.id, 1, '工程師'), entry(slot.id, 2)]),
+      'CONTRIBUTION_EXCEEDS_REQUIREMENT',
+    );
+  });
+});
+
 describe('validateRemoveAndRefillJobs', () => {
   it('NO_JOB_CARDS_SELECTED for an empty selection', () => {
     expectReason(validateRemoveAndRefillJobs(makeG(), '0', []), 'NO_JOB_CARDS_SELECTED');
@@ -376,7 +426,7 @@ describe('bilingual messages', () => {
       'PROJECT_CARD_NOT_IN_HAND', 'JOB_CARD_NOT_ON_TABLE', 'PROJECT_BOARD_FULL', 'PROJECT_JOB_NOT_REQUIRED',
       'PROJECT_SLOT_NOT_FOUND', 'WORKER_ALREADY_ASSIGNED', 'JOB_REQUIREMENT_FULFILLED', 'PROJECT_NOT_OWNED',
       'PROJECT_NOT_JOINED', 'NO_WORKER_ON_JOB', 'CONTRIBUTION_EMPTY', 'CONTRIBUTION_EXCEEDS_LIMIT',
-      'NO_JOB_CARDS_SELECTED', 'JOB_CARDS_NOT_ON_TABLE', 'NO_PENDING_DISCARDS', 'DISCARD_COUNT_INVALID',
+      'CONTRIBUTION_EXCEEDS_REQUIREMENT', 'CONTRIBUTION_VALUE_INVALID', 'NO_JOB_CARDS_SELECTED', 'JOB_CARDS_NOT_ON_TABLE', 'NO_PENDING_DISCARDS', 'DISCARD_COUNT_INVALID',
       'OVERTIME_UNAVAILABLE', 'OVERTIME_INELIGIBLE_ACTION', 'OVERTIME_TARGET_NOT_USED',
       'PROFESSION_TARGET_REQUIRED', 'PROFESSION_TARGET_UNAVAILABLE',
     ] as const;
