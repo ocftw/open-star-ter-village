@@ -50,6 +50,8 @@ import { getActionAreaView } from './board/actionAreaView';
 import ProjectArea from './board/ProjectArea';
 import MobileActionDock from './board/MobileActionDock';
 import { ScorePanel } from './board/SidePanels';
+import { useScoreGain } from './useScoreGain';
+import { ScoreGainAnnouncer, ScoreGainToast } from './board/ScoreGainPopup';
 import TurnStrip from './board/TurnStrip';
 import type { CompletedProject } from './board/completedProjects';
 import { createCompletedProjectsClient } from './board/completedProjectsClient';
@@ -130,6 +132,12 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
     if (hasEnded) dispatch(resetAction());
   }, [hasEnded, dispatch]);
   const isMobile = useIsMobile();
+  // Only the seated viewer's own accepted gains; observers have no score to watch.
+  const viewerScore = playerID === null ? undefined : G.table.scoreBoard[playerID];
+  const scoreGain = useScoreGain({
+    resetKey: `${gameContext.matchID}:${playerID ?? 'observer'}:${gameContext.isConnected === false ? 'offline' : 'online'}`,
+    score: gameContext.isConnected === false ? undefined : viewerScore,
+  });
   const startActive = actionAreaView === 'context' && currentAction === UserActionMoves.CreateProject;
   const start = useStartProject(gameContext, startActive);
   const startMountRef = React.useRef<HTMLDivElement>(null);
@@ -294,6 +302,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
       <div className="m-top">
         <GameHeader gameContext={gameContext} compact />
         <TurnStrip gameContext={gameContext} projectsRef={projectsRef} horizontal />
+        <ScoreGainToast gain={scoreGain} />
       </div>
       <main className="m-scroll" data-testid="mobile-scroll">
         {!canAct && actionArea}
@@ -348,7 +357,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
       >
         {/* LEFT — ranking and history */}
         <div className="board-col board-col--left">
-          <ScorePanel gameContext={gameContext} />
+          <ScorePanel gameContext={gameContext} gain={scoreGain} />
           <GameHistory entries={history} matchData={matchData} />
         </div>
 
@@ -384,6 +393,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   );
   return (
     <RefillFlowProvider gameContext={gameContext}>
+      <ScoreGainAnnouncer gain={scoreGain} />
       <StartProjectContext.Provider value={start}>{layout}</StartProjectContext.Provider>
     </RefillFlowProvider>
   );
