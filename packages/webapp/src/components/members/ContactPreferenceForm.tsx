@@ -31,7 +31,7 @@ export default function ContactPreferenceForm({
   return (
     <form action={submit} className="member-card-actions">
       <input type="hidden" name="contactOptIn" value={optedIn ? 'off' : 'on'} />
-      <p>OCF 最新消息與教學素材 · OCF news and teaching materials<br />
+      <p>寄送 OCF 最新消息與教學素材給我 · Send me OCF news and teaching materials<br />
         <strong>{optedIn ? '已訂閱 · Opted in' : '未訂閱 · Opted out'}</strong>
       </p>
       {result === 'save' && (

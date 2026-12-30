@@ -15,6 +15,8 @@ beforeEach(() => { mockState = null; mockPending = false; });
 test('opted in posts off and offers opt out without privacy text', () => {
   const markup = renderToStaticMarkup(<ContactPreferenceForm action={action} optedIn />);
   expect(markup).toContain('name="contactOptIn" value="off"');
+  // Same consent sentence as onboarding, since both record the same CONSENT_VERSION.
+  expect(markup).toContain('寄送 OCF 最新消息與教學素材給我 · Send me OCF news and teaching materials');
   expect(markup).toContain('<strong>已訂閱 · Opted in</strong>');
   expect(markup).toContain('取消訂閱 · Opt out');
   expect(markup).not.toContain('隱私權聲明');
