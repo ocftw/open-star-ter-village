@@ -66,6 +66,26 @@ export const installDeterministicRendering = async (page: Page) => {
 };
 
 export const waitForStablePage = async (page: Page) => {
+  try {
+    await page.waitForLoadState('load', { timeout: 15_000 });
+  } catch (error) {
+    const pending = await page.evaluate(() =>
+      [...document.images]
+        .filter(
+          (image) =>
+            !image.complete &&
+            image.checkVisibility({ visibilityProperty: true }),
+        )
+        .map((image) => image.currentSrc || image.src),
+    );
+    throw new Error(
+      `Page load failed. Pending images: ${pending.join(', ')}. ${error}`,
+    );
+  }
+  // Next's Pages Router mounts this portal in a client-side effect after hydration.
+  await page
+    .locator('next-route-announcer')
+    .waitFor({ state: 'attached', timeout: 15_000 });
   await page.addStyleTag({
     content: `
       *, *::before, *::after {
@@ -79,22 +99,95 @@ export const waitForStablePage = async (page: Page) => {
   await page.evaluate(async () => {
     await document.fonts.ready;
 
-    const pageHeight = document.documentElement.scrollHeight;
-    const scrollSteps = 50;
-    for (let index = 0; index <= scrollSteps; index += 1) {
-      window.scrollTo(0, (pageHeight * index) / scrollSteps);
-      await new Promise((resolve) =>
-        requestAnimationFrame(() => setTimeout(resolve, 20)),
-      );
-    }
-    window.scrollTo(0, 0);
+    const nextFrame = () => new Promise(requestAnimationFrame);
+    try {
+      const height = document.documentElement.scrollHeight;
+      for (let top = 0; top < height; top += window.innerHeight) {
+        window.scrollTo({ top, behavior: 'instant' });
+        await nextFrame();
+      }
 
-    await Promise.race([
-      Promise.all(
-        [...document.images].map((image) => image.decode().catch(() => {})),
-      ),
-      new Promise((resolve) => setTimeout(resolve, 10_000)),
-    ]);
+      const backgrounds = new Map<string, HTMLImageElement>();
+      const decoded = new Map<HTMLImageElement, string>();
+      const decodeErrors = new Map<HTMLImageElement, unknown>();
+      const deadline = performance.now() + 10_000;
+
+      // Re-scan after each batch so new nodes and changed sources are checked too.
+      while (true) {
+        await nextFrame();
+        const images = new Set<HTMLImageElement>();
+        for (const element of document.querySelectorAll('*')) {
+          if (!element.checkVisibility({ visibilityProperty: true })) continue;
+
+          if (element instanceof HTMLImageElement) {
+            if (!element.complete && element.loading === 'lazy') {
+              element.loading = 'eager';
+            }
+            images.add(element);
+          }
+
+          const { backgroundImage } = getComputedStyle(element);
+          for (const [, url] of backgroundImage.matchAll(/url\("([^"]+)"\)/g)) {
+            let image = backgrounds.get(url);
+            if (!image) {
+              image = new Image();
+              image.src = url;
+              backgrounds.set(url, image);
+            }
+            images.add(image);
+          }
+        }
+
+        const pending = [...images].filter(
+          (image) =>
+            !image.complete ||
+            decoded.get(image) !== (image.currentSrc || image.src),
+        );
+        if (!pending.length) break;
+
+        await Promise.all(
+          pending.map(async (image) => {
+            const src =
+              image.currentSrc || image.src || image.alt || 'missing src';
+            if (image.complete && !image.naturalWidth)
+              throw new Error(`Failed to load image ${src}`);
+
+            const timeoutError = () => {
+              const action = image.complete ? 'decoding' : 'loading';
+              const cause = decodeErrors.get(image);
+              return new Error(
+                `Timed out ${action} image ${src} after 10 seconds${cause ? `: ${cause}` : ''}`,
+              );
+            };
+            const remaining = deadline - performance.now();
+            if (remaining <= 0) throw timeoutError();
+            if (!image.complete) return;
+
+            let timer: number | undefined;
+            try {
+              await Promise.race([
+                // Chromium can reject a loaded JPEG for several frames. Only
+                // mark it decoded on success so the next scan tries again.
+                image.decode().then(
+                  () => decoded.set(image, src),
+                  (error) => decodeErrors.set(image, error),
+                ),
+                new Promise<never>((_, reject) => {
+                  timer = window.setTimeout(
+                    () => reject(timeoutError()),
+                    remaining,
+                  );
+                }),
+              ]);
+            } finally {
+              window.clearTimeout(timer);
+            }
+          }),
+        );
+      }
+    } finally {
+      window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    }
   });
 
   await expect(page.locator('body')).toBeVisible();
