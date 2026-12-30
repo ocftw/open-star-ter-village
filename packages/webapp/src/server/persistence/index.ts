@@ -2,6 +2,7 @@ import type { SocketIO } from 'boardgame.io/server';
 import { readPersistenceConfig, type PersistenceConfig } from './config';
 import { readHostTokenSecret } from './hostToken';
 import { MemberPostgresStore, type MemberStoreOptions } from './memberStore';
+import { SafeSocketIO } from '../safeSocketIO';
 import { PersistentSocketIO } from './persistentMaster';
 
 export type PersistenceStatus = 'on' | 'off' | 'degraded';
@@ -12,8 +13,8 @@ export interface Persistence {
   hostTokenSecret?: Uint8Array;
   /** Undefined when persistence is off: boardgame.io's default InMemory store is used. */
   store?: MemberPostgresStore;
-  /** Undefined when persistence is off: the stock SocketIO transport is used. */
-  transport?: SocketIO;
+  /** The transport: always one that filters `sync.initialState` (SafeSocketIO when persistence is off). */
+  transport: SocketIO;
   status(): PersistenceStatus;
   endGameUnsaved(matchID: string): boolean;
   /** Finish in-flight and pending latest-state writes, then close. True when nothing is left unsaved. */
@@ -36,6 +37,7 @@ export function createPersistence(
     return {
       config,
       hostTokenSecret,
+      transport: new SafeSocketIO(),
       status: () => 'off',
       endGameUnsaved: () => false,
       close: async () => true,
