@@ -15,7 +15,7 @@ export default function HeaderMember({ compact = false }: { compact?: boolean })
   if (!available) {
     const copy = MEMBER_NOTICE_COPY[notice];
     return (
-      <small className="lobby-member-notice" title={copy.full}>
+      <small className="lobby-member-notice" title={copy.full} data-testid="header-member">
         <span style={compact ? { whiteSpace: "nowrap" } : undefined}>{compact ? copy.compact : copy.full}</span>
       </small>
     );

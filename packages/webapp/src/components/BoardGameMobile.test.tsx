@@ -50,6 +50,8 @@ it('composes the mobile page in order with a dock and no desktop-only or removed
   const board = document.querySelector('[data-game-board]')!;
   expect(Array.from(board.children).map((el) => el.className)).toEqual(expect.arrayContaining(['m-top', 'm-scroll', 'm-dock']));
   expect(screen.getByTestId('app-header').textContent).toContain('開源星手村');
+  // The compact header also carries the member entry (notice when member features are unavailable).
+  expect(within(screen.getByTestId('app-header')).getByTestId('header-member')).toBeTruthy();
   // Removed / absent on the default mobile page.
   for (const id of ['header-menu', 'header-leave', 'header-round', 'completed-projects-button', 'mobile-sheet']) {
     expect(screen.queryByTestId(id)).toBeNull();
