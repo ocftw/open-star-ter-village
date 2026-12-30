@@ -1,4 +1,4 @@
-import { expect, type Page } from '@playwright/test';
+import { expect, type Page, type Request } from '@playwright/test';
 
 export const publicRoutes = [
   {
@@ -59,13 +59,57 @@ export const publicRoutes = [
   },
 ];
 
+const imageRequests = new WeakMap<
+  Page,
+  { pending: Set<Request>; failures: Map<string, string> }
+>();
+
+const imageSource = (request: Request): string => {
+  const original = request.redirectedFrom();
+  return original ? imageSource(original) : request.url();
+};
+
 export const installDeterministicRendering = async (page: Page) => {
+  const pending = new Set<Request>();
+  const failures = new Map<string, string>();
+  imageRequests.set(page, { pending, failures });
+
+  page.on('request', (request) => {
+    if (
+      request.resourceType() === 'image' &&
+      !request.url().startsWith('https://www.googletagmanager.com/')
+    ) {
+      pending.add(request);
+    }
+  });
+  page.on('response', (response) => {
+    if (!pending.has(response.request())) return;
+    const src = imageSource(response.request());
+    if (response.status() >= 400) {
+      failures.set(src, `HTTP ${response.status()}`);
+    } else if (response.ok() && failures.get(src) === 'net::ERR_ABORTED') {
+      // Chromium can cancel and restart a request. Preserve other failures
+      // even if the separate background decode probe succeeds.
+      failures.delete(src);
+    }
+  });
+  page.on('requestfinished', (request) => pending.delete(request));
+  page.on('requestfailed', (request) => {
+    if (!pending.delete(request)) return;
+    const src = imageSource(request);
+    const reason = request.failure()?.errorText ?? 'request failed';
+    if (reason !== 'net::ERR_ABORTED' || !failures.has(src)) {
+      failures.set(src, reason);
+    }
+  });
+
   await page.route('https://www.googletagmanager.com/**', (route) =>
     route.abort(),
   );
 };
 
 export const waitForStablePage = async (page: Page) => {
+  const requests = imageRequests.get(page);
   try {
     await page.waitForLoadState('load', { timeout: 15_000 });
   } catch (error) {
@@ -78,8 +122,10 @@ export const waitForStablePage = async (page: Page) => {
         )
         .map((image) => image.currentSrc || image.src),
     );
+    const urls = new Set(pending);
+    for (const request of requests?.pending ?? []) urls.add(request.url());
     throw new Error(
-      `Page load failed. Pending images: ${pending.join(', ')}. ${error}`,
+      `Page load failed. Pending images: ${[...urls].join(', ')}. ${error}`,
     );
   }
   // Next's Pages Router mounts this portal in a client-side effect after hydration.
@@ -96,7 +142,7 @@ export const waitForStablePage = async (page: Page) => {
       }
     `,
   });
-  await page.evaluate(async () => {
+  const { visibleSources, broken } = await page.evaluate(async () => {
     await document.fonts.ready;
 
     const nextFrame = () => new Promise(requestAnimationFrame);
@@ -143,14 +189,24 @@ export const waitForStablePage = async (page: Page) => {
             !image.complete ||
             decoded.get(image) !== (image.currentSrc || image.src),
         );
-        if (!pending.length) break;
+        const failed = pending.find(
+          (image) => image.complete && !image.naturalWidth,
+        );
+        if (failed || !pending.length) {
+          return {
+            visibleSources: [...images].map(
+              (image) => image.currentSrc || image.src,
+            ),
+            broken:
+              failed &&
+              (failed.currentSrc || failed.src || failed.alt || 'missing src'),
+          };
+        }
 
         await Promise.all(
           pending.map(async (image) => {
             const src =
               image.currentSrc || image.src || image.alt || 'missing src';
-            if (image.complete && !image.naturalWidth)
-              throw new Error(`Failed to load image ${src}`);
 
             const timeoutError = () => {
               const action = image.complete ? 'decoding' : 'loading';
@@ -189,6 +245,13 @@ export const waitForStablePage = async (page: Page) => {
       window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
     }
   });
+
+  for (const src of visibleSources) {
+    const failure = requests?.failures.get(src.split('#')[0]);
+    if (failure) throw new Error(`Failed to load image ${src}: ${failure}`);
+  }
+
+  if (broken) throw new Error(`Failed to load image ${broken}`);
 
   await expect(page.locator('body')).toBeVisible();
 };
