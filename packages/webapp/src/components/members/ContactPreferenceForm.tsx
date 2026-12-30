@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import { useFormState, useFormStatus } from 'react-dom';
 import { StickerButton } from '@/components/design';
 
@@ -22,6 +23,11 @@ export default function ContactPreferenceForm({
   privacyURL?: string;
 }) {
   const [result, submit] = useFormState(action, null);
+  // Drop `?saved=` so an earlier save's status cannot sit beside this error. Not on submit: a URL change
+  // while the action runs makes Next.js discard its redirect.
+  useEffect(() => {
+    if (result === 'save') window.history.replaceState(null, '', window.location.pathname);
+  }, [result]);
   return (
     <form action={submit} className="member-card-actions">
       <input type="hidden" name="contactOptIn" value={optedIn ? 'off' : 'on'} />
