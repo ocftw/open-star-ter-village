@@ -42,7 +42,7 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   const server = Server({
     games: options.games,
     ...(persistence.store ? { db: persistence.store } : {}),
-    ...(persistence.transport ? { transport: persistence.transport } : {}),
+    transport: persistence.transport,
     origins: [
       ...options.origins,
       // Allow localhost to connect, except when NODE_ENV is 'production'.

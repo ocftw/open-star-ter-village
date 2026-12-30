@@ -32,7 +32,7 @@ describe('createPersistence', () => {
   it('opens no connection when off', () => {
     const persistence = createPersistence({ MATCH_PERSISTENCE: 'off', DATABASE_URL: URL });
     expect(persistence.store).toBeUndefined();
-    expect(persistence.transport).toBeUndefined();
+    expect(persistence.transport).toBeDefined();
     expect(persistence.status()).toBe('off');
     expect(createPersistence({}).status()).toBe('off');
   });

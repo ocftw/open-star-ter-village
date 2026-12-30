@@ -1,9 +1,10 @@
 import type { Game } from 'boardgame.io';
-import { getFilterPlayerView } from 'boardgame.io/internal';
 import { Master } from 'boardgame.io/master';
-import { SocketIO } from 'boardgame.io/server';
+import type { SocketIO } from 'boardgame.io/server';
 import { MatchUnavailableError, MemberPostgresStore, type MoveWriteScope, runMoveWrites, StaleStateError } from './memberStore';
 import { reportPersistenceFailure } from './report';
+import { SafeSocketIO } from '../safeSocketIO';
+import { getSafeFilterPlayerView } from '../syncFilter';
 
 type MasterArgs = ConstructorParameters<typeof Master>;
 type MasterTransport = MasterArgs[2];
@@ -282,7 +283,7 @@ function ignoreUnavailable<T>(request: Promise<T>): Promise<T | { error: 'match 
  * to run {@link PersistentMaster}. Everything else (rooms, pub/sub, per-match
  * queue) is the stock transport. Mirrors boardgame.io 0.50.2's handlers.
  */
-export class PersistentSocketIO extends SocketIO {
+export class PersistentSocketIO extends SafeSocketIO {
   init(app: InitArgs[0], games: InitArgs[1], origins?: InitArgs[2]): void {
     super.init(app, games, origins);
     const io = (app as unknown as { _io: { of(name: string): Namespace } })._io;
@@ -298,7 +299,7 @@ export class PersistentSocketIO extends SocketIO {
     for (const game of games) {
       const nsp = io.of(game.name!);
       nsp.removeAllListeners('connection');
-      const filterPlayerView = getFilterPlayerView(game);
+      const filterPlayerView = getSafeFilterPlayerView(game);
       const transport = (matchID: string, socket: Socket): MasterTransport => ({
         send: ({ playerID, ...data }) => {
           const { type, args } = filterPlayerView(playerID, data);
