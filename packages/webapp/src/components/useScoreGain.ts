@@ -1,35 +1,41 @@
 import React from 'react';
 import {
   SCORE_GAIN_DURATION_MS,
-  getScoreGain,
   initialScoreGainState,
   scoreGainReducer,
+  type ScoreFeed,
   type ScoreGain,
 } from './board/scoreGain';
 
 type Options = {
   /** Changes whenever the match, viewer or connection changes; establishes a silent baseline. */
   resetKey: string;
-  /** Accepted total for the seated viewer; undefined for observers. */
-  score: number | undefined;
+  /** Accepted score updates from the game client's store. */
+  feed: ScoreFeed;
+  /** Seated viewer; null for observers, who see no gains. */
+  playerID: string | null;
   durationMs?: number;
 };
 
 /** Queues the seated viewer's accepted positive score gains, one visible at a time. */
-export function useScoreGain({ resetKey, score, durationMs = SCORE_GAIN_DURATION_MS }: Options): ScoreGain | null {
+export function useScoreGain({ resetKey, feed, playerID, durationMs = SCORE_GAIN_DURATION_MS }: Options): ScoreGain | null {
   const [state, dispatch] = React.useReducer(scoreGainReducer, initialScoreGainState);
-  const baseline = React.useRef<{ key: string; score: number | undefined } | null>(null);
+  const cursor = React.useRef<{ key: string; epoch: number; count: number } | null>(null);
 
   React.useEffect(() => {
-    const previous = baseline.current;
-    baseline.current = { key: resetKey, score };
-    if (!previous || previous.key !== resetKey) {
-      if (previous) dispatch({ type: 'reset' });
-      return;
+    const previous = cursor.current;
+    cursor.current = { key: resetKey, epoch: feed.epoch, count: feed.updates.length };
+    if (!previous) return;
+    const synced = previous.epoch !== feed.epoch;
+    const reset = synced || previous.key !== resetKey;
+    if (reset) dispatch({ type: 'reset' });
+    if (playerID === null || (reset && !synced)) return;
+    // A sync empties the feed, so everything in it afterwards is live.
+    for (const update of feed.updates.slice(synced ? 0 : previous.count)) {
+      const amount = update[playerID];
+      if (amount) dispatch({ type: 'gain', amount });
     }
-    const amount = getScoreGain(previous.score, score);
-    if (amount > 0) dispatch({ type: 'gain', amount });
-  }, [resetKey, score]);
+  }, [resetKey, feed, playerID]);
 
   const activeId = state.active?.id;
   React.useEffect(() => {

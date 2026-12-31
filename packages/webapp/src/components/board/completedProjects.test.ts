@@ -96,11 +96,12 @@ it('counts round/phase rollover (turn keeps counting) and terminal settlement', 
 });
 
 describe('accepted snapshots from the SocketIO client', () => {
-  type FixtureState = { table: { projectBoard: ProjectSlotState[] } };
+  type FixtureState = { table: { projectBoard: ProjectSlotState[]; scoreBoard: Record<string, number> } };
   const fixture: Game<FixtureState> = {
-    setup: () => ({ table: { projectBoard: ['A', 'B', 'C'].map((id) => slot(id, id)) } }),
+    setup: () => ({ table: { projectBoard: ['A', 'B', 'C'].map((id) => slot(id, id)), scoreBoard: { 0: 0, 1: 0 } } }),
     moves: {
       clearBoard: ({ G }) => { G.table.projectBoard = []; },
+      score: ({ G }) => { G.table.scoreBoard[0] += 2; },
       reject: () => INVALID_MOVE,
     },
   };
@@ -110,19 +111,19 @@ describe('accepted snapshots from the SocketIO client', () => {
   let client: ReturnType<typeof Client<FixtureState>>;
   let archive: ReturnType<typeof createCompletedProjectsClient>;
 
-  function publicState(revision: number, turn: number, cards: string[]) {
+  function publicState(revision: number, turn: number, cards: string[], score = 0) {
     return {
       ...initialState,
       _stateID: revision,
       ctx: { ...initialState.ctx, turn },
-      G: { table: { projectBoard: cards.map((id) => slot(id, id)) } },
+      G: { table: { projectBoard: cards.map((id) => slot(id, id)), scoreBoard: { 0: score, 1: 0 } } },
     };
   }
-  const sync = (revision: number, turn: number, cards: string[]) => {
-    received.emit('sync', 'm', { state: publicState(revision, turn, cards), initialState });
+  const sync = (revision: number, turn: number, cards: string[], score?: number) => {
+    received.emit('sync', 'm', { state: publicState(revision, turn, cards, score), initialState });
   };
-  const update = (revision: number, turn: number, cards: string[]) => {
-    received.emit('update', 'm', publicState(revision, turn, cards), []);
+  const update = (revision: number, turn: number, cards: string[], score?: number) => {
+    received.emit('update', 'm', publicState(revision, turn, cards, score), []);
   };
   const archived = () => archive.entriesFor('m').map((entry) => entry.card.id);
 
@@ -206,5 +207,49 @@ describe('accepted snapshots from the SocketIO client', () => {
     } finally {
       error.mockRestore();
     }
+  });
+
+  describe('score feed (#520)', () => {
+    const gains = () => archive.scoreFeedFor('m').updates;
+
+    it('keeps every accepted update, including two before one render', () => {
+      update(2, 2, ['B', 'C'], 1);
+      update(3, 2, ['B', 'C'], 3);
+      expect(gains()).toEqual([{ 0: 1 }, { 0: 2 }]);
+    });
+
+    it('takes points earned during a disconnect as a silent baseline', () => {
+      const { epoch } = archive.scoreFeedFor('m');
+      received.emit('disconnect');
+      received.emit('connect');
+      // Online again, but the client still holds the old score until the sync arrives.
+      expect(client.getState()?.isConnected).toBe(true);
+      expect(gains()).toEqual([]);
+      sync(4, 3, ['C'], 5);
+      expect(gains()).toEqual([]);
+      expect(archive.scoreFeedFor('m').epoch).not.toBe(epoch);
+      update(5, 3, ['C'], 6);
+      expect(gains()).toEqual([{ 0: 1 }]);
+    });
+
+    it('ignores decreases and uses the lower total as the next baseline', () => {
+      update(2, 2, ['B', 'C'], 5);
+      update(3, 2, ['B', 'C'], 3);
+      update(4, 2, ['B', 'C'], 4);
+      expect(gains()).toEqual([{ 0: 5 }, { 0: 1 }]);
+    });
+
+    it('counts an optimistic gain only when the server accepts it', () => {
+      client.moves.score();
+      expect(client.getState()?.G.table.scoreBoard[0]).toBe(2);
+      expect(gains()).toEqual([]);
+      update(2, 2, ['B', 'C'], 2);
+      expect(gains()).toEqual([{ 0: 2 }]);
+    });
+
+    it('is empty for another match', () => {
+      update(2, 2, ['B', 'C'], 1);
+      expect(archive.scoreFeedFor('n').updates).toEqual([]);
+    });
   });
 });

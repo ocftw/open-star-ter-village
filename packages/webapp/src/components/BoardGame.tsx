@@ -52,6 +52,7 @@ import MobileActionDock from './board/MobileActionDock';
 import { ScorePanel } from './board/SidePanels';
 import { useScoreGain } from './useScoreGain';
 import { ScoreGainAnnouncer, ScoreGainToast } from './board/ScoreGainPopup';
+import type { ScoreFeed } from './board/scoreGain';
 import TurnStrip from './board/TurnStrip';
 import type { CompletedProject } from './board/completedProjects';
 import { createCompletedProjectsClient } from './board/completedProjectsClient';
@@ -99,9 +100,10 @@ function useUpperTrackHeight(
   }, [shellRef, bottomRowRef, isMobile]);
 }
 
-const Board = ({ gameContext: boardProps, completedProjects }: {
+const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
   gameContext: GameContext;
   completedProjects: CompletedProject[];
+  scoreFeed: ScoreFeed;
 }) => {
   const { gameContext, movePending } = useMovePending(boardProps);
   const { G, playerID, ctx, matchData } = gameContext;
@@ -133,10 +135,10 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   }, [hasEnded, dispatch]);
   const isMobile = useIsMobile();
   // Only the seated viewer's own accepted gains; observers have no score to watch.
-  const viewerScore = playerID === null ? undefined : G.table.scoreBoard[playerID];
   const scoreGain = useScoreGain({
     resetKey: `${gameContext.matchID}:${playerID ?? 'observer'}:${gameContext.isConnected === false ? 'offline' : 'online'}`,
-    score: gameContext.isConnected === false ? undefined : viewerScore,
+    feed: scoreFeed,
+    playerID,
   });
   const startActive = actionAreaView === 'context' && currentAction === UserActionMoves.CreateProject;
   const start = useStartProject(gameContext, startActive);
@@ -745,7 +747,11 @@ const Boardgame: React.FC<Props> = ({ isLocal, gameConfig, numPlayers, ...props 
       game: gameConfig ?? game,
       // The board receives playerView output, while the factory is typed from the server game config.
       board: (props: BoardProps<GameState>) => (
-        <Board gameContext={props as GameContext} completedProjects={archive.entriesFor(props.matchID)} />
+        <Board
+          gameContext={props as GameContext}
+          completedProjects={archive.entriesFor(props.matchID)}
+          scoreFeed={archive.scoreFeedFor(props.matchID)}
+        />
       ),
       multiplayer: archive.multiplayer,
       enhancer: archive.enhancer,
