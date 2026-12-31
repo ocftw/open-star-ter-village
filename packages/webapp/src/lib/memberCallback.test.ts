@@ -16,7 +16,7 @@ test.each(['/', '/rules'])('keeps the exact path %s', (path) => {
   expect(memberCallback(path)).toBe(path);
 });
 
-test.each(['/rules?x', '/rules#x', '/?x=1', '//evil', '/%2F%2Fevil', '/account', '/rules/extra', '/unknown'])(
+test.each(['/rules?x', '/rules#x', '/?x=1', '//evil', '/%2F%2Fevil', '/account', '/rules/extra', '/unknown', '/unknown/../rules', '/account/..', '/rules#'])(
   'maps %s to the lobby', (callback) => {
     expect(memberCallback(callback)).toBe('/lobby');
   });
