@@ -1,0 +1,230 @@
+/**
+ * #520 score gain popup, through real accepted moves in the local three-seat dev game.
+ * START gives +2 and refill gives +1. A frame recorder follows the popup from the first paint.
+ */
+import { mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
+import { expect, test, type Page } from '@playwright/test';
+import { confirmButton, dismissRoundStartOverlay, endTurnButton, openActionPanel, selectDevPerspective, type DevPerspective } from './devTools';
+
+type Box = { left: number; top: number; right: number; bottom: number };
+type Frame = { t: number; text: string; placement: string; popup: Box; name: Box | null; rank: number; hits: string[] };
+
+const popup = (page: Page) => page.getByTestId('score-gain-popup');
+const status = (page: Page) => page.locator('.score-gain-announcer');
+
+async function capture(page: Page, name: string) {
+  const dir = process.env.SCORE_POPUP_EVIDENCE_DIR;
+  if (!dir) return;
+  await mkdir(dir, { recursive: true });
+  await page.screenshot({ path: join(dir, `${name}.png`) });
+}
+
+/** Records every painted frame of the popup, and every announcement. */
+async function record(page: Page) {
+  await page.evaluate(() => {
+    const w = window as unknown as { __frames: unknown[]; __said: string[] };
+    w.__frames = [];
+    w.__said = [];
+    const box = (e: Element) => { const { left, top, right, bottom } = e.getBoundingClientRect(); return { left, top, right, bottom }; };
+    // The name span fills its column; a range gives the box of the letters.
+    const textBox = (e: Element) => { const r = document.createRange(); r.selectNodeContents(e); return box(r as unknown as Element); };
+    const over = (a: ReturnType<typeof box>, b: ReturnType<typeof box>) =>
+      a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+    const region = document.querySelector('.score-gain-announcer')!;
+    new MutationObserver((records) => records.forEach((r) => r.addedNodes.forEach((n) => w.__said.push(n.textContent ?? ''))))
+      .observe(region, { childList: true });
+    const tick = () => {
+      const all = document.querySelectorAll<HTMLElement>('[data-testid="score-gain-popup"]');
+      all.forEach((el) => {
+        const row = el.closest('.influence-ranking-row');
+        const own = row?.querySelector('.influence-ranking-name') ?? null;
+        const p = box(el);
+        const hits = [
+          ...Array.from(document.querySelectorAll('.influence-ranking-name')).filter((n) => n !== own && over(p, textBox(n))),
+          ...Array.from(document.querySelectorAll('.influence-ranking-topline b')).filter((n) => over(p, box(n))),
+          ...Array.from(document.querySelectorAll('button, a[href]')).filter((n) => {
+            // Only controls that are really on screen at that spot count, not ones scrolled under the header.
+            const b = box(n);
+            if (!over(p, b)) return false;
+            const x = (Math.max(p.left, b.left) + Math.min(p.right, b.right)) / 2;
+            const y = (Math.max(p.top, b.top) + Math.min(p.bottom, b.bottom)) / 2;
+            return n.contains(document.elementFromPoint(x, y));
+          }),
+        ].map((n) => `${n.tagName}:${n.textContent}`);
+        w.__frames.push({
+          t: performance.now(), text: el.textContent, placement: el.dataset.placement, popup: p,
+          name: own ? textBox(own) : null,
+          rank: row ? Array.from(row.parentElement!.children).indexOf(row) : -1,
+          hits, count: all.length,
+        });
+      });
+      requestAnimationFrame(tick);
+    };
+    tick();
+  });
+}
+const frames = (page: Page) => page.evaluate(() => (window as unknown as { __frames: Frame[] }).__frames);
+const said = (page: Page) => page.evaluate(() => (window as unknown as { __said: string[] }).__said);
+const overlaps = (a: Box, b: Box) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+async function as(page: Page, who: DevPerspective) {
+  await dismissRoundStartOverlay(page);
+  await selectDevPerspective(page, who);
+  await dismissRoundStartOverlay(page);
+}
+async function open(page: Page) {
+  await page.goto('/dev?seed=e2e-2');
+  await as(page, 'player1');
+}
+/** Everything of START except the confirm. */
+async function prepareStart(page: Page) {
+  await openActionPanel(page);
+  await page.getByTestId('action-createProject').click();
+  await page.locator('[data-testid^="hand-card-"]:not([aria-disabled="true"])').first().click();
+  await page.locator('[data-testid^="job-card-"]:not([aria-disabled="true"]):not([data-visual-state="disabled"])').first().click();
+  await expect(confirmButton(page)).toBeEnabled();
+}
+async function refill(page: Page) {
+  await page.getByTestId('refill-jobs').click();
+  await page.locator('.job-remove').first().click();
+  await confirmButton(page).click();
+}
+async function endTurn(page: Page) {
+  await openActionPanel(page);
+  await endTurnButton(page).click();
+  await confirmButton(page).click();
+}
+
+for (const [width, height] of [[1280, 832], [1280, 560]] as const) {
+  test.describe(`desktop ${width}x${height}`, () => {
+    test.use({ viewport: { width, height } });
+
+    test('SG-A1 SG-A3: +2 starts over the name, rises clear of it and expires', async ({ page }) => {
+      await open(page);
+      await record(page);
+      await prepareStart(page);
+      expect(await frames(page)).toEqual([]);
+      await confirmButton(page).click();
+      await expect(popup(page)).toHaveText('影響力+2');
+      await capture(page, `start-plus2-${width}x${height}`);
+      await expect(popup(page)).toHaveCount(0);
+      const seen = await frames(page);
+      const [first, last] = [seen[0], seen[seen.length - 1]];
+      expect(overlaps(first.popup, first.name!)).toBe(true);
+      expect(last.popup.bottom).toBeLessThanOrEqual(last.name!.top + 0.5);
+      expect(last.t - first.t).toBeGreaterThan(900);
+      expect(last.t - first.t).toBeLessThan(1500);
+      expect(seen.flatMap((f) => f.hits)).toEqual([]);
+      expect(seen.every((f) => f.placement === 'desktop' && f.popup.top >= 0 && f.popup.left >= 0)).toBe(true);
+      expect(await said(page)).toEqual(['影響力+2']);
+      await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '2');
+    });
+
+    test('SG-A1: follows the same player through a rank change', async ({ page }) => {
+      await open(page);
+      await refill(page);
+      await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '1');
+      await expect(popup(page)).toHaveCount(0);
+      await endTurn(page);
+      await as(page, 'player2');
+      await record(page);
+      await prepareStart(page);
+      await expect(page.locator('.influence-ranking-row').nth(1)).toHaveAttribute('data-testid', 'ranking-row-Bob');
+      await confirmButton(page).click();
+      await expect(page.getByTestId('ranking-row-Bob').getByTestId('score-gain-popup')).toHaveText('影響力+2');
+      await expect(popup(page)).toHaveCount(0);
+      const seen = await frames(page);
+      expect(seen[seen.length - 1].rank).toBe(0);
+      expect(seen.flatMap((f) => f.hits)).toEqual([]);
+    });
+
+    test('SG-A3: reduced motion holds the gain above the name', async ({ page }) => {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await open(page);
+      await record(page);
+      await prepareStart(page);
+      await confirmButton(page).click();
+      await expect(popup(page)).toHaveText('影響力+2');
+      await capture(page, `reduced-motion-${width}x${height}`);
+      await expect(popup(page)).toHaveCount(0);
+      const seen = await frames(page);
+      const offsets = new Set(seen.map((f) => Math.round(f.name!.top - f.popup.bottom)));
+      expect(offsets.size).toBe(1);
+      expect([...offsets][0]).toBeGreaterThanOrEqual(0);
+      expect(seen.flatMap((f) => f.hits)).toEqual([]);
+    });
+  });
+}
+
+for (const width of [390, 420]) {
+  test.describe(`mobile ${width}`, () => {
+    test.use({ viewport: { width, height: 844 }, hasTouch: true, isMobile: true });
+
+    test('SG-A1 SG-A3: +2 shows as a toast under the header, also after a scroll', async ({ page }) => {
+      await open(page);
+      await record(page);
+      await prepareStart(page);
+      await confirmButton(page).click();
+      await expect(popup(page)).toHaveText('影響力+2');
+      await page.evaluate(() => window.scrollBy(0, 160));
+      await capture(page, `start-plus2-${width}`);
+      await expect(popup(page)).toHaveCount(0);
+      const seen = await frames(page);
+      expect(seen.every((f) => f.placement === 'mobile' && f.popup.left >= 0 && f.popup.right <= width)).toBe(true);
+      expect(seen.every((f) => f.popup.top >= 0 && f.popup.top < 844 / 3)).toBe(true);
+      expect(Math.abs((seen[0].popup.left + seen[0].popup.right) / 2 - width / 2)).toBeLessThan(2);
+      expect(seen.flatMap((f) => f.hits)).toEqual([]);
+      expect(await said(page)).toEqual(['影響力+2']);
+    });
+  });
+}
+
+test.describe('silence and layout changes', () => {
+  test.use({ viewport: { width: 1280, height: 832 } });
+
+  test('SG-A2: refill shows +1; cancel and a viewer change stay silent', async ({ page }) => {
+    await open(page);
+    await record(page);
+    await prepareStart(page);
+    await page.getByTestId('ca-cancel').click();
+    await expect(confirmButton(page)).toHaveCount(0);
+    expect(await frames(page)).toEqual([]);
+    await refill(page);
+    await expect(popup(page)).toHaveText('影響力+1');
+    await capture(page, 'refill-plus1-1280x832');
+    await expect(popup(page)).toHaveCount(0);
+    expect(await said(page)).toEqual(['影響力+1']);
+    const count = (await frames(page)).length;
+    await as(page, 'player2');
+    await as(page, 'player1');
+    await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '1');
+    await expect(status(page)).toBeEmpty();
+    expect((await frames(page)).length).toBe(count);
+  });
+
+  test('SG-A4: observers see the score but no gain', async ({ page }) => {
+    await open(page);
+    await prepareStart(page);
+    await confirmButton(page).click();
+    await expect(popup(page)).toHaveText('影響力+2');
+    await as(page, 'observer');
+    await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '2');
+    await expect(popup(page)).toHaveCount(0);
+    await expect(status(page)).toBeEmpty();
+  });
+
+  test('SG-A3: a resize moves the one active gain without a second announcement', async ({ page }) => {
+    await open(page);
+    await record(page);
+    await prepareStart(page);
+    await confirmButton(page).click();
+    await expect(popup(page)).toHaveAttribute('data-placement', 'desktop');
+    await page.setViewportSize({ width: 420, height: 844 });
+    await expect(popup(page)).toHaveAttribute('data-placement', 'mobile');
+    await expect(popup(page)).toHaveCount(0);
+    const seen = await frames(page);
+    expect(seen[seen.length - 1].t - seen[0].t).toBeLessThan(1500);
+    expect(await said(page)).toEqual(['影響力+2']);
+  });
+});
