@@ -2,24 +2,13 @@ import { redirect } from 'next/navigation';
 import { AppHeader, PaperCard, StickerButton } from '@/components/design';
 import NicknameForm, { type NicknameError } from '@/components/members/NicknameForm';
 import { memberCallback, memberEntry } from '@/lib/memberCallback';
+import { CONSENT_VERSION, privacyNoticeURL } from '@/lib/memberConsent';
 import { isValidPlayerName } from '@/lib/playerName';
 import { currentMember, signOut } from '@/server/members/auth';
 import { memberDatabase, memberFeaturesEnabled } from '@/server/members/database';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-
-const CONSENT_VERSION = '2026-11-ocf-contact-v1';
-
-function privacyNoticeURL(value?: string) {
-  if (!value) return undefined;
-  try {
-    const url = new URL(value);
-    if (['http:', 'https:'].includes(url.protocol) && !url.username && !url.password) return url.href;
-  } catch {
-    return undefined;
-  }
-}
 
 export default async function Onboarding({ searchParams }: { searchParams: { callbackUrl?: string } }) {
   const destination = memberCallback(searchParams.callbackUrl);

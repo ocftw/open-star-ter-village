@@ -4,6 +4,9 @@ import { redirect } from 'next/navigation';
 import { PaperCard } from '@/components/design';
 import LobbyNav, { MEMBER_NOTICE_COPY } from '@/components/lobby/LobbyNav';
 import NicknameForm, { type NicknameError } from '@/components/members/NicknameForm';
+import ContactPreferenceForm, { type ContactPreferenceError } from '@/components/members/ContactPreferenceForm';
+import SavedStatus from '@/components/members/SavedStatus';
+import { CONSENT_VERSION, privacyNoticeURL } from '@/lib/memberConsent';
 import { isValidPlayerName } from '@/lib/playerName';
 import { currentMember, leaveMemberSession } from '@/server/members/auth';
 import { memberDatabase } from '@/server/members/database';
@@ -12,7 +15,7 @@ import { memberSignInOptions } from '@/server/members/providers';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export default async function AccountPage({ searchParams }: { searchParams: { saved?: string } }) {
+export default async function AccountPage() {
   const { authEnabled } = memberSignInOptions();
   let member;
   let contactOptIn: boolean | undefined;
@@ -50,6 +53,30 @@ export default async function AccountPage({ searchParams }: { searchParams: { sa
     redirect('/account?saved=1');
   }
 
+  async function saveContactPreference(
+    _previous: ContactPreferenceError, formData: FormData,
+  ): Promise<ContactPreferenceError> {
+    'use server';
+    const wanted = formData.get('contactOptIn');
+    if (wanted !== 'on' && wanted !== 'off') return 'save';
+    try {
+      const member = await currentMember();
+      if (!member?.nickname) return 'save';
+      const db = await memberDatabase();
+      const result = wanted === 'on'
+        ? await db.query(
+          'update users set marketing_opt_in = true, consent_version = $1, opt_in_at = now() where id = $2',
+          [CONSENT_VERSION, member.id],
+        )
+        : await db.query('update users set marketing_opt_in = false where id = $1', [member.id]);
+      if (!result.rowCount) return 'save';
+    } catch {
+      return 'save';
+    }
+    revalidatePath('/account');
+    redirect(wanted === 'on' ? '/account?saved=contact-in' : '/account?saved=contact-out');
+  }
+
   const nickname = member?.nickname;
   return (
     <main>
@@ -58,11 +85,18 @@ export default async function AccountPage({ searchParams }: { searchParams: { sa
         <h1>帳號 <span className="en-cap">Account</span></h1>
         {nickname && contactOptIn !== undefined ? (
           <>
-            {searchParams.saved === '1' && <p role="status">暱稱已儲存 · Nickname saved</p>}
+            <SavedStatus value="1">暱稱已儲存 · Nickname saved</SavedStatus>
+            {/* Tied to the stored choice, so an old link cannot claim the opposite one. */}
+            <SavedStatus value={contactOptIn ? 'contact-in' : 'contact-out'}>
+              {contactOptIn ? '訂閱設定已儲存：已訂閱 · Preference saved: opted in' :
+                '訂閱設定已儲存：未訂閱 · Preference saved: opted out'}
+            </SavedStatus>
             <NicknameForm action={saveNickname} initialNickname={nickname} />
-            <p>OCF 最新消息與教學素材 · OCF news and teaching materials<br />
-              {contactOptIn ? '已訂閱 · Opted in' : '未訂閱 · Opted out'}
-            </p>
+            <ContactPreferenceForm
+              action={saveContactPreference}
+              optedIn={contactOptIn}
+              privacyURL={privacyNoticeURL(process.env.PRIVACY_NOTICE_URL)}
+            />
           </>
         ) : <p>{MEMBER_NOTICE_COPY.unavailable.full}</p>}
         <Link href="/lobby">返回大廳 · Back to lobby</Link>
