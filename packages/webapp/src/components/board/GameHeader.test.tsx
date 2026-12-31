@@ -82,8 +82,9 @@ describe('GameHeader member entry (#547)', () => {
     [false, 'coming-soon', '會員登入尚未開放 · Member sign-in is coming soon'],
     [true, 'coming-soon', '會員即將開放'],
   ] as const)('unavailable member features show the notice (compact=%s, %s)', (compact, notice, text) => {
-    const { getByText, queryByTestId } = renderWith({ available: false, notice }, compact);
+    const { getByText, getByTestId, queryByRole } = renderWith({ available: false, notice }, compact);
     expect(getByText(text)).toBeTruthy();
-    expect(queryByTestId('header-member')).toBeNull();
+    expect(getByTestId('header-member').tagName).toBe('SMALL');
+    expect(queryByRole('link', { name: /登入|Sign in|帳號/ })).toBeNull();
   });
 });
