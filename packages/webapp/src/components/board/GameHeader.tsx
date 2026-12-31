@@ -26,7 +26,6 @@ export default function GameHeader({
       <AppHeader sticky compact right={
         <>
           <RoundProgress gameContext={gameContext} compact />
-          <span className="game-header-spacer" />
           <HeaderMember compact />
         </>
       } />
