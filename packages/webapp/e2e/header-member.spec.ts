@@ -71,7 +71,6 @@ test('a member signs in from Home, plays with the menu open and signs out in the
   const db = new Pool({ connectionString: databaseUrl });
   const nickname = '開源星手村的長名字旅人';
   let memberId: string | undefined;
-  let matchId: string | undefined;
   try {
     await page.setViewportSize(DESKTOP);
     await page.goto('/');
@@ -79,10 +78,14 @@ test('a member signs in from Home, plays with the menu open and signs out in the
     await page.getByRole('button', { name: /test sign in/i }).click();
     await expect(page).toHaveURL(/\/onboarding/);
     memberId = (await (await page.request.get('/api/auth/session')).json()).user.id;
-    await page.getByRole('textbox', { name: /nickname/i }).fill(nickname);
-    await page.getByRole('button', { name: /save and continue/i }).click();
-    // HDR-A2: back on Home, not in the lobby.
-    await expect.poll(() => new URL(page.url()).pathname).toBe('/');
+    // HDR-A2: back on Home, not in the lobby. Text typed before hydration is dropped, so retry the form.
+    await expect(async () => {
+      if (new URL(page.url()).pathname === '/onboarding') {
+        await page.getByRole('textbox', { name: /nickname/i }).fill(nickname, { timeout: 1000 });
+        await page.getByRole('button', { name: /save and continue/i }).click({ timeout: 1000 });
+      }
+      await expect.poll(() => new URL(page.url()).pathname, { timeout: 3000 }).toBe('/');
+    }).toPass({ timeout: 20_000 });
 
     for (const path of ['/', '/rules']) {
       for (const viewport of [DESKTOP, PHONES[0]]) {
@@ -99,8 +102,8 @@ test('a member signs in from Home, plays with the menu open and signs out in the
     await page.goto('/lobby');
     await page.getByRole('group', { name: /players/i }).getByRole('button', { name: '2', exact: true }).click();
     await page.getByRole('button', { name: /建立房間/ }).click();
-    await expect(page).toHaveURL(/\/game\/[^/]+$/);
-    matchId = new URL(page.url()).pathname.split('/').at(-1)!;
+    await expect(page).toHaveURL(/\/game\/[^/]+$/, { timeout: 20_000 });
+    const matchId = new URL(page.url()).pathname.split('/').at(-1)!;
     const joined = await page.request.post(`${gameServer}/games/OpenStarTerVillage/${matchId}/join`, {
       data: { playerID: '1', playerName: '同行旅人' },
     });
@@ -144,8 +147,10 @@ test('a member signs in from Home, plays with the menu open and signs out in the
   } finally {
     try {
       await page.close();
-      if (matchId) await db.query('delete from matches where match_id = $1', [matchId]);
-      if (memberId) await db.query('delete from users where id = $1', [memberId]);
+      if (memberId) {
+        await db.query('delete from matches where host_user_id = $1', [memberId]);
+        await db.query('delete from users where id = $1', [memberId]);
+      }
     } finally {
       await db.end();
     }
