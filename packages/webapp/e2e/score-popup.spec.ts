@@ -149,9 +149,9 @@ for (const [width, height] of [[1280, 832], [1280, 560]] as const) {
       await capture(page, `reduced-motion-${width}x${height}`);
       await expect(popup(page)).toHaveCount(0);
       const seen = await frames(page);
-      const offsets = new Set(seen.map((f) => Math.round(f.name!.top - f.popup.bottom)));
-      expect(offsets.size).toBe(1);
-      expect([...offsets][0]).toBeGreaterThanOrEqual(0);
+      const offsets = seen.map((f) => Math.round(f.name!.top - f.popup.bottom));
+      expect(offsets.every((offset) => offset === offsets[0])).toBe(true);
+      expect(offsets[0]).toBeGreaterThanOrEqual(0);
       expect(seen.flatMap((f) => f.hits)).toEqual([]);
     });
   });
