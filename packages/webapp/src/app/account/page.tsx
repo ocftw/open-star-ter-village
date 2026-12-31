@@ -10,7 +10,6 @@ import { CONSENT_VERSION, privacyNoticeURL } from '@/lib/memberConsent';
 import { isValidPlayerName } from '@/lib/playerName';
 import { currentMember, leaveMemberSession } from '@/server/members/auth';
 import { memberDatabase } from '@/server/members/database';
-import { resolveHeaderMember } from '@/server/members/headerMember';
 import { memberSignInOptions } from '@/server/members/providers';
 
 export const runtime = 'nodejs';
@@ -79,10 +78,9 @@ export default async function AccountPage() {
   }
 
   const nickname = member?.nickname;
-  const headerMember = nickname ? await resolveHeaderMember('/lobby') : undefined;
   return (
     <main>
-      <LobbyNav member={headerMember?.nickname ? { ...headerMember, signOut: leaveMemberSession } : undefined} />
+      <LobbyNav member={nickname ? { available: true, nickname, signOut: leaveMemberSession } : undefined} />
       <PaperCard className="member-card" padding={28}>
         <h1>帳號 <span className="en-cap">Account</span></h1>
         {nickname && contactOptIn !== undefined ? (
