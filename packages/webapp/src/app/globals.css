@@ -2743,7 +2743,7 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 .round-progress--compact .round-progress__total { font-size: 13px; }
 
 /* Game-room header member entry (#547) */
-.game-header-member { flex-shrink: 0; }
+.game-header-member { flex: 0 1 auto; min-width: 0; }
 .game-header-member .lobby-member-menu { white-space: nowrap; }
 .game-header-nickname {
   display: block;
@@ -2760,4 +2760,8 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
     max-width: 96px;
   }
   .game-header-member summary { display: block; line-height: 44px; }
+}
+/* The wordmark, round and member entry do not fit side by side on the narrowest phones. */
+@media (max-width: 374px) {
+  [data-testid='app-header']:has([data-testid='header-member']) .logo-wordmark { display: none !important; }
 }
