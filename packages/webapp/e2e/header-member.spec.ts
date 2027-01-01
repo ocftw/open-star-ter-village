@@ -33,7 +33,8 @@ async function expectOnlyRulesAndLeave(page: Page) {
       .map((e) => { const { left, right } = e.getBoundingClientRect(); return { left, right }; })
       .filter((b) => b.right > b.left)
       .sort((a, b) => a.left - b.left));
-  expect(boxes.length).toBeGreaterThanOrEqual(2);
+  // Brand, both buttons and, on phones, the round counter.
+  expect(boxes).toHaveLength(width < 900 ? 4 : 3);
   boxes.slice(1).forEach((box, i) => expect(box.left).toBeGreaterThanOrEqual(boxes[i].right - 0.5));
   expect(boxes[boxes.length - 1].right).toBeLessThanOrEqual(width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
@@ -94,6 +95,18 @@ for (const viewport of [DESKTOP, ...PHONES]) {
     });
   });
 }
+
+test('the in-game wordmark shows from 375px and the header still fits', async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 844 });
+  await page.goto('/dev?seed=e2e-2');
+  await dismissRoundStartOverlay(page);
+  const wordmark = page.getByTestId('header-brand').getByText('開源星手村');
+  await expect(wordmark).toBeVisible();
+  await expectOnlyRulesAndLeave(page);
+  await page.setViewportSize({ width: 374, height: 844 });
+  await expect(wordmark).toBeHidden();
+  await expectOnlyRulesAndLeave(page);
+});
 
 for (const [button, dialog] of [['header-rules', 'tutorial-dialog'], ['header-leave', 'exit-dialog']]) {
   test(`${dialog} stays open when the layout swaps at 900px`, async ({ page }) => {

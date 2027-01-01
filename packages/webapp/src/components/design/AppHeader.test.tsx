@@ -78,7 +78,7 @@ describe('shared application header shell', () => {
     expect(screen.getByTestId('app-header').querySelector('[data-testid^="player-status-"]')).toBeNull();
   });
 
-  it('compact mobile variant: full wordmark, rules and leave, no pill or menu (#522, #547)', () => {
+  it('compact mobile variant: brand, rules and leave, no pill or menu (#522, #547)', () => {
     const compact = shellOf(<GameHeader gameContext={gameContext} compact onOpenRules={jest.fn()} onLeave={jest.fn()} />);
     expect(compact.hasLogoLink).toBe(false);
     expect(compact.el.textContent).toContain('開源星手村');
