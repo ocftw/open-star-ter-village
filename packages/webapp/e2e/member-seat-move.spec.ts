@@ -25,6 +25,18 @@ async function signIn(page: Page, nickname: string) {
   await expect(page).toHaveURL(/\/lobby$/);
 }
 
+async function createRoom(page: Page) {
+  // A click before the page has loaded its scripts is lost, so check it took effect.
+  const twoPlayers = page.getByRole('group', { name: /players/i }).getByRole('button', { name: '2', exact: true });
+  await expect(async () => {
+    await twoPlayers.click();
+    await expect(twoPlayers).toHaveAttribute('aria-pressed', 'true', { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
+  await page.getByRole('button', { name: /建立房間/ }).click();
+  await expect(page).toHaveURL(/\/game\/[^/]+$/);
+  return new URL(page.url()).pathname.split('/').at(-1)!;
+}
+
 for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 }]) {
   test(`a member moves a seat to a second device at ${viewport.width}px`, async ({ browser, baseURL }) => {
     test.setTimeout(120_000);
@@ -42,18 +54,14 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     const nickname = `旅人${viewport.width}`;
     let memberId: string | undefined;
     let matchId: string | undefined;
+    let waitingId: string | undefined;
     try {
       await signIn(oldPage, nickname);
       memberId = (await (await oldPage.request.get('/api/auth/session')).json()).user.id;
-      // A click before the page has loaded its scripts is lost, so check it took effect.
-      const twoPlayers = oldPage.getByRole('group', { name: /players/i }).getByRole('button', { name: '2', exact: true });
-      await expect(async () => {
-        await twoPlayers.click();
-        await expect(twoPlayers).toHaveAttribute('aria-pressed', 'true', { timeout: 500 });
-      }).toPass({ timeout: 20_000 });
-      await oldPage.getByRole('button', { name: /建立房間/ }).click();
-      await expect(oldPage).toHaveURL(/\/game\/[^/]+$/);
-      matchId = new URL(oldPage.url()).pathname.split('/').at(-1)!;
+      // A waiting room first, so the lobby lists two games and the page opens the right one.
+      waitingId = await createRoom(oldPage);
+      await oldPage.goto('/lobby');
+      matchId = await createRoom(oldPage);
       expect((await oldPage.request.post(`${gameOrigin}/games/${gameName}/${matchId}/join`, {
         data: { playerID: '1', playerName: '同行旅人' },
       })).status()).toBe(200);
@@ -68,12 +76,16 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       newPage.on('pageerror', (error) => pageErrors.push(error.message));
       await newPage.goto('/lobby');
       const list = newPage.getByTestId('ongoing-games');
-      await expect(list).toBeVisible();
+      const games = list.getByTestId('ongoing-game');
+      await expect(games).toHaveCount(2);
+      await expect(games.nth(0)).toContainText(`${nickname}、同行旅人`);
+      await expect(games.nth(1)).not.toContainText('同行旅人');
       await evidence(newPage, `lobby-ongoing-${viewport.width}.png`);
 
       // Connected elsewhere: ask first, and cancelling changes nothing.
-      await list.getByRole('link', { name: /回到座位/ }).click();
+      await games.nth(0).getByRole('link', { name: /回到座位/ }).click();
       await expect(newPage.getByTestId('seat-move-confirm')).toBeVisible();
+      await expect(newPage.getByTestId('seat-move-confirm')).toContainText(`座位 Seat 0 · ${nickname}`);
       await evidence(newPage, `move-confirm-${viewport.width}.png`);
       await newPage.getByTestId('seat-move-cancel').click();
       await expect(newPage.getByTestId('seat-return')).toBeVisible();
@@ -95,6 +107,14 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       await expect(oldPage.getByTestId('seat-moved-notice')).toBeVisible({ timeout: 5_000 });
       await evidence(oldPage, `after-move-old-${viewport.width}.png`);
 
+      // The new device really plays: one refill is stored.
+      const stateId = async () => Number((await db.query('select state_id from matches where match_id = $1', [matchId])).rows[0].state_id);
+      const before = await stateId();
+      await newPage.getByTestId('refill-jobs').click();
+      await newPage.locator('[data-testid^="job-remove-"]').first().click();
+      await newPage.getByTestId('ca-confirm').click();
+      await expect.poll(stateId).toBeGreaterThan(before);
+
       // Reloading the old device never takes the seat back.
       const moveCalls: string[] = [];
       oldPage.on('request', (request) => {
@@ -110,7 +130,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
         await oldDevice.close();
       } finally {
         try {
-          if (matchId) await db.query('delete from matches where match_id = $1', [matchId]);
+          await db.query('delete from matches where match_id = any($1)', [[matchId, waitingId].filter(Boolean)]);
           if (memberId) await db.query('delete from users where id = $1', [memberId]);
         } finally {
           await db.end();
