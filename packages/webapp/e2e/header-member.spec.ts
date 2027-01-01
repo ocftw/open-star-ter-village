@@ -93,11 +93,17 @@ test('the leave dialog stays open when the layout swaps at 900px', async ({ page
   await page.setViewportSize({ width: 900, height: 844 });
   await expect(page.getByTestId('mobile-dock')).toHaveCount(0);
   await expect(page.getByTestId('exit-dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
+  await expect(page.getByTestId('header-leave')).toBeFocused();
+
+  await page.getByTestId('header-leave').click();
   await page.setViewportSize({ width: 899, height: 844 });
   await expect(page.getByTestId('mobile-dock')).toBeVisible();
   await expect(page.getByTestId('exit-dialog')).toBeVisible();
   await page.getByTestId('exit-cancel').click();
   await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
+  await expect(page.getByTestId('header-leave')).toBeFocused();
 });
 
 test('a member signs in from Home, and the game room shows only leave until they are back', async ({ page }) => {
