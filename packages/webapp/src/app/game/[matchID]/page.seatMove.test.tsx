@@ -303,6 +303,21 @@ describe('a seat that moved and was then promoted to host', () => {
     expect(mockCheck).toHaveBeenCalledTimes(calls);
   });
 
+  it('checks again after a check that failed', async () => {
+    saveCredentials(oldSeat);
+    mockGetMatch.mockImplementation(async () => promotedRoom());
+    mockCheck.mockResolvedValue({ ok: false, reason: 'limited' });
+    const view = render(page());
+    await view.findByTestId('seat-grid');
+    await act(() => mockPollMatch());
+    await flush();
+    expect(loadCredentials('room-1')?.credential).toBe('old-cred');
+
+    mockCheck.mockResolvedValue({ ok: true, value: { current: false, seatVersion: 1 } });
+    await act(() => mockPollMatch());
+    await waitFor(() => expect(view.getByTestId('seat-moved-notice')).toBeTruthy());
+  });
+
   it('checks a kept credential again once the vacated seat itself moves', async () => {
     saveCredentials(oldSeat);
     const reseated = (seatVersion: number): LobbyMatch => room(0, {

@@ -67,16 +67,17 @@ export async function verifyLoadedSeat(match: LobbyMatch, seat: MatchCredentials
  * A promoted player's old credential failed the promotion check. It is a
  * moved seat only if it is neither the current credential of the original seat
  * (someone seated there since: theirs stays) nor of the host seat.
+ * Undefined when a check failed, so nothing is known yet.
  */
-async function promotedSeatMoved(match: LobbyMatch, seat: MatchCredentials): Promise<boolean> {
+async function promotedSeatMoved(match: LobbyMatch, seat: MatchCredentials): Promise<boolean | undefined> {
   const original = match.players.find((player) => player.id === Number(seat.playerID));
   if (original?.name) {
     const result = await checkSeat(seat.matchID, seat.playerID, seat.credential);
-    if (!result.ok) return false;
+    if (!result.ok) return undefined;
     if (result.value.current) return false;
   }
   const host = await checkSeat(seat.matchID, '0', seat.credential);
-  return host.ok && !host.value.current;
+  return host.ok ? !host.value.current : undefined;
 }
 
 const FAILURE_COPY: Partial<Record<SeatCallFailure, string>> = {
@@ -217,7 +218,7 @@ export function useSeatMove({
       try {
         const moved = await promotedSeatMoved(room, seat);
         if (moved) handleMoved(seat);
-        else keptPromotion.current = key;
+        else if (moved === false) keptPromotion.current = key;
       } finally {
         checking.current = null;
       }
