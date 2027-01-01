@@ -31,9 +31,15 @@ export class SeatConflictError extends Error {
 /** Seat-link storage; {@link SequelizeSeatsSql} in production, an in-memory fake in unit tests. */
 export interface SeatsSql {
   find(matchID: string, userID: string): Promise<SeatLink[]>;
+  /**
+   * The member's join request proof on this seat, read inside the write
+   * transaction before the matches row changes: the sync_match_seats trigger
+   * deletes the link when the credential changes, so it must be carried over.
+   */
+  joinRequestOf(tx: Tx, matchID: string, playerID: string, userID: string): Promise<string | null>;
   link(
     tx: Tx, matchID: string, playerID: string, userID: string,
-    claim?: { joinRequest?: string; credentialHash?: string },
+    claim?: { joinRequest?: string; credentialHash?: string; keepJoinRequest?: boolean; carriedJoinRequest?: string | null },
   ): Promise<void>;
 }
 
@@ -47,9 +53,19 @@ export class SequelizeSeatsSql implements SeatsSql {
     );
   }
 
+  async joinRequestOf(tx: Tx, matchID: string, playerID: string, userID: string): Promise<string | null> {
+    const rows = await this.sequelize.query<Pick<SeatLink, 'join_request_hash'>>(
+      'select join_request_hash from match_seats where match_id = $1 and player_id = $2 and user_id = $3',
+      { bind: [matchID, playerID, userID], type: QueryTypes.SELECT, transaction: tx as Transaction },
+    );
+    return rows[0]?.join_request_hash ?? null;
+  }
+
   async link(
     tx: Tx, matchID: string, playerID: string, userID: string,
-    { joinRequest, credentialHash }: { joinRequest?: string; credentialHash?: string } = {},
+    { joinRequest, credentialHash, keepJoinRequest, carriedJoinRequest }: {
+      joinRequest?: string; credentialHash?: string; keepJoinRequest?: boolean; carriedJoinRequest?: string | null;
+    } = {},
   ): Promise<void> {
     // The caller locks the match row before inserting, so both unique keys can
     // be checked in the same transaction without overwriting an existing link.
@@ -60,10 +76,13 @@ export class SequelizeSeatsSql implements SeatsSql {
     const own = rows.find((row) => row.player_id === playerID && row.user_id === userID);
     if (own) {
       // A seat moved to another device: the new credential replaces the old
-      // one, and the old browser's join replay proof goes with it.
+      // one, and the old browser's join replay proof goes with it. A
+      // replacement that only re-issues the credential to the same member
+      // (join replay after a restart) keeps the proof, so a lost response can
+      // be retried with the same join request.
       if (credentialHash && own.credential_hash !== credentialHash) {
         await this.sequelize.query(
-          `update match_seats set credential_hash = $4, join_request_hash = null
+          `update match_seats set credential_hash = $4${keepJoinRequest ? '' : ', join_request_hash = null'}
             where match_id = $1 and player_id = $2 and user_id = $3`,
           { bind: [matchID, playerID, userID, credentialHash], transaction: tx as Transaction },
         );
@@ -75,7 +94,7 @@ export class SequelizeSeatsSql implements SeatsSql {
     await this.sequelize.query(
       `insert into match_seats (match_id, player_id, user_id, join_request_hash, credential_hash)
         values ($1, $2, $3, $4, $5)`,
-      { bind: [matchID, playerID, userID, joinRequest ?? null, credentialHash ?? null], transaction: tx as Transaction },
+      { bind: [matchID, playerID, userID, joinRequest ?? (keepJoinRequest ? carriedJoinRequest : null) ?? null, credentialHash ?? null], transaction: tx as Transaction },
     );
   }
 }

@@ -5,6 +5,7 @@ import { FakeMatchesSql } from './persistence/fakeMatchesSql';
 import { FakeSeatsSql } from './persistence/fakeSeatsSql';
 import { hostIdentity } from './persistence/hostToken';
 import { MemberPostgresStore } from './persistence/memberStore';
+import { acceptHashedCredentials } from './persistence/seatCredential';
 import { REMATCH, createRematchRules } from './rematch';
 
 type Router = Parameters<ReturnType<typeof createRematchRules>['register']>[0];
@@ -35,6 +36,12 @@ async function boot(sql: FakeMatchesSql) {
   });
 
   let credentialNumber = 0;
+  const auth = {
+    authenticateCredentials: ({ playerID, credentials, metadata }: { playerID: string; credentials?: string; metadata: { players: Record<string, { credentials?: string } | undefined> } }) =>
+      metadata.players[Number(playerID)]?.credentials === credentials,
+    generateCredentials: () => `new-fixture-${++credentialNumber}`,
+  };
+  acceptHashedCredentials(auth);
   async function post<T = unknown>(action: string, id: string, body: object, next?: () => Promise<T>) {
     const ctx: Parameters<Handler>[0] = {
       params: { id, name: 'counter' },
@@ -47,11 +54,7 @@ async function boot(sql: FakeMatchesSql) {
       throw: (status) => { throw Object.assign(new Error('HTTP request rejected'), { status }); },
       app: {
         context: {
-          auth: {
-            authenticateCredentials: ({ playerID, credentials, metadata }) =>
-              metadata.players[Number(playerID)]?.credentials === credentials,
-            generateCredentials: () => `new-fixture-${++credentialNumber}`,
-          },
+          auth,
         },
       },
     };
@@ -247,15 +250,27 @@ describe('member join replay', () => {
     await first.db.flushAndClose();
 
     const second = await bootMember({ sql: first.sql, seats: first.seats, create: false });
-    await expect(second.asMember(() => second.join(body))).resolves.toEqual(seat);
+    // Only the hash survived the restart: the member gets a new credential,
+    // and the same join request still proves the seat if that response is lost.
+    const reissued = await second.asMember(() => second.join(body));
+    expect(reissued).toMatchObject({ playerID: '1' });
+    expect(reissued.playerCredentials).not.toBe(seat.playerCredentials);
+    expect(await second.seats.find(memberMatch, 'lagging-member')).toMatchObject([{ join_request_hash: expect.any(String) }]);
+    await second.db.flushAndClose();
+    const third = await bootMember({ sql: first.sql, seats: first.seats, create: false });
+    const retried = await third.asMember(() => third.join(body));
+    expect(retried).toMatchObject({ playerID: '1' });
+    expect(retried.playerCredentials).not.toBe(reissued.playerCredentials);
+    await third.db.flushAndClose();
+    const fourth = await bootMember({ sql: first.sql, seats: first.seats, create: false });
     // Same member, but a different join request: refused.
-    await expect(second.asMember(() => second.join({ ...body, joinRequestID: '00000000-0000-4000-8000-000000000004' })))
+    await expect(fourth.asMember(() => fourth.join({ ...body, joinRequestID: '00000000-0000-4000-8000-000000000004' })))
       .rejects.toMatchObject({ status: 409 });
     // Another member sending the same request ID has no link: an ordinary join, refused for the taken seat.
-    const other = second.asMember(() => second.join(body), 'other-member');
+    const other = fourth.asMember(() => fourth.join(body), 'other-member');
     await expect(other).rejects.toMatchObject({ status: 409 });
     expect(JSON.stringify(await other.catch((error: unknown) => error))).not.toContain(seat.playerCredentials);
-    await second.db.flushAndClose();
+    await fourth.db.flushAndClose();
   });
 
   it('refuses a replay after reload once the seat holds a different credential', async () => {

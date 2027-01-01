@@ -5,6 +5,7 @@ import { Client, LobbyClient } from 'boardgame.io/client';
 import { SocketIO } from 'boardgame.io/multiplayer';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
 import { FakeSeatsSql } from './persistence/fakeSeatsSql';
+import { storedCredential } from './persistence/seatCredential';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
 
@@ -289,6 +290,23 @@ describe('seat recovery through the running server never takes a new seat', () =
     await expect(recoverSeat(matchID, body, await bearer('member-2'))).resolves.toEqual({ status: 200, body: seat });
   });
 
+  it('keeps the join request proof when a restart re-issues the seat credential, so a lost response can be retried', async () => {
+    await boot();
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+    await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' }, await bearer('member-1'));
+    const body = { playerID: '1', playerName: 'Bob', joinRequestID: '00000000-0000-4000-8000-0000000000c1' };
+    const first = await lobby.joinMatch(GAME, matchID, body, await bearer('member-2'));
+    await running.stop(1_000);
+    running = await startGameServer({ games: [counter], port: 0, origins: [], env: ENV, storeOverrides: { sql, seats: seatSql }, rematchHostGraceMs: 60_000 });
+    url = `http://localhost:${running.port}`;
+    lobby = new LobbyClient({ server: url });
+    // Restored credentials are hashes: the replay re-issues a new one, keeping the proof.
+    const second = await lobby.joinMatch(GAME, matchID, body, await bearer('member-2'));
+    expect(second.playerCredentials).not.toBe(first.playerCredentials);
+    expect((seatSql.rows.get(matchID) ?? []).find((row) => row.user_id === 'member-2')?.join_request_hash).not.toBeNull();
+    await expect(lobby.joinMatch(GAME, matchID, body, await bearer('member-2'))).resolves.toMatchObject({ playerID: '1' });
+  });
+
   it('recovers a lost Play Again join at the seat the rematch assigned, not the seat it asked for', async () => {
     await boot();
     const { matchID, seats } = await finishedMatch();
@@ -508,7 +526,7 @@ describe('moving a seat to another device (#573)', () => {
       expect(moved.status).toBe(200);
       expect(written.status).toBe(first === 'write' ? 200 : 403);
       const stored = JSON.stringify(sql.rows.get(matchID)!.metadata);
-      expect(stored).toContain(moved.body.playerCredentials);
+      expect(stored).toContain(storedCredential(moved.body.playerCredentials));
       expect(stored).not.toContain(alice);
       await expect(check(matchID, '0', alice)).resolves.toMatchObject({ body: { current: false, seatVersion: 1 } });
     };

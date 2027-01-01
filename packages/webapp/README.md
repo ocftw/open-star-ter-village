@@ -387,6 +387,28 @@ member-hosted matches (`src/server/persistence/`):
   the reload. Updates queued behind a failed write get their
   own attempt; an unchanged failed snapshot waits for the next update. Lobby
   routes (join, leave, update player, play again) always wait for the write.
+- Game history is restored after a restart: the boardgame.io `log` is stored
+  in `matches.log`, in the same write as `state` (only the latest version is
+  written, skipped versions are not back-filled). Rows from before migration
+  `0005` start with an empty log and fill in from their next step. Replay and a
+  step-by-step history page are not built. The log is sent in syncs through the
+  same per-viewer filter as before, so hidden information stays hidden. The
+  socket rejects an action holding `\u0000` or an unpaired surrogate (PostgreSQL
+  `jsonb` cannot store them), so one such string cannot make a match unsaveable.
+- Seat credentials are stored as `sha256:<hex>` in `matches.metadata`
+  (`players[*].credentials`, `osvRematch.joins[*].credential`), never in
+  plaintext; `<hex>` is the `match_seats.credential_hash` value. The browser
+  keeps its plaintext credential, and the server hashes what a client sends
+  before comparing, so sending the stored hash is refused. After a restart a
+  member's join replay or `recoverSeat` is answered with a newly issued
+  credential (the same join request stays valid if that response is lost). The
+  game server answers a wrong credential with a fixed message instead of
+  echoing it.
+  **Rollback note:** migration `0005` converts existing rows in place. An older
+  build cannot read hashed credentials (seats would need to be re-joined), and
+  rows written by the new build keep hashes after a rollback; the added `log`
+  column is harmless to an older build. Deploy the new build first, and do not
+  roll back to a build that predates it once matches are running.
 - If a member match's final state still fails after the end-game write and
   its retry, `GET /games/:name/:matchID/persistence` returns
   `{ "endGameUnsaved": true }` until a background retry lands; the 遊戲結束

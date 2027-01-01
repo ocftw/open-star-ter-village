@@ -10,6 +10,7 @@ import { playerView } from '@/game/core/playerView';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
 import { FakeSeatsSql } from './persistence/fakeSeatsSql';
 import { hasPendingResync, RESYNC_RETRY } from './persistence/persistentMaster';
+import { storedCredential } from './persistence/seatCredential';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
 
@@ -744,7 +745,7 @@ describe('moving a seat drops the old device (#573)', () => {
     const stored = (await lobby.getMatch('counter', matchID)).players[0] as { isConnected?: boolean };
     expect(stored.isConnected).toBe(false);
     const row = sql.rows.get(matchID)!;
-    expect(JSON.stringify(row.metadata)).toContain(playerCredentials);
+    expect(JSON.stringify(row.metadata)).toContain(storedCredential(playerCredentials));
     expect(JSON.stringify(row.metadata)).not.toContain(alice);
     const fresh = connect(url, openCounter, matchID, '0', playerCredentials);
     await until(() => Boolean(fresh.getState()?.isConnected));

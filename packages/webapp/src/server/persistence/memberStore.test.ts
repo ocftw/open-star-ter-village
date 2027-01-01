@@ -3,6 +3,8 @@ import * as Sentry from '@sentry/node';
 import { GAME_VERSION } from '@/game/gameVersion';
 import { FakeMatchesSql } from './fakeMatchesSql';
 import { hostIdentity } from './hostToken';
+import { storedCredential } from './seatCredential';
+import { REMATCH } from '../rematch';
 import { MemberPostgresStore, type MoveWriteScope, runMoveWrites, StaleStateError } from './memberStore';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn() }));
@@ -89,7 +91,7 @@ describe('MemberPostgresStore: member-only persistence (DB-C1, DB-A2)', () => {
     await asMember('member-1', () => create(store, 'm1'));
     const row = sql.rows.get('m1')!;
     expect(row).toMatchObject({ host_user_id: 'member-1', game_version: GAME_VERSION, state_id: 0, is_gameover: false });
-    expect((row.metadata as Server.MatchData).players[0].credentials).toBe(`${SEAT_SECRET}-0`);
+    expect((row.metadata as Server.MatchData).players[0].credentials).toBe(storedCredential(`${SEAT_SECRET}-0`));
     expect(store.status()).toBe('on');
   });
 });
@@ -231,8 +233,8 @@ describe('MemberPostgresStore: restart restore (DB-A2, DB-A3, DB-A5)', () => {
     await restarted.connect();
     const { state, metadata } = await restarted.fetch('m1', { state: true, metadata: true });
     expect(state._stateID).toBe(3);
-    expect(metadata.players[0].credentials).toBe(`${SEAT_SECRET}-0`);
-    expect(metadata.players[1].credentials).toBe(`${SEAT_SECRET}-1`);
+    expect(metadata.players[0].credentials).toBe(storedCredential(`${SEAT_SECRET}-0`));
+    expect(metadata.players[1].credentials).toBe(storedCredential(`${SEAT_SECRET}-1`));
     expect(metadata.players[0].isConnected).toBe(false);
     expect(await restarted.listMatches({ gameName: 'OpenStarTerVillage' })).toEqual(['m1']);
   });
@@ -587,5 +589,58 @@ describe('MemberPostgresStore: slow or sleeping database on the move path', () =
     const { players } = (await store.fetch('m1', { metadata: true })).metadata;
     expect(players[0].isConnected).toBe(true);
     expect(players[1].isConnected).toBe(false);
+  });
+});
+
+describe('MemberPostgresStore: game history and credential storage (#577)', () => {
+  const entry = (n: number) => ({ action: { type: 'MAKE_MOVE', payload: { type: 'bump', args: [n], playerID: '0' } }, _stateID: n, turn: 1, phase: 'round' });
+
+  it('writes the log with the state and restores it, including across a skipped version', async () => {
+    const sql = new FakeMatchesSql();
+    const first = makeStore(sql).store;
+    await first.connect();
+    await asMember('member-1', () => create(first, 'm1'));
+    await first.setState('m1', makeState(1), [entry(0)] as never);
+    await first.setState('m1', makeState(4), [entry(1), entry(2), entry(3)] as never);
+    expect((sql.rows.get('m1')!.log as unknown[]).length).toBe(4);
+    expect(sql.rows.get('m1')!.state_id).toBe(4);
+
+    const restarted = makeStore(sql).store;
+    await restarted.connect();
+    const { log } = await restarted.fetch('m1', { log: true });
+    expect(log).toEqual(JSON.parse(JSON.stringify([entry(0), entry(1), entry(2), entry(3)])));
+    // The next step appends to the restored log.
+    await restarted.setState('m1', makeState(5), [entry(4)] as never);
+    expect((sql.rows.get('m1')!.log as unknown[]).length).toBe(5);
+  });
+
+  it.each([[null], [{ not: 'an array' }], ['text']])('treats an unreadable stored log (%p) as empty', async (bad) => {
+    const sql = new FakeMatchesSql();
+    const first = makeStore(sql).store;
+    await first.connect();
+    await asMember('member-1', () => create(first, 'm1'));
+    sql.rows.get('m1')!.log = bad;
+    const restarted = makeStore(sql).store;
+    await restarted.connect();
+    expect((await restarted.fetch('m1', { log: true })).log).toEqual([]);
+  });
+
+  it('never writes a plaintext seat credential, in players or rematch joins, and keeps memory as is', async () => {
+    const { store, sql } = makeStore();
+    await store.connect();
+    await asMember('member-1', () => create(store, 'm1'));
+    const { metadata } = await store.fetch('m1', { metadata: true });
+    (metadata as unknown as Record<symbol, unknown>)[REMATCH] = {
+      fromMatchID: 'old', createdAt: 1, hostDeclined: false, hostResolved: false,
+      joins: [{ seat: '1', credential: `${SEAT_SECRET}-1`, userId: 'u' }],
+    };
+    await store.setMetadata('m1', metadata);
+    const written = JSON.stringify(sql.rows.get('m1'));
+    expect(written).not.toContain(SEAT_SECRET);
+    const row = sql.rows.get('m1')!.metadata as { players: Record<string, { credentials: string }>; osvRematch: { joins: { credential: string }[] } };
+    expect(row.players[0].credentials).toBe(storedCredential(`${SEAT_SECRET}-0`));
+    expect(row.osvRematch.joins[0].credential).toBe(storedCredential(`${SEAT_SECRET}-1`));
+    // Memory is untouched.
+    expect((await store.fetch('m1', { metadata: true })).metadata.players[0].credentials).toBe(`${SEAT_SECRET}-0`);
   });
 });

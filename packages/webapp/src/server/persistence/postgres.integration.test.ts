@@ -12,7 +12,9 @@ import { PostgresStore } from 'bgio-postgres';
 import { Client as PgClient } from 'pg';
 import { GAME_VERSION } from '@/game/gameVersion';
 import { startGameServer, type RunningGameServer } from '../gameServer';
-import { MIGRATIONS } from './migrations';
+import { applyMigrations, MIGRATIONS } from './migrations';
+import { storedCredential } from './seatCredential';
+import { seatCredentialHash } from './seatsSql';
 import { hostIdentity } from './hostToken';
 import { MemberPostgresStore, StaleStateError } from './memberStore';
 import { issueTestHostToken } from './testHostToken';
@@ -186,7 +188,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     await second.flushAndClose();
     expect(await q('select id from osv_schema_migrations order by id')).toEqual([
       { id: '0001_matches' }, { id: '0002_member_accounts' }, { id: '0003_match_seats' },
-      { id: '0004_match_seat_credential_hash' },
+      { id: '0004_match_seat_credential_hash' }, { id: '0005_match_log_and_hashed_credentials' },
     ]);
 
     const columns = await q<{ column_name: string; data_type: string; is_nullable: string }>(
@@ -206,6 +208,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
       ['abandoned_at', 'timestamp with time zone', 'YES'],
       ['created_at', 'timestamp with time zone', 'NO'],
       ['updated_at', 'timestamp with time zone', 'NO'],
+      ['log', 'jsonb', 'NO'],
     ]);
     expect((await q<{ reloptions: string[] }>(`select reloptions from pg_class where relname = 'matches'`))[0].reloptions)
       .toEqual(['fillfactor=70']);
@@ -342,7 +345,12 @@ describeDb('PostgreSQL persistence (real database)', () => {
     expect(replay.status).toBe(200);
     const replaySeat = await replay.json();
     expect(replaySeat.playerID).toBe('0');
-    expect(replaySeat.playerCredentials === host.playerCredentials).toBe(true);
+    // Only a hash of the credential survived the restart: the seat gets a new one.
+    expect(replaySeat.playerCredentials).toEqual(expect.any(String));
+    expect(replaySeat.playerCredentials === host.playerCredentials).toBe(false);
+    expect(JSON.stringify(await q('select metadata from matches where match_id = $1', [matchID]))).not.toContain(replaySeat.playerCredentials);
+    // The same join request still proves the seat if this response is lost too.
+    expect((await post(`${match}/join`, hostBody, headers)).status).toBe(200);
     expect((await post(`${match}/join`, { ...hostBody, joinRequestID: randomUUID() }, headers)).status).toBe(409);
   });
 
@@ -385,7 +393,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     const [stored] = await q(
       "select host_user_id, metadata->'players'->'1'->>'credentials' as credentials from matches where match_id = $1", [matchID],
     );
-    expect(stored).toEqual({ host_user_id: 'member-1', credentials: credB });
+    expect(stored).toEqual({ host_user_id: 'member-1', credentials: storedCredential(credB) });
 
     const guest = await lobby.createMatch('counter', { numPlayers: 2 });
     expect((await post(`${url}/games/counter/${guest.matchID}/seats/1/link`, proof, headers)).status).toBe(409);
@@ -503,6 +511,121 @@ describeDb('PostgreSQL persistence (real database)', () => {
     await until(async () => (await q<{ state: { G: { n: number } } }>(`select state from matches where match_id = $1`, [matchID]))[0].state.G.n === 3);
     await expect(second.lobby.getMatch('counter', guest.matchID)).rejects.toThrow();
     expectNoSecrets();
+  });
+
+  it('keeps the game history across a restart and refuses NUL and unpaired surrogates before they reach the log (LOG-A1)', async () => {
+    const first = await start(memberEnv());
+    const { matchID, credA } = await memberMatch(first.lobby);
+    const sender = connect(first.url, matchID, '0', credA);
+    await until(() => Boolean(sender.getState()?.isConnected));
+    (sender.moves.bump as (...args: unknown[]) => void)({ extra: 'a\u0000b' });
+    (sender.moves.bump as (...args: unknown[]) => void)({ extra: '\ud800' });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    clients.splice(0).forEach((client) => client.stop());
+    const alice = connect(first.url, matchID, '0', credA);
+    await until(() => Boolean(alice.getState()?.isConnected));
+    alice.moves.bump();
+    await until(async () => (await q<{ state_id: number }>('select state_id from matches where match_id = $1', [matchID]))[0]?.state_id === 1);
+    const refreshed = connect(first.url, matchID, '0', credA);
+    await until(() => refreshed.getState()?.G.n === 1);
+    const before = refreshed.log!.length;
+    expect(before).toBeGreaterThan(0);
+    expect(JSON.stringify(await q('select * from matches where match_id = $1', [matchID]))).not.toContain(credA);
+    clients.splice(0).forEach((client) => client.stop());
+    await servers.splice(0)[0].stop(2_000);
+
+    const second = await start(memberEnv());
+    const restored = connect(second.url, matchID, '0', credA);
+    const watcher = connect(second.url, matchID, undefined as never, undefined as never);
+    await until(() => restored.getState()?.G.n === 1 && watcher.getState()?.G.n === 1);
+    expect([restored.log!.length, watcher.log!.length]).toEqual([before, before]);
+    expectNoSecrets();
+  });
+
+  describe('migration 0005 on rows written before it (CRED-A1, CRED-A3)', () => {
+    const CONV_DB = `${DB_NAME}_conv`;
+    let conv: PgClient;
+    const cq = async <T extends object = Record<string, unknown>>(sql: string, params: unknown[] = []) =>
+      (await conv.query(sql, params)).rows as T[];
+    const run = () => applyMigrations((sql, bind) => conv.query(sql, bind), async (sql) => (await conv.query(sql)).rows);
+    const plain = (n: number) => `legacy-plain-credential-${n}`;
+    const row = (id: string, players: object, extra: object = {}) => cq(
+      `insert into matches (match_id, game_name, game_version, host_user_id, state, initial_state, metadata, state_id)
+        values ($1, 'counter', $2, 'member-1', '{}', '{}', $3, 0)`,
+      [id, GAME_VERSION, JSON.stringify({ gameName: 'counter', players, ...extra })]);
+    const link = (id: string, player: string, user: string, hash: string | null) => cq(
+      'insert into match_seats (match_id, player_id, user_id, credential_hash) values ($1, $2, $3, $4)', [id, player, user, hash]);
+    const seatsOf = async (id: string) => (await cq<{ player_id: string; user_id: string }>(
+      'select player_id, user_id from match_seats where match_id = $1 order by player_id', [id]));
+
+    beforeAll(async () => {
+      await admin.query(`create database ${CONV_DB}`);
+      conv = new PgClient({ connectionString: withDatabase(BASE_URL!, CONV_DB) });
+      await conv.connect();
+      await conv.query('create table osv_schema_migrations (id text primary key, applied_at timestamptz not null default now())');
+      for (const migration of MIGRATIONS.slice(0, 4)) {
+        await conv.query(migration.sql);
+        await conv.query('insert into osv_schema_migrations (id) values ($1)', [migration.id]);
+      }
+      await cq(`insert into users (id) values ('member-1'), ('member-2'), ('member-3')`);
+      await row('seated', { 0: { id: 0, name: 'A', credentials: plain(0) }, 1: { id: 1, name: 'B', credentials: plain(1) }, 2: { id: 2 } });
+      await link('seated', '0', 'member-1', seatCredentialHash(plain(0)));
+      await link('seated', '1', 'member-2', seatCredentialHash(plain(1)));
+      await row('rematch', { 0: { id: 0 }, 1: { id: 1, name: 'B', credentials: plain(2) } },
+        { osvRematch: { fromMatchID: 'x', joins: [{ seat: '1', credential: plain(2), userId: 'member-2' }] } });
+      await link('rematch', '1', 'member-2', seatCredentialHash(plain(2)));
+      await conv.query("update matches set updated_at = '2020-01-01T00:00:00Z'");
+      await run();
+    });
+
+    afterAll(async () => {
+      await conv?.end();
+      await admin.query(`drop database if exists ${CONV_DB} with (force)`);
+    });
+
+    it('stores only hashes that match TypeScript, keeps the links and updated_at, and is a no-op when run again', async () => {
+      const text = JSON.stringify(await cq('select metadata, log from matches'));
+      for (const n of [0, 1, 2]) expect(text).not.toContain(plain(n));
+      const [seated] = await cq<{ metadata: { players: Record<string, { credentials?: string }> }; log: unknown; updated_at: Date }>(
+        "select metadata, log, updated_at from matches where match_id = 'seated'");
+      expect(seated.metadata.players[0].credentials).toBe(storedCredential(plain(0)));
+      expect(seated.metadata.players[2].credentials).toBeUndefined();
+      expect(seated.log).toEqual([]);
+      expect(seated.updated_at.toISOString()).toBe('2020-01-01T00:00:00.000Z');
+      const [rematch] = await cq<{ metadata: { osvRematch: { joins: { credential: string }[] } } }>(
+        "select metadata from matches where match_id = 'rematch'");
+      expect(rematch.metadata.osvRematch.joins[0].credential).toBe(storedCredential(plain(2)));
+      expect(await seatsOf('seated')).toEqual([{ player_id: '0', user_id: 'member-1' }, { player_id: '1', user_id: 'member-2' }]);
+      expect(await seatsOf('rematch')).toEqual([{ player_id: '1', user_id: 'member-2' }]);
+      expect(await cq("select osv_seat_credential_key($1) as a, osv_seat_credential_key($2) as b", [plain(0), storedCredential(plain(0))]))
+        .toEqual([{ a: seatCredentialHash(plain(0)), b: seatCredentialHash(plain(0)) }]);
+      const before = JSON.stringify(await cq('select * from matches order by match_id'));
+      await run();
+      expect(JSON.stringify(await cq('select * from matches order by match_id'))).toBe(before);
+      expect(await cq('select count(*)::int as n from osv_schema_migrations')).toEqual([{ n: 5 }]);
+    });
+
+    const setPlayers = (id: string, players: object) =>
+      cq("update matches set metadata = jsonb_set(metadata, '{players}', $2::jsonb) where match_id = $1", [id, JSON.stringify(players)]);
+
+    it('keeps a link while the seat is unchanged, and drops it for a new occupant or a leave', async () => {
+      const hash = (n: number) => storedCredential(plain(n));
+      await setPlayers('seated', { 0: { id: 0, name: 'A2', credentials: hash(0) }, 1: { id: 1, name: 'B', credentials: hash(1) }, 2: { id: 2 } });
+      expect(await seatsOf('seated')).toHaveLength(2);
+      await setPlayers('seated', { 0: { id: 0, name: 'A2', credentials: hash(0) }, 1: { id: 1, name: 'B', credentials: storedCredential('someone-else') }, 2: { id: 2 } });
+      expect(await seatsOf('seated')).toEqual([{ player_id: '0', user_id: 'member-1' }]);
+      await setPlayers('seated', { 0: { id: 0 }, 1: { id: 1 }, 2: { id: 2 } });
+      expect(await seatsOf('seated')).toEqual([]);
+    });
+
+    it('moves the link with a promoted credential', async () => {
+      await link('rematch', '0', 'member-3', null).catch(() => undefined);
+      await cq("delete from match_seats where match_id = 'rematch' and player_id = '0'");
+      await setPlayers('rematch', {
+        0: { id: 0, name: 'B', credentials: storedCredential(plain(2)), data: { promotedFromSeat: '1' } }, 1: { id: 1 },
+      });
+      expect(await seatsOf('rematch')).toEqual([{ player_id: '0', user_id: 'member-2' }]);
+    });
   });
 
   it('reports degraded on mid-run database loss, keeps playing, then writes the latest state (DB-A5, DB-C8)', async () => {

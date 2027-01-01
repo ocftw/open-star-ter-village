@@ -3,6 +3,7 @@ import { Master } from 'boardgame.io/master';
 import type { SocketIO } from 'boardgame.io/server';
 import { MatchUnavailableError, MemberPostgresStore, type MoveWriteScope, runMoveWrites, StaleStateError } from './memberStore';
 import { reportPersistenceFailure } from './report';
+import { credentialMatches } from './seatCredential';
 import { SafeSocketIO } from '../safeSocketIO';
 import { getSafeFilterPlayerView } from '../syncFilter';
 
@@ -13,6 +14,7 @@ type Auth = MasterArgs[3];
 type Broadcast = Parameters<MasterTransport['sendAll']>[0];
 type SyncPayload = Omit<Extract<Parameters<MasterTransport['send']>[0], { type: 'sync' }>, 'playerID'>;
 type UpdateArgs = Parameters<Master['onUpdate']>;
+type Metadata = NonNullable<Awaited<ReturnType<Storage['fetch']>>['metadata']>;
 
 /**
  * Thin Master subclass (no boardgame.io patch): stock `Master.onUpdate`
@@ -102,7 +104,7 @@ export class PersistentMaster extends Master {
     } catch (error) {
       this.outbox.held = null;
       if (!(error instanceof StaleStateError)) throw error;
-      await this.rejectStale(matchID, playerID, credAction?.payload?.type, this.windowMs());
+      await this.rejectStale(matchID, playerID, credAction?.payload, this.windowMs());
       return { error: 'stale state rejected' };
     }
     this.outbox.held = null;
@@ -201,7 +203,10 @@ export class PersistentMaster extends Master {
    * every client when it lands, and later moves are bounded by their own
    * window instead of queueing behind this reload.
    */
-  private async rejectStale(matchID: string, playerID: string | null | undefined, actionType: unknown, waitMs: number) {
+  private async rejectStale(
+    matchID: string, playerID: string | null | undefined, payload: { type?: unknown; credentials?: string } | undefined, waitMs: number,
+  ) {
+    const actionType = payload?.type;
     // Only the match ID and the move name: never the action payload, which
     // carries the seat credentials.
     console.warn('Stale match state rejected; reconciling client', {
@@ -210,7 +215,7 @@ export class PersistentMaster extends Master {
       action: typeof actionType === 'string' ? actionType : undefined,
     });
     reportPersistenceFailure('stale-state-rejected', { matchID });
-    const reload = this.authoritativeSync(matchID).then((sync) => ({ sync }), () => undefined);
+    const reload = this.reload(matchID).then((loaded) => loaded, () => undefined);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const deadline = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), Math.max(waitMs, 0)); });
     const landed = await Promise.race([reload, deadline]).finally(() => clearTimeout(timer));
@@ -222,22 +227,45 @@ export class PersistentMaster extends Master {
       void this.resync(matchID);
       return;
     }
-    if (!landed.sync || playerID === undefined) return;
+    if (!landed.sync || playerID === undefined || playerID === null) return;
+    // The reply goes to whoever sent the move, who may never have registered
+    // for the seat: prove the credential they sent still owns it now.
+    const credentials = payload?.credentials;
+    const auth = (this as unknown as { auth?: Auth }).auth;
+    const current = !auth || await auth.authenticateCredentials({
+      playerID: String(playerID), credentials, metadata: landed.metadata,
+    } as never);
+    if (!current) return;
     this.downstream.send({ ...landed.sync, playerID: playerID as string });
   }
 
   /** The stored state as a `sync` payload, seat credentials stripped. */
   private async authoritativeSync(matchID: string): Promise<SyncPayload | undefined> {
-    const { state, metadata, initialState } = await this.storageAPI.fetch(matchID, {
+    return (await this.reload(matchID)).sync;
+  }
+
+  /**
+   * Reload the match and build its `sync`. The per-viewer filter only knows
+   * the seat a socket registered for, so before anything is sent every
+   * registered socket's credential is checked again against the reloaded
+   * seats, and sockets that no longer hold one are dropped.
+   */
+  private async reload(matchID: string): Promise<{ sync: SyncPayload | undefined; metadata: Metadata }> {
+    const { state, metadata, initialState, log } = await this.storageAPI.fetch(matchID, {
       state: true,
       metadata: true,
       initialState: true,
+      log: true,
     });
-    if (!state) return undefined;
+    if (this.storageAPI instanceof MemberPostgresStore) await this.storageAPI.seatMoved(matchID);
+    if (!state) return { sync: undefined, metadata: metadata! };
     const filteredMetadata = Object.values(metadata?.players ?? {}).map(
       ({ credentials: _credentials, ...player }) => player,
     );
-    return { type: 'sync', args: [matchID, { state, filteredMetadata, initialState, log: [] }] };
+    return {
+      sync: { type: 'sync', args: [matchID, { state, filteredMetadata, initialState, log: log ?? [] }] },
+      metadata: metadata!,
+    };
   }
 }
 
@@ -264,6 +292,20 @@ type SocketIOInternals = {
 type InitArgs = Parameters<SocketIO['init']>;
 type MatchQueue = { add<T>(task: () => Promise<T>): Promise<T> };
 type TrackedQueue = MatchQueue & { size: number; pending: number; onIdle(): Promise<void> };
+
+const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
+
+/**
+ * False when any string or key in the value holds a NUL or an unpaired
+ * surrogate, which PostgreSQL's jsonb rejects. Checks every field, used or not.
+ */
+export function storable(value: unknown, depth = 0): boolean {
+  if (typeof value === 'string') return !UNSTORABLE.test(value);
+  if (value === null || typeof value !== 'object') return true;
+  if (depth > 64) return false;
+  if (Array.isArray(value)) return value.every((child) => storable(child, depth + 1));
+  return Object.entries(value).every(([key, child]) => !UNSTORABLE.test(key) && storable(child, depth + 1));
+}
 
 /**
  * Queue a move on its match's queue (concurrency one), stamping its arrival
@@ -328,9 +370,11 @@ export class PersistentSocketIO extends SafeSocketIO {
       // must stop receiving the seat's hand, so drop them.
       db.seatMoved = async (matchID, playerID) => {
         const { metadata } = await db.fetch(matchID, { metadata: true });
-        const current = metadata?.players[Number(playerID)]?.credentials;
         for (const [socketID, client] of Array.from(internals.clientInfo)) {
-          if (client.matchID !== matchID || String(client.playerID) !== playerID || client.credentials === current) continue;
+          if (client.matchID !== matchID || client.playerID == null) continue;
+          if (playerID !== undefined && String(client.playerID) !== playerID) continue;
+          const current = metadata?.players[Number(client.playerID)]?.credentials;
+          if (credentialMatches(client.credentials, current)) continue;
           internals.removeClient(socketID);
           client.socket.disconnect(true);
         }
@@ -353,6 +397,12 @@ export class PersistentSocketIO extends SafeSocketIO {
       nsp.on('connection', (socket: Socket) => {
         socket.on('update', async (...args: UpdateArgs) => {
           const [action, stateID, matchID, playerID] = args;
+          // A string PostgreSQL's jsonb cannot hold would make every later
+          // write of this match fail: refuse it before it reaches state or log.
+          if (!storable(action)) {
+            console.warn('Rejected an action with text that cannot be stored', { matchID });
+            return;
+          }
           await queueUpdate(this.getMatchQueue(matchID), master(matchID, socket), [action, stateID, matchID, playerID]);
         });
         socket.on('sync', async (matchID: string, playerID: string, credentials?: string, numPlayers?: number) => {
