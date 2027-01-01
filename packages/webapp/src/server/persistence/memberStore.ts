@@ -305,8 +305,12 @@ export class MemberPostgresStore extends PostgresStore {
     const credentialHash = credential ? credentialKey(credential) : undefined;
     entry.writeStartedAt = Date.now();
     const write = this.sql.transaction(async (tx) => {
+      // Lock the match row, then read the proof before the write: the trigger
+      // removes the link when the credential changes.
+      await this.sql.lockStateId(tx, matchID);
+      const carriedJoinRequest = keepJoinRequest ? await this.seats.joinRequestOf(tx, matchID, playerID, userID) : null;
       await this.writeRow(tx, row);
-      await this.seats.link(tx, matchID, playerID, userID, { joinRequest, credentialHash, keepJoinRequest });
+      await this.seats.link(tx, matchID, playerID, userID, { joinRequest, credentialHash, keepJoinRequest, carriedJoinRequest });
     }).finally(() => {
       entry.writeStartedAt = undefined;
     }).then(() => {

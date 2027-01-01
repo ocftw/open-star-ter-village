@@ -521,7 +521,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     (sender.moves.bump as (...args: unknown[]) => void)({ extra: 'a\u0000b' });
     (sender.moves.bump as (...args: unknown[]) => void)({ extra: '\ud800' });
     await new Promise((resolve) => setTimeout(resolve, 300));
-    sender.stop();
+    clients.splice(0).forEach((client) => client.stop());
     const alice = connect(first.url, matchID, '0', credA);
     await until(() => Boolean(alice.getState()?.isConnected));
     alice.moves.bump();

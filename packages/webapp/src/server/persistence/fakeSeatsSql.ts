@@ -9,23 +9,31 @@ export class FakeSeatsSql implements SeatsSql {
     return (this.rows.get(matchID) ?? []).filter((row) => row.user_id === userID);
   }
 
+  async joinRequestOf(_tx: Tx, matchID: string, playerID: string, userID: string): Promise<string | null> {
+    return (this.rows.get(matchID) ?? [])
+      .find((row) => row.player_id === playerID && row.user_id === userID)?.join_request_hash ?? null;
+  }
+
   async link(
     _tx: Tx, matchID: string, playerID: string, userID: string,
-    { joinRequest, credentialHash, keepJoinRequest }: { joinRequest?: string; credentialHash?: string; keepJoinRequest?: boolean } = {},
+    { joinRequest, credentialHash, keepJoinRequest, carriedJoinRequest }: {
+      joinRequest?: string; credentialHash?: string; keepJoinRequest?: boolean; carriedJoinRequest?: string | null;
+    } = {},
   ): Promise<void> {
-    const rows = this.rows.get(matchID) ?? [];
-    const own = rows.find((row) => row.player_id === playerID && row.user_id === userID);
-    if (own) {
-      if (credentialHash && own.credential_hash !== credentialHash) {
-        this.rows.set(matchID, rows.map((row) => row === own
-          ? { ...row, credential_hash: credentialHash, join_request_hash: keepJoinRequest ? row.join_request_hash : null } : row));
-      }
-      return;
+    let rows = this.rows.get(matchID) ?? [];
+    const changed = rows.find((row) => row.player_id === playerID && row.user_id === userID);
+    if (changed && credentialHash && changed.credential_hash !== credentialHash) {
+      // Like the sync_match_seats trigger: the matches write that changed the
+      // credential already deleted the link, so link() below inserts anew.
+      rows = rows.filter((row) => row !== changed);
+      this.rows.set(matchID, rows);
     }
+    const own = rows.find((row) => row.player_id === playerID && row.user_id === userID);
+    if (own) return;
     if (rows.some((row) => row.user_id === userID)) throw new SeatConflictError('member-seated');
     if (rows.some((row) => row.player_id === playerID)) throw new SeatConflictError('seat-taken');
     this.rows.set(matchID, [...rows, {
-      player_id: playerID, user_id: userID, join_request_hash: joinRequest ?? null, credential_hash: credentialHash ?? null,
+      player_id: playerID, user_id: userID, join_request_hash: joinRequest ?? (keepJoinRequest ? carriedJoinRequest : null) ?? null, credential_hash: credentialHash ?? null,
     }]);
   }
 }
