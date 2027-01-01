@@ -7,6 +7,8 @@ export interface HeaderMember {
   available: boolean;
   notice: MemberNotice;
   nickname?: string;
+  /** Verified member ID, for server-side lookups only; never passed to a client component. */
+  userId?: string;
   signInHref: string;
   /** The session lookup failed: the visitor may be signed in, so this is not "signed out". */
   sessionUnavailable: boolean;
@@ -33,6 +35,7 @@ export async function resolveHeaderMember(destination: string): Promise<HeaderMe
     // but no sign-in provider yet is "coming soon".
     notice: authEnabled && !sessionUnavailable ? 'coming-soon' : 'unavailable',
     nickname,
+    userId: member?.id,
     signInHref: memberEntry(needsNickname ? '/onboarding' : '/sign-in', destination),
     sessionUnavailable,
     needsNickname,

@@ -16,6 +16,7 @@ import { MIGRATIONS } from './migrations';
 import { hostIdentity } from './hostToken';
 import { MemberPostgresStore, StaleStateError } from './memberStore';
 import { issueTestHostToken } from './testHostToken';
+import { ONGOING_SEATS_SQL } from '../members/memberMatches';
 import { startSlowConnectProxy } from './slowConnectProxy';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn(), init: jest.fn(), flush: jest.fn() }));
@@ -578,6 +579,77 @@ describeDb('PostgreSQL persistence (real database)', () => {
     expect(row).toEqual({ is_gameover: true, result: { winners: ['0'] } });
     expectNoSecrets();
   });
+  describe('moving a seat (#573)', () => {
+    const auth = async (sub: string) => ({
+      headers: { Authorization: `Bearer ${await issueTestHostToken(new TextEncoder().encode(SECRET), { sub })}`, 'Content-Type': 'application/json' },
+    });
+    const move = async (url: string, matchID: string, seat: string, sub: string, expectedSeatVersion = 0) => {
+      const response = await fetch(`${url}/games/counter/${matchID}/seats/${seat}/move`, {
+        method: 'POST', ...(await auth(sub)), body: JSON.stringify({ confirm: true, expectedSeatVersion }),
+      });
+      return { status: response.status, body: (await response.json()) as { playerCredentials: string } };
+    };
+    const memberSeats = async (lobby: LobbyClient, sub = 'member-1') => {
+      const host = await auth(sub);
+      const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, { headers: host.headers });
+      const a = await lobby.joinMatch('counter', matchID, { playerID: '0', playerName: 'Alice' }, { headers: host.headers });
+      const b = await lobby.joinMatch('counter', matchID, { playerID: '1', playerName: 'Bob' });
+      return { matchID, credA: a.playerCredentials, credB: b.playerCredentials };
+    };
+    const link = (id: string) => q<{ player_id: string; credential_hash: string; join_request_hash: string | null }>(
+      "select player_id, credential_hash, join_request_hash from match_seats where match_id = $1 and user_id = 'member-1'", [id]);
+
+    it('keeps the link through the sync trigger with the new hash, and survives a restart', async () => {
+      const first = await start(memberEnv());
+      const { matchID, credA } = await memberSeats(first.lobby);
+      const [before] = await link(matchID);
+      const moved = await move(first.url, matchID, '0', 'member-1');
+      expect(moved.status).toBe(200);
+      const [after] = await link(matchID);
+      expect(after.credential_hash).toBeTruthy();
+      expect(after.credential_hash).not.toBe(before.credential_hash);
+      expect(after.join_request_hash).toBeNull();
+      await servers.splice(0)[0].stop(2_000);
+
+      const second = await start(memberEnv());
+      await expect(second.lobby.leaveMatch('counter', matchID, { playerID: '0', credentials: credA })).rejects.toThrow(/403/);
+      const check = await fetch(`${second.url}/games/counter/${matchID}/seats/0/check`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credentials: moved.body.playerCredentials }),
+      });
+      expect(await check.json()).toMatchObject({ current: true, seatVersion: 1 });
+      expectNoSecrets();
+    });
+
+    it('known limit: an old process writing the old metadata after a move drops the link', async () => {
+      const { running, lobby, url } = await start(memberEnv());
+      const { matchID } = await memberSeats(lobby);
+      const store = running.persistence.store!;
+      const stale = JSON.parse(JSON.stringify((await store.fetch(matchID, { metadata: true })).metadata));
+      expect((await move(url, matchID, '0', 'member-1')).status).toBe(200);
+      expect(await link(matchID)).toHaveLength(1);
+      // Another process that never saw the move persists its copy of the metadata.
+      await admin.query('update matches set metadata = $2 where match_id = $1', [matchID, JSON.stringify(stale)]);
+      expect(await link(matchID)).toEqual([]);
+    });
+
+    it('lists only the member\'s own resumable seats and never reads credentials', async () => {
+      const { lobby } = await start(memberEnv());
+      const { matchID } = await memberSeats(lobby);
+      const { matchID: other } = await memberSeats(lobby, 'member-2');
+      const rows = await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION]);
+      expect(rows.rows.map((row) => row.match_id)).toEqual([matchID]);
+      expect(rows.fields.map((field) => field.name).sort()).toEqual(['created_at', 'match_id', 'player_id', 'player_name']);
+      expect(JSON.stringify(rows.rows)).not.toMatch(/credentials/);
+      await q('update matches set is_gameover = true where match_id = $1', [matchID]);
+      expect((await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION])).rows).toEqual([]);
+      await q('update matches set is_gameover = false, abandoned_at = now() where match_id = $1', [matchID]);
+      expect((await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION])).rows).toEqual([]);
+      await q('update matches set abandoned_at = null, game_version = $2 where match_id = $1', [matchID, 'other']);
+      expect((await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION])).rows).toEqual([]);
+      expect((await admin.query(ONGOING_SEATS_SQL, ['member-2', 24, GAME_VERSION])).rows.map((row) => row.match_id)).toEqual([other]);
+    });
+  });
+
 });
 
 function initial(): State {

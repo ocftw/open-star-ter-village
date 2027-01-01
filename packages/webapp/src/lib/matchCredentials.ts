@@ -8,6 +8,8 @@ export interface MatchCredentials {
   credential: string;
   playerName?: string;
   memberCreate?: boolean;
+  /** Version of the seat's credential; absent means 0. Bumped by each seat move. */
+  seatVersion?: number;
 }
 
 function getStorageKey(matchID: string): string {
@@ -23,7 +25,8 @@ function isMatchCredentials(value: unknown): value is MatchCredentials {
   return typeof candidate.matchID === 'string'
     && typeof candidate.playerID === 'string'
     && typeof candidate.credential === 'string'
-    && (candidate.playerName === undefined || typeof candidate.playerName === 'string');
+    && (candidate.playerName === undefined || typeof candidate.playerName === 'string')
+    && (candidate.seatVersion === undefined || typeof candidate.seatVersion === 'number');
 }
 
 export function saveCredentials(credentials: MatchCredentials): void {
@@ -61,4 +64,23 @@ export function listSavedSeats(): MatchCredentials[] {
     const seat = loadCredentials(key.slice(prefix.length));
     return seat ? [seat] : [];
   });
+}
+
+const MOVED_AWAY_PREFIX = 'open-star-ter-village.seat-moved';
+
+/**
+ * "This seat moved to another device" is remembered per match in
+ * localStorage, shared by every tab of this browser like the credential, so a
+ * reload never takes the seat back on its own. Only an explicit return clears it.
+ */
+export function markSeatMovedAway(matchID: string): void {
+  localStorage.setItem(`${MOVED_AWAY_PREFIX}.${matchID}`, '1');
+}
+
+export function isSeatMovedAway(matchID: string): boolean {
+  return localStorage.getItem(`${MOVED_AWAY_PREFIX}.${matchID}`) === '1';
+}
+
+export function clearSeatMovedAway(matchID: string): void {
+  localStorage.removeItem(`${MOVED_AWAY_PREFIX}.${matchID}`);
 }

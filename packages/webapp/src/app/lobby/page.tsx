@@ -1,6 +1,7 @@
 import { redirect } from 'next/navigation';
 import { leaveMemberSession } from '@/server/members/auth';
 import { resolveHeaderMember } from '@/server/members/headerMember';
+import { listOngoingSeats } from '@/server/members/memberMatches';
 import { memberCallback, memberEntry } from '@/lib/memberCallback';
 import Lobby from './Lobby';
 
@@ -19,5 +20,14 @@ export default async function LobbyPage({ searchParams }: {
   if (member.needsNickname) redirect(memberEntry('/onboarding', destination));
   const { available: memberAvailable, notice: memberNotice, sessionUnavailable } = member;
 
-  return <Lobby memberAvailable={memberAvailable} memberNotice={memberNotice} nickname={member.nickname} signOut={leaveMemberSession} destination={destination} pendingRoom={pendingRoom} sessionUnavailable={sessionUnavailable} />;
+  // Signed in with a nickname only; a failed lookup must not take the lobby down.
+  let ongoingGames: Awaited<ReturnType<typeof listOngoingSeats>> | null | undefined;
+  if (member.userId && member.nickname && !sessionUnavailable) {
+    ongoingGames = await listOngoingSeats(member.userId).catch(() => {
+      console.warn('Ongoing games lookup failed');
+      return null;
+    });
+  }
+
+  return <Lobby memberAvailable={memberAvailable} memberNotice={memberNotice} nickname={member.nickname} signOut={leaveMemberSession} destination={destination} pendingRoom={pendingRoom} sessionUnavailable={sessionUnavailable} ongoingGames={ongoingGames} />;
 }
