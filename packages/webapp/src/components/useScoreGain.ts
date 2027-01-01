@@ -2,6 +2,7 @@ import React from 'react';
 import {
   SCORE_GAIN_DURATION_MS,
   initialScoreGainState,
+  orderGains,
   scoreGainReducer,
   type ScoreFeed,
   type ScoreGain,
@@ -17,7 +18,7 @@ type Options = {
   durationMs?: number;
 };
 
-/** Queues the seated viewer's accepted positive score gains, one visible at a time. */
+/** Queues every player's accepted positive score gains for a seated viewer, one visible at a time. */
 export function useScoreGain({ resetKey, feed, playerID, durationMs = SCORE_GAIN_DURATION_MS }: Options): ScoreGain | null {
   const [state, dispatch] = React.useReducer(scoreGainReducer, initialScoreGainState);
   const cursor = React.useRef<{ key: string; epoch: number; count: number } | null>(null);
@@ -32,8 +33,7 @@ export function useScoreGain({ resetKey, feed, playerID, durationMs = SCORE_GAIN
     if (playerID === null || (reset && !synced)) return;
     // A sync empties the feed, so everything in it afterwards is live.
     for (const update of feed.updates.slice(synced ? 0 : previous.count)) {
-      const amount = update[playerID];
-      if (amount) dispatch({ type: 'gain', amount });
+      orderGains(update, playerID).forEach((gain) => dispatch({ type: 'gain', ...gain }));
     }
   }, [resetKey, feed, playerID]);
 

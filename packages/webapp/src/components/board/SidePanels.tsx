@@ -53,7 +53,7 @@ export function ScorePanel({ gameContext, gain = null }: { gameContext: GameCont
                     >
                       {name}
                     </span>
-                    {gain && you && (
+                    {gain?.playerID === id && (
                       <span className="influence-ranking-gain-anchor" data-testid="score-gain-anchor">
                         <ScoreGainPopup gain={gain} placement="desktop" />
                       </span>

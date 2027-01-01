@@ -70,13 +70,22 @@ describe('useScoreGain', () => {
     expect(result.current).toBeNull();
   });
 
-  it("is silent for observers and for other players' gains", () => {
+  it("shows other players' gains, one at a time and the viewer's own first", () => {
+    const view = (...updates: ScoreFeed['updates']) => props({ epoch: 1, updates }, { playerID: '1' });
+    const { result, rerender } = setup(view());
+    rerender(view({ 0: 1, 1: 2, 2: 3 }, { 0: 4 }));
+    const seen = [];
+    while (result.current) {
+      seen.push([result.current.playerID, result.current.amount]);
+      expire();
+    }
+    expect(seen).toEqual([['1', 2], ['0', 1], ['2', 3], ['0', 4]]);
+  });
+
+  it('is silent for observers', () => {
     const observer = setup(props(feed(1), { playerID: null }));
     observer.rerender(props(feed(1, 2), { playerID: null }));
     expect(observer.result.current).toBeNull();
-    const other = setup(props(feed(1), { playerID: '1' }));
-    other.rerender(props(feed(1, 2), { playerID: '1' }));
-    expect(other.result.current).toBeNull();
   });
 
   it('clears timers on unmount', () => {
@@ -88,7 +97,7 @@ describe('useScoreGain', () => {
 });
 
 describe('ScoreGain components', () => {
-  const gain = { id: 1, amount: 2 };
+  const gain = { id: 1, playerID: '0', amount: 2 };
   it('popup is aria-hidden text 影響力+N', () => {
     render(<ScoreGainPopup gain={gain} placement="desktop" />);
     const el = screen.getByTestId('score-gain-popup');
@@ -104,5 +113,10 @@ describe('ScoreGain components', () => {
     const region = screen.getByRole('status');
     expect(region.getAttribute('aria-live')).toBe('polite');
     expect(region.textContent).toBe('影響力+2');
+  });
+  it("names the scorer in the toast and the announcement of another player's gain", () => {
+    render(<><ScoreGainToast gain={gain} name="小明" /><ScoreGainAnnouncer gain={gain} name="小明" /></>);
+    expect(screen.getByTestId('score-gain-popup').textContent).toBe('小明 影響力+2');
+    expect(screen.getByRole('status').textContent).toBe('小明 影響力+2');
   });
 });

@@ -134,12 +134,13 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
     if (hasEnded) dispatch(resetAction());
   }, [hasEnded, dispatch]);
   const isMobile = useIsMobile();
-  // Only the seated viewer's own accepted gains; observers have no score to watch.
+  // Every player's accepted gains, for seated viewers only.
   const scoreGain = useScoreGain({
     resetKey: `${gameContext.matchID}:${playerID ?? 'observer'}:${gameContext.isConnected === false ? 'offline' : 'online'}`,
     feed: scoreFeed,
     playerID,
   });
+  const otherScorer = scoreGain && scoreGain.playerID !== playerID ? getPlayerName(matchData, scoreGain.playerID) : undefined;
   const startActive = actionAreaView === 'context' && currentAction === UserActionMoves.CreateProject;
   const start = useStartProject(gameContext, startActive);
   const startMountRef = React.useRef<HTMLDivElement>(null);
@@ -304,7 +305,7 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
       <div className="m-top">
         <GameHeader gameContext={gameContext} compact />
         <TurnStrip gameContext={gameContext} projectsRef={projectsRef} horizontal />
-        <ScoreGainToast gain={scoreGain} />
+        <ScoreGainToast gain={scoreGain} name={otherScorer} />
       </div>
       <main className="m-scroll" data-testid="mobile-scroll">
         {!canAct && actionArea}
@@ -395,7 +396,7 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
   );
   return (
     <RefillFlowProvider gameContext={gameContext}>
-      <ScoreGainAnnouncer gain={scoreGain} />
+      <ScoreGainAnnouncer gain={scoreGain} name={otherScorer} />
       <StartProjectContext.Provider value={start}>{layout}</StartProjectContext.Provider>
     </RefillFlowProvider>
   );

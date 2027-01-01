@@ -5,6 +5,9 @@
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { Client, LobbyClient } from 'boardgame.io/client';
+import { SocketIO } from 'boardgame.io/multiplayer';
+import { OpenStarTerVillage } from '../src/game/game';
 import { confirmButton, dismissRoundStartOverlay, endTurnButton, openActionPanel, selectDevPerspective, type DevPerspective } from './devTools';
 
 type Box = { left: number; top: number; right: number; bottom: number };
@@ -52,7 +55,7 @@ async function record(page: Page) {
         const hits = [
           ...Array.from(document.querySelectorAll('.influence-ranking-name')).filter((n) => n !== own && over(p, textBox(n))),
           ...Array.from(document.querySelectorAll('.influence-ranking-topline b')).filter((n) => over(p, box(n))),
-          ...Array.from(document.querySelectorAll('.influence-ranking h3')).filter((n) => over(p, textBox(n))),
+          ...Array.from(document.querySelectorAll('.influence-ranking h3, [data-testid="waiting-for-player-alert"]')).filter((n) => over(p, textBox(n))),
           ...Array.from(document.querySelectorAll('button, a[href]')).filter((n) => {
             // Only controls that are really on screen at that spot count, not ones scrolled under the header.
             const b = box(n);
@@ -257,4 +260,80 @@ test.describe('silence and layout changes', () => {
     expect(seen[seen.length - 1].t - seen[0].t).toBeLessThan(1500);
     expect(await said(page)).toEqual(['影響力+2']);
   });
+});
+
+test.describe("other players' gains in a real match", () => {
+  const gameName = 'OpenStarTerVillage';
+  const server = `http://localhost:${process.env.PLAYWRIGHT_GAME_SERVER_PORT ?? '3001'}`;
+  const lobby = new LobbyClient({ server });
+  const LONG = '名字非常非常長的玩家一號二號三號四號五號';
+
+  for (const { layout, scorer, use } of [
+    { layout: 'desktop', scorer: LONG, use: { viewport: { width: 1280, height: 832 } } },
+    { layout: 'mobile', scorer: '小明', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
+    { layout: 'mobile', scorer: LONG, use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
+  ] as const) {
+    test(`${layout}: a seated player sees whose gain it is, an observer sees none (${scorer.length} characters)`, async ({ browser }) => {
+      const { matchID } = await lobby.createMatch(gameName, {
+        numPlayers: 2, setupData: { forcedFirstEvent: 'increase_one_owned_project_contribution_value' },
+      });
+      const seats = await Promise.all([scorer, 'Bob'].map(async (playerName, index) => {
+        const playerID = String(index);
+        const joined = await lobby.joinMatch(gameName, matchID, { playerID, playerName });
+        return { matchID, playerID, playerName, credential: joined.playerCredentials };
+      }));
+      await lobby.updatePlayer(gameName, matchID, { playerID: '0', credentials: seats[0].credential, data: { started: true } });
+      const rival = Client({
+        game: OpenStarTerVillage, matchID, playerID: '0', credentials: seats[0].credential, multiplayer: SocketIO({ server }),
+      });
+      const seated = await browser.newContext(use);
+      const watching = await browser.newContext(use);
+      try {
+        rival.start();
+        await expect.poll(() => rival.getState()?.isConnected).toBe(true);
+        await seated.addInitScript((seat) => {
+          localStorage.setItem(`open-star-ter-village.match-credentials.${seat.matchID}`, JSON.stringify(seat));
+        }, seats[1]);
+        const bob = await seated.newPage();
+        const observer = await watching.newPage();
+        for (const page of [bob, observer]) {
+          await page.goto(`/game/${matchID}`);
+          await dismissRoundStartOverlay(page);
+          await record(page);
+        }
+        expect(await frames(bob)).toEqual([]);
+
+        rival.moves.removeAndRefillJobs([rival.getState()!.G.table.jobSlots[0].id]);
+
+        if (layout === 'desktop') {
+          // On the scorer's own row, so the name is not repeated.
+          await expect(bob.getByTestId(`ranking-row-${scorer}`).getByTestId('score-gain-popup')).toHaveText('影響力+1');
+        } else {
+          await expect(popup(bob)).toHaveText(`${scorer} 影響力+1`);
+          // However long the name is, the amount stays whole inside the toast.
+          const [toast, amount] = await popup(bob).evaluate((el) => [el, el.lastElementChild!].map((e) => e.getBoundingClientRect().right));
+          expect(amount).toBeLessThan(toast);
+        }
+        await expect(popup(bob)).toHaveCount(1);
+        await capture(bob, `other-player-${layout}-${scorer === LONG ? 'long' : 'short'}-name`);
+        await expect(popup(bob)).toHaveCount(0);
+        const seen = await frames(bob);
+        expect(seen.flatMap((f) => f.hits)).toEqual([]);
+        expect(seen.every((f) => f.popup.left >= 0 && f.popup.right <= use.viewport.width)).toBe(true);
+        expect(await said(bob)).toEqual([`${scorer} 影響力+1`]);
+        expect(await frames(observer)).toEqual([]);
+        expect(await said(observer)).toEqual([]);
+
+        // A reload takes the new score as the silent baseline.
+        await bob.reload();
+        await dismissRoundStartOverlay(bob);
+        await expect(status(bob)).toBeEmpty();
+        await expect(popup(bob)).toHaveCount(0);
+      } finally {
+        rival.stop();
+        await seated.close();
+        await watching.close();
+      }
+    });
+  }
 });

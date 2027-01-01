@@ -1486,21 +1486,26 @@ div.job-tile,
 }
 /* Rises up and to the right, so the first row's gain clears the 影響力排行 heading too. */
 .score-gain-popup--desktop { animation: score-gain-rise 1200ms linear forwards; }
+/* Hangs from the header's edge, in the gap above the 等待 banner that shows while others act. */
 .score-gain-toast {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% - 5px);
   left: 0; right: 0;
   display: flex; justify-content: center;
   pointer-events: none;
 }
 /* Solid, because the toast sits over whatever the board has scrolled under the header. */
 .score-gain-popup--mobile {
+  display: inline-flex;
+  gap: 4px;
   padding: 2px 10px;
   border: 2px solid var(--ink);
   border-radius: 999px;
   background: #fff;
   animation: score-gain-fade 1200ms linear forwards;
 }
+/* Names run up to 20 characters; the amount always stays readable. */
+.score-gain-popup__name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
 @keyframes score-gain-rise {
   0% { transform: translate(0, 0); opacity: 1; }
   18% { transform: translate(28px, -5px); }
