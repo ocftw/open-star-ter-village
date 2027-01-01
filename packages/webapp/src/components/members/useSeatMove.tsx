@@ -120,6 +120,7 @@ export function useSeatMove({
   const noAuto = React.useRef(false);
   const attempted = React.useRef(false);
   const checking = React.useRef<string | null>(null);
+  const verified = React.useRef<string | null>(null);
   const keptPromotion = React.useRef<string | null>(null);
 
   const adopt = React.useCallback((moved: { playerID: string; playerCredentials: string; playerName: string; seatVersion: number }) => {
@@ -219,14 +220,15 @@ export function useSeatMove({
     const slot = room.players.find((player) => player.id === Number(seat.playerID));
     if (!slot || seatVersionOfSlot(slot) === (seat.seatVersion ?? 0)) return;
     const key = `${seat.credential}:${seatVersionOfSlot(slot)}`;
-    if (checking.current === key) return;
+    if (checking.current === key || verified.current === key) return;
     checking.current = key;
     try {
       const result = await checkSeat(matchID, seat.playerID, seat.credential);
       if (!result.ok) return;
+      if (result.value.current) verified.current = key;
       if (!result.value.current) {
         handleMoved(seat);
-      } else if (isStored(seat)) {
+      } else if (isStored(seat) && result.value.seatVersion !== (seat.seatVersion ?? 0)) {
         const updated = { ...seat, seatVersion: result.value.seatVersion };
         saveCredentials(updated);
         setCredentials(updated);
