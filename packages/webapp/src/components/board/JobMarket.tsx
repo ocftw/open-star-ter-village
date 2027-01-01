@@ -268,13 +268,6 @@ export default function JobMarket({
           點人力卡右上角的 × 換掉，換好後按「確認人力」。
         </p>
       )}
-      <div className="job-market__score" role="status" aria-live="polite">
-        {flow.popup && (
-          <span key={flow.popup.key} className="job-market__score-popup" data-testid="score-popup">
-            影響力+{flow.popup.amount}
-          </span>
-        )}
-      </div>
       <Toast
         className="job-market__toast"
         open={flow.toastKey !== null}

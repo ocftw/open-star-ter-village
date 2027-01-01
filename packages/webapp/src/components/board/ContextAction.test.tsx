@@ -737,7 +737,6 @@ describe('換人力 refill flow (#496)', () => {
     advance(2500);
     // Gave up waiting: G is simply shown, no toast, no success.
     expect(screen.queryByText('已更換成新人力')).toBeNull();
-    expect(screen.queryByTestId('score-popup')).toBeNull();
     expect(screen.queryByTestId('refill-cancel')).toBeNull();
   });
 
@@ -756,7 +755,6 @@ describe('換人力 refill flow (#496)', () => {
     expect(rowIds()).toEqual(['A', 'EMPTY', 'EMPTY', 'D', 'E']);
     expect(screen.queryByTestId('job-card-B')).toBeNull();
     incomingAbsent();
-    expect(screen.getByTestId('score-popup').textContent).toBe('影響力+1');
     expect(screen.queryByText('已更換成新人力')).toBeNull();
     // Survivors close every gap, relative order kept, before any card is dealt.
     advance(240);
@@ -773,17 +771,15 @@ describe('換人力 refill flow (#496)', () => {
     expect(screen.getByTestId('job-card-n1').getAttribute('data-motion')).toBeNull();
     expect(screen.getByTestId('job-card-n2').getAttribute('data-motion')).toBe('deal');
     expect(screen.queryByText('已更換成新人力')).toBeNull();
-    // The last landing opens the toast, separate from the score popup.
+    // The last landing opens the toast.
     advance(520);
     expect(rowIds()).toEqual(['A', 'D', 'E', 'n1', 'n2']);
     expect(screen.getByText('已更換成新人力')).toBeTruthy();
-    expect(screen.getByTestId('score-popup').textContent).toBe('影響力+1');
     expect(screen.getByTestId('job-market-count').textContent).toBe('JOB MARKET · 5 CARDS');
     expect(document.querySelector('[data-motion]')).toBeNull();
     expect(document.querySelector('.push-in, [data-motion="push-in"]')).toBeNull();
     advance(2000);
     expect(screen.queryByText('已更換成新人力')).toBeNull();
-    expect(screen.queryByTestId('score-popup')).toBeNull();
         expect(jest.getTimerCount()).toBe(0);
   });
 
@@ -810,7 +806,6 @@ describe('換人力 refill flow (#496)', () => {
 
       rerender();
       expect(rowIds()).toEqual(['EMPTY', ...survivors]);
-      expect(screen.getByTestId('score-popup').textContent).toBe('影響力+1');
       advance(REFILL_TIMING.empty + REFILL_TIMING.shift);
       expect(rowIds()).toEqual(liveIds);
       expect(screen.getByTestId(`job-card-${incoming}`).getAttribute('data-motion')).toBe('deal');
@@ -844,7 +839,6 @@ describe('換人力 refill flow (#496)', () => {
       expect(rowIds()).toEqual(oldIds);
       advance(REFILL_TIMING.reject);
       expect(screen.queryByText('已更換成新人力')).toBeNull();
-      expect(screen.queryByTestId('score-popup')).toBeNull();
     } finally {
       error.mockRestore();
       client.stop();
@@ -871,7 +865,6 @@ describe('換人力 refill flow (#496)', () => {
     expect(rowIds()).toEqual(['A', 'D', 'E', 'n1', 'n2']);
     expect(document.querySelector('[data-motion], [data-testid="job-slot-empty"]')).toBeNull();
     expect(screen.getByText('已更換成新人力')).toBeTruthy();
-    expect(screen.getByTestId('score-popup').textContent).toBe('影響力+1');
   });
 
   it('drops the pending refill on a turn change and when another action is chosen', () => {

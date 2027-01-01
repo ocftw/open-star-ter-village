@@ -2,6 +2,7 @@ import type { State } from 'boardgame.io';
 import type { Client } from 'boardgame.io/client';
 import type { ClientGameState } from '@/game';
 import { observeSnapshot, type CompletedProject, type CompletedProjectsSession } from './completedProjects';
+import { EMPTY_SCORE_FEED, observeScores, type ScoreFeed, type ScoreSession } from './scoreGain';
 
 type ClientOptions = Parameters<typeof Client>[0];
 type TransportFactory = NonNullable<ClientOptions['multiplayer']>;
@@ -13,6 +14,7 @@ const publicState = (state: unknown) => state as State<ClientGameState> | null;
 /** Observe accepted public states once per mounted client, independent of React renders. */
 export function createCompletedProjectsClient(createTransport: TransportFactory) {
   let session: CompletedProjectsSession | null = null;
+  let scores: ScoreSession | null = null;
   let awaitingSync = true;
   let incoming: { matchID: string; connected: boolean } | undefined;
 
@@ -44,7 +46,10 @@ export function createCompletedProjectsClient(createTransport: TransportFactory)
       dispatch(action) {
         const previous = publicState(store.getState());
         const result = store.dispatch(action);
-        if (action.type === 'RESET') session = null;
+        if (action.type === 'RESET') {
+          session = null;
+          scores = null;
+        }
 
         const sync = action.type === 'SYNC';
         const live = action.type === 'UPDATE' || action.type === 'PATCH';
@@ -61,6 +66,7 @@ export function createCompletedProjectsClient(createTransport: TransportFactory)
             board: state.G.table.projectBoard,
             sync,
           });
+          scores = observeScores(scores, { matchID: incoming.matchID, totals: state.G.table.scoreBoard, sync });
         }
         return result;
       },
@@ -72,6 +78,9 @@ export function createCompletedProjectsClient(createTransport: TransportFactory)
     multiplayer,
     entriesFor(matchID: string) {
       return session?.matchID === matchID ? session.entries : EMPTY_ENTRIES;
+    },
+    scoreFeedFor(matchID: string): ScoreFeed {
+      return scores?.matchID === matchID ? scores.feed : EMPTY_SCORE_FEED;
     },
   };
 }
