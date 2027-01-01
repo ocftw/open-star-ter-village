@@ -1924,6 +1924,9 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 @media (min-width: 900px) {
   /* Bounded by the upper track (see issue 492 board-col--center), not the viewport. */
   .project-area { overflow-y: auto; }
+  /* overflow-y:auto also clips x: give the 7px generalHint halo and focus ring inline room
+     without moving anything (equal padding and negative margin). */
+  .project-area { padding-inline: 8px; margin-inline: -8px; }
 }
 @media (max-width: 899px) {
   .project-area-grid { grid-template-columns: 1fr; }

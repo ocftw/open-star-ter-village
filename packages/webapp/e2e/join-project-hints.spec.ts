@@ -1,7 +1,7 @@
 /**
  * #508 join-project hints on /dev?seed=e2e-2: after three projects are started,
  * 加入專案 lights matching rows, fades the rest, and keeps the selected job tile
- * a single orange ring that does not move.
+ * a single orange ring that does not move (JOIN-A1 to A3, A6, A7).
  */
 import { expect, test, type Page } from '@playwright/test';
 import { confirmButton, endTurnButton, dismissRoundStartOverlay, selectDevPerspective, openActionPanel, type DevPerspective } from './devTools';
@@ -40,42 +40,118 @@ async function prepare(page: Page) {
   await expect(panel(page)).toHaveAttribute('data-mode', 'idle');
 }
 
+const JOB = '工程師';
+const OTHER_JOB = '社群行銷';
+const HINT = '點選亮起的專案。';
+
+const card = (page: Page, name: string) => page.locator('[data-testid^="project-slot-"], [data-testid^="projectSlot-"]').filter({ hasText: name });
+const jobCard = (page: Page, name: string) => page.locator(`[data-testid^="job-card-"][data-job-name="${name}"]`).first();
+
 for (const [width, height] of [[1280, 900], [390, 844]] as const) {
   test(`join hints at ${width}px`, async ({ page }, testInfo) => {
-    test.setTimeout(180_000);
+    test.setTimeout(240_000);
+    const mobile = width < 500;
     await page.setViewportSize({ width, height });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await prepare(page);
 
     await openActionPanel(page);
     await page.getByTestId('action-recruit').click();
-    if (width < 500) await page.getByTestId('dock-action').click(); // close the sheet to see the board
+    // BoardGame closes the mobile sheet by itself when 加入專案 is selected.
+    const dock = page.getByTestId('dock-action');
+    if (mobile) await expect(dock).toHaveAttribute('aria-expanded', 'false');
 
     const lit = page.locator('.project-card__progress-row--hinted');
     const faded = page.locator('[data-join-unavailable]');
     const glowing = page.locator('.project-card--generalHint');
+    const litRows = (name: string) => card(page, name).locator('.project-card__progress-row--hinted');
+    const litNames = async (name: string) =>
+      card(page, name).locator('.project-card__progress-row--hinted [title]').evaluateAll((els) => els.map((el) => el.getAttribute('title')));
+    const hintText = async () => {
+      if (mobile) await openActionPanel(page);
+      const text = (await panel(page).textContent()) ?? '';
+      if (mobile) {
+        await dock.click();
+        await expect(dock).toHaveAttribute('aria-expanded', 'false');
+      }
+      return text;
+    };
 
     // JOIN-A3: nothing picked, joinable projects glow and no rows are lit.
     expect(await glowing.count()).toBeGreaterThan(0);
     await expect(lit).toHaveCount(0);
     await expect(faded).toHaveCount(0);
+    expect(await hintText()).not.toContain(HINT);
     await page.screenshot({ path: testInfo.outputPath(`unselected-${width}.png`) });
-
-    // Pick a job card: glow gone, rows lit, unavailable projects faded.
-    const job = page.locator('[data-testid^="job-card-"]').first();
-    const before = await job.boundingBox();
-    await job.scrollIntoViewIfNeeded();
-    await job.click();
-    await expect(glowing).toHaveCount(0);
-    expect(await lit.count() + await faded.count()).toBeGreaterThan(0);
-    for (const card of await faded.all()) {
-      await expect(card.locator('.project-card__control')).toHaveCount(0);
+    if (!mobile) {
+      // The halo of the leftmost card is not cut by the scrolling .project-area.
+      const area = page.locator('.project-area');
+      const areaBox = (await area.boundingBox())!;
+      const firstBox = (await card(page, '國民法官').boundingBox())!;
+      expect(firstBox.x - areaBox.x).toBeGreaterThanOrEqual(7);
+      expect(areaBox.x + areaBox.width - (firstBox.x + firstBox.width)).toBeGreaterThanOrEqual(7);
+      expect(await area.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     }
-    // JOIN-A6: single ring, no movement.
-    const after = await job.boundingBox();
-    expect(after).toEqual(before);
+
+    // Pick the 工程師 card: glow gone, only the 工程師 row lit, the rest faded.
+    const job = jobCard(page, JOB);
+    await job.scrollIntoViewIfNeeded();
+    const before = await job.boundingBox();
+    await job.click();
+    await expect(job).toHaveAttribute('data-selected', 'true');
+    await expect(glowing).toHaveCount(0);
+    for (const name of ['國民法官', 'Panoramax']) {
+      await expect(litRows(name)).toHaveCount(1);
+      expect(await litNames(name)).toEqual([JOB]);
+      await expect(card(page, name)).not.toHaveAttribute('data-join-unavailable', /.*/);
+    }
+    const blocked = card(page, '公共政策網路參與平臺');
+    await expect(blocked).toHaveAttribute('data-join-unavailable', 'true');
+    await expect(blocked.locator('.project-card__control')).toHaveCount(0);
+    await expect(blocked.locator('.project-card__progress-row--hinted')).toHaveCount(0);
+    await blocked.click({ force: true }); // pointer
+    await blocked.focus();
+    await page.keyboard.press('Enter'); // keyboard
+    await page.keyboard.press('Space');
+    await expect(page.locator('.project-card--focused')).toHaveCount(0);
+    await expect(blocked).toHaveAttribute('data-join-unavailable', 'true');
+    expect(await hintText()).toContain(HINT);
+
+    // JOIN-A6: single ring, no movement, ring not clipped by the market.
+    expect(await job.boundingBox()).toEqual(before);
     await expect(job).toHaveCSS('outline-style', 'none');
-    await page.screenshot({ path: testInfo.outputPath(`selected-${width}.png`) });
+    const clipper = page.locator('.market-carousel__row, .job-market').first();
+    const box = (await job.boundingBox())!;
+    const clip = (await clipper.boundingBox())!;
+    expect(box.x - 2).toBeGreaterThanOrEqual(clip.x);
+    expect(box.y - 2).toBeGreaterThanOrEqual(clip.y);
+    expect(box.x + box.width + 2).toBeLessThanOrEqual(clip.x + clip.width);
+    expect(box.y + box.height + 2).toBeLessThanOrEqual(clip.y + clip.height);
+    await page.screenshot({ path: testInfo.outputPath(`job-selected-${width}.png`) });
+
+    // Select 國民法官: keeps the ring and its lit row.
+    const judge = card(page, '國民法官');
+    await judge.locator('.project-card__control').click();
+    await expect(judge).toHaveClass(/project-card--focused/);
+    expect(await litNames('國民法官')).toEqual([JOB]);
+    await page.screenshot({ path: testInfo.outputPath(`both-selected-${width}.png`) });
+
+    // Change to 社群行銷: 國民法官 no longer fits but stays ringed, unfaded and deselectable.
+    await jobCard(page, OTHER_JOB).scrollIntoViewIfNeeded();
+    await jobCard(page, OTHER_JOB).click();
+    await expect(judge).toHaveClass(/project-card--focused/);
+    await expect(judge).not.toHaveAttribute('data-join-unavailable', /.*/);
+    await judge.locator('.project-card__control').click();
+    await expect(judge).not.toHaveClass(/project-card--focused/);
+    await expect(judge).toHaveAttribute('data-join-unavailable', 'true');
+    await expect(judge.locator('.project-card__control')).toHaveCount(0);
+
+    // Keyboard focus: the black :focus-visible outline shows on the job card.
+    const key = jobCard(page, OTHER_JOB);
+    await page.keyboard.press('Shift');
+    await key.focus();
+    await expect(key).toHaveCSS('outline-style', 'solid');
+    await expect(key).toHaveCSS('outline-width', '3px');
 
     // Cancel clears every hint (JOIN-A7).
     await openActionPanel(page);
