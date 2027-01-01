@@ -137,6 +137,20 @@ describe('a new device', () => {
     expect(mockMove).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['the lookup fails', () => mockMine.mockResolvedValue({ ok: false, reason: 'unavailable' })],
+    ['the move is rate limited', () => mockMove.mockResolvedValue({ ok: false, reason: 'limited' })],
+    ['the request throws', () => mockMine.mockRejectedValue(new Error('offline'))],
+  ])('keeps the return button when %s', async (_label, breakIt) => {
+    markSeatMovedAway('room-1');
+    mockMine.mockResolvedValue({ ok: true, value: { ...mySeat, connected: false } });
+    breakIt();
+    const view = render(page());
+    fireEvent.click(await view.findByTestId('seat-return'));
+    await waitFor(() => expect(view.getByRole('alert')).toBeTruthy());
+    expect(view.getByTestId('seat-return')).toBeTruthy();
+  });
+
   it('does nothing for a visitor who is not signed in', async () => {
     const view = render(page(null));
     await waitFor(() => expect(view.getByTestId('board')).toBeTruthy());
@@ -287,6 +301,29 @@ describe('a seat that moved and was then promoted to host', () => {
     await act(() => mockPollMatch());
     await act(() => mockPollMatch());
     expect(mockCheck).toHaveBeenCalledTimes(calls);
+  });
+
+  it('checks a kept credential again once the vacated seat itself moves', async () => {
+    saveCredentials(oldSeat);
+    const reseated = (seatVersion: number): LobbyMatch => room(0, {
+      players: [
+        { id: 0, name: 'Dave', data: { promotedFromSeat: '1' } },
+        { id: 1, name: 'Bob', seatVersion },
+        { id: 2, name: 'Carol' },
+      ] as LobbyMatch['players'],
+    });
+    mockGetMatch.mockImplementation(async () => reseated(0));
+    mockCheck.mockImplementation(async (_match: string, seat: string) => ({ ok: true, value: { current: seat === '1', seatVersion: 0 } }));
+    const view = render(page());
+    await view.findByTestId('seat-grid');
+    await act(() => mockPollMatch());
+    await flush();
+
+    mockGetMatch.mockImplementation(async () => reseated(1));
+    mockCheck.mockResolvedValue({ ok: true, value: { current: false, seatVersion: 1 } });
+    await act(() => mockPollMatch());
+    await waitFor(() => expect(view.getByTestId('seat-moved-notice')).toBeTruthy());
+    expect(loadCredentials('room-1')).toBeNull();
   });
 });
 

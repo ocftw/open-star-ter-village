@@ -145,7 +145,9 @@ export function useSeatMove({
   /** Look the seat up and move it. `manual`: the member pressed the button, so failures are shown. */
   const run = React.useCallback(async (manual: boolean) => {
     const fail = (reason: SeatCallFailure) => {
-      if (manual) notify(FAILURE_COPY[reason] ?? GENERIC_FAILURE, 'error');
+      if (!manual) return;
+      if (reason !== 'no-seat') holdBack(); // keep the button, so the member can try again
+      notify(FAILURE_COPY[reason] ?? GENERIC_FAILURE, 'error');
     };
     const found = await fetchMySeat(matchID);
     if (!found.ok) return fail(found.reason);
@@ -206,12 +208,16 @@ export function useSeatMove({
       return;
     }
     if (promotedFromSeat(room, seat)) {
-      if (keptPromotion.current === seat.credential || checking.current) return;
+      // Either seat may move again later: judge once per pair of versions.
+      const versions = ['0', seat.playerID].map((id) =>
+        seatVersionOfSlot(room.players.find((player) => player.id === Number(id))));
+      const key = [seat.credential, ...versions].join(':');
+      if (keptPromotion.current === key || checking.current) return;
       checking.current = seat.credential;
       try {
         const moved = await promotedSeatMoved(room, seat);
         if (moved) handleMoved(seat);
-        else keptPromotion.current = seat.credential;
+        else keptPromotion.current = key;
       } finally {
         checking.current = null;
       }
@@ -259,7 +265,10 @@ export function useSeatMove({
     noAuto.current = false;
     attempted.current = true;
     setCanReturn(false);
-    void run(true).then(() => undefined, () => notify(GENERIC_FAILURE, 'error'));
+    run(true).catch(() => {
+      holdBack();
+      notify(GENERIC_FAILURE, 'error');
+    });
   };
 
   const dialogs = (
