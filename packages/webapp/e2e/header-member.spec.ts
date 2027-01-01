@@ -66,6 +66,11 @@ for (const viewport of [DESKTOP, ...PHONES]) {
       await evidence(page, 'game-leave-dialog');
       await page.getByTestId('exit-cancel').click();
       await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
+      await expect(page.getByTestId('header-leave')).toBeFocused();
+      await page.getByTestId('header-leave').click();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
+      await expect(page.getByTestId('header-leave')).toBeFocused();
       expect(page.url()).toBe(url);
 
       await openActionPanel(page);
@@ -79,6 +84,21 @@ for (const viewport of [DESKTOP, ...PHONES]) {
     });
   });
 }
+
+test('the leave dialog stays open when the layout swaps at 900px', async ({ page }) => {
+  await page.setViewportSize({ width: 899, height: 844 });
+  await page.goto('/dev?seed=e2e-2');
+  await dismissRoundStartOverlay(page);
+  await page.getByTestId('header-leave').click();
+  await page.setViewportSize({ width: 900, height: 844 });
+  await expect(page.getByTestId('mobile-dock')).toHaveCount(0);
+  await expect(page.getByTestId('exit-dialog')).toBeVisible();
+  await page.setViewportSize({ width: 899, height: 844 });
+  await expect(page.getByTestId('mobile-dock')).toBeVisible();
+  await expect(page.getByTestId('exit-dialog')).toBeVisible();
+  await page.getByTestId('exit-cancel').click();
+  await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
+});
 
 test('a member signs in from Home, and the game room shows only leave until they are back', async ({ page }) => {
   test.setTimeout(100_000);

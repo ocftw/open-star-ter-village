@@ -52,7 +52,7 @@ describe('shared application header shell', () => {
     const lobbyHasLogo = lobby.hasLogoLink;
     lobby.unmount();
 
-    const game = shellOf(<GameHeader gameContext={gameContext} />);
+    const game = shellOf(<GameHeader gameContext={gameContext} onLeave={jest.fn()} />);
     expect(game.style).toEqual(lobbyStyle);
     expect(lobbyHasLogo).toBe(true);
     expect(game.hasLogoLink).toBe(false);
@@ -63,14 +63,14 @@ describe('shared application header shell', () => {
     const lobbyStyle = lobby.style;
     lobby.unmount();
 
-    const game = shellOf(<GameHeader gameContext={gameContext} />);
+    const game = shellOf(<GameHeader gameContext={gameContext} onLeave={jest.fn()} />);
     expect(game.el.style.position).toBe('sticky');
     // Resting visual treatment (colors, divider, height) matches the lobby.
     expect(game.style).toEqual(lobbyStyle);
   });
 
   it('shows Leave without the round pill or player chips (#553)', () => {
-    render(<GameHeader gameContext={gameContext} />);
+    render(<GameHeader gameContext={gameContext} onLeave={jest.fn()} />);
     expect(screen.queryByTestId('header-round')).toBeNull();
     expect(screen.queryByTestId('round-progress')).toBeNull();
     expect(screen.getByRole('button', { name: '離開 LEAVE' })).toBeTruthy();
@@ -78,7 +78,7 @@ describe('shared application header shell', () => {
   });
 
   it('compact mobile variant: full wordmark and leave, no pill, menu or rules (#522, #547)', () => {
-    const compact = shellOf(<GameHeader gameContext={gameContext} compact />);
+    const compact = shellOf(<GameHeader gameContext={gameContext} compact onLeave={jest.fn()} />);
     expect(compact.hasLogoLink).toBe(false);
     expect(compact.el.textContent).toContain('開源星手村');
     expect(screen.queryByTestId('header-round')).toBeNull();
@@ -92,7 +92,7 @@ describe('shared application header shell', () => {
   });
 
   it('desktop surfaces keep the full wordmark', () => {
-    const desktop = shellOf(<GameHeader gameContext={gameContext} />);
+    const desktop = shellOf(<GameHeader gameContext={gameContext} onLeave={jest.fn()} />);
     expect(desktop.el.textContent).toContain('開源星手村');
   });
 

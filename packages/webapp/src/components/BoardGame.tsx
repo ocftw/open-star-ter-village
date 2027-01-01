@@ -35,6 +35,7 @@ import { ProfessionPicker, getEligibleTargetJobNames } from './board/professionP
 import { Modal, PLAYER_COLORS, StickerButton, Toast } from '@/components/design';
 import { ScoreBoardSelector } from '@/game/store/slice/scoreBoard';
 import { getPlayerName } from './playerNameMap';
+import ExitDialog from './board/ExitDialog';
 import GameHeader from './board/GameHeader';
 import HandPanel from './board/HandPanel';
 import JobMarket from './board/JobMarket';
@@ -210,6 +211,9 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   const hand = playerID !== null && <HandPanel gameContext={gameContext} layout={isMobile ? 'strip' : 'rail'} />;
   const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
   const [dockOpen, setDockOpen] = React.useState(false);
+  // Held above the layout swap so rotating a device keeps the leave dialog open.
+  const [exitOpen, setExitOpen] = React.useState(false);
+  const openExit = () => setExitOpen(true);
   React.useEffect(() => setDockOpen(false), [gameContext.matchID, ctx.turn, ctx.currentPlayer, playerID]);
   // Choosing a board action hands the screen back to the cards; 行動 reopens the container (#521).
   React.useEffect(() => {
@@ -286,7 +290,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
       className="m-board"
     >
       <div className="m-top">
-        <GameHeader gameContext={gameContext} compact />
+        <GameHeader gameContext={gameContext} compact onLeave={openExit} />
         <TurnStrip gameContext={gameContext} projectsRef={projectsRef} horizontal />
       </div>
       <main className="m-scroll" data-testid="mobile-scroll">
@@ -326,7 +330,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
         backgroundSize: '22px 22px',
       }}
     >
-      <GameHeader gameContext={gameContext} />
+      <GameHeader gameContext={gameContext} onLeave={openExit} />
 
       <div
         className="board-upper"
@@ -378,6 +382,9 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   return (
     <RefillFlowProvider gameContext={gameContext}>
       <StartProjectContext.Provider value={start}>{layout}</StartProjectContext.Provider>
+      {/* Mounted lazily: ExitDialog uses the app router, which only exists
+          once the user can actually open it. */}
+      {exitOpen && <ExitDialog open onClose={() => setExitOpen(false)} matchID={gameContext.matchID} />}
     </RefillFlowProvider>
   );
 };

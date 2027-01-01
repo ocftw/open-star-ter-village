@@ -1,7 +1,6 @@
 import React from 'react';
 import { AppHeader, Button } from '@/components/design';
 import { GameContext } from '@/components/GameContextHelpers';
-import ExitDialog from './ExitDialog';
 import RoundProgress from './RoundProgress';
 
 /**
@@ -13,12 +12,13 @@ import RoundProgress from './RoundProgress';
 export default function GameHeader({
   gameContext,
   compact = false,
+  onLeave,
 }: {
   gameContext: GameContext;
   compact?: boolean;
+  /** Opens the leave confirmation; the board owns it so it survives a layout swap. */
+  onLeave: () => void;
 }) {
-  const [exitOpen, setExitOpen] = React.useState(false);
-
   return (
     <AppHeader
       sticky
@@ -33,13 +33,10 @@ export default function GameHeader({
             className="game-header-action"
             data-testid="header-leave"
             aria-label="離開 LEAVE"
-            onClick={() => setExitOpen(true)}
+            onClick={onLeave}
           >
             離開{!compact && <> <span className="tag-en">LEAVE</span></>}
           </Button>
-          {/* Mounted lazily: ExitDialog uses the app router, which only exists
-              once the user can actually open it. */}
-          {exitOpen && <ExitDialog open onClose={() => setExitOpen(false)} matchID={gameContext.matchID} />}
         </>
       }
     />

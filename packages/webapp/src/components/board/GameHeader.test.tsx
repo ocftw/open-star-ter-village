@@ -9,9 +9,6 @@ import { RuleMutator } from '@/game/store/slice/rule';
 import { GameMemberProvider } from '@/components/members/GameMemberContext';
 import type { GameContext } from '@/components/GameContextHelpers';
 
-const mockPush = jest.fn();
-jest.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }));
-
 const ctx = { G: { table: { round: 2, eventSlot: null } }, matchID: 'm1' } as unknown as GameContext;
 
 describe('GameHeader round progress (#553)', () => {
@@ -23,18 +20,18 @@ describe('GameHeader round progress (#553)', () => {
   };
 
   it('compact header shows the non-interactive chip and desktop keeps no round pill', () => {
-    const compact = render(<GameHeader gameContext={withRules(2)} compact />);
+    const compact = render(<GameHeader gameContext={withRules(2)} compact onLeave={jest.fn()} />);
     const chip = compact.getByTestId('round-progress');
     expect(chip.getAttribute('aria-label')).toBe('第 2 輪，共 6 輪 · Round 2 of 6');
     expect(chip.querySelector('button, a')).toBeNull();
     compact.unmount();
-    const desktop = render(<GameHeader gameContext={withRules(2)} />);
+    const desktop = render(<GameHeader gameContext={withRules(2)} onLeave={jest.fn()} />);
     expect(desktop.queryByTestId('header-round')).toBeNull();
     expect(desktop.queryByTestId('round-progress')).toBeNull();
   });
 
   it('compact header has no chip before round 1', () => {
-    const { queryByTestId } = render(<GameHeader gameContext={withRules(0)} compact />);
+    const { queryByTestId } = render(<GameHeader gameContext={withRules(0)} compact onLeave={jest.fn()} />);
     expect(queryByTestId('round-progress')).toBeNull();
   });
 });
@@ -44,7 +41,7 @@ describe('GameHeader controls (#547)', () => {
 
   it.each([false, true])('leave is the only control, also for a signed-in member (compact=%s)', (compact) => {
     const { getByTestId } = render(
-      <GameMemberProvider value={signedIn}><GameHeader gameContext={ctx} compact={compact} /></GameMemberProvider>,
+      <GameMemberProvider value={signedIn}><GameHeader gameContext={ctx} compact={compact} onLeave={jest.fn()} /></GameMemberProvider>,
     );
     const header = getByTestId('app-header');
     expect(Array.from(header.querySelectorAll('a, button, summary, input, [tabindex]'))).toEqual([getByTestId('header-leave')]);
@@ -52,13 +49,10 @@ describe('GameHeader controls (#547)', () => {
     expect(header.textContent).not.toMatch(/RULES|規則|Dana|登入/);
   });
 
-  it.each([false, true])('leave asks first, and cancel stays in the game (compact=%s)', (compact) => {
-    const { getByRole, getByTestId, queryByTestId } = render(<GameHeader gameContext={ctx} compact={compact} />);
-    expect(queryByTestId('exit-dialog')).toBeNull();
+  it.each([false, true])('leave calls onLeave (compact=%s)', (compact) => {
+    const onLeave = jest.fn();
+    const { getByRole } = render(<GameHeader gameContext={ctx} compact={compact} onLeave={onLeave} />);
     fireEvent.click(getByRole('button', { name: '離開 LEAVE' }));
-    expect(getByRole('dialog', { name: '要離開嗎？' })).toBeTruthy();
-    fireEvent.click(getByTestId('exit-cancel'));
-    expect(queryByTestId('exit-dialog')).toBeNull();
-    expect(mockPush).not.toHaveBeenCalled();
+    expect(onLeave).toHaveBeenCalledTimes(1);
   });
 });
