@@ -2352,7 +2352,8 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
     flex: 0 1 auto;
   }
   .contribution-stage > .project-area {
-    padding-bottom: var(--contribution-bar-space, 0);
+    /* Without the bar, 8px keep the halo of the last row unclipped at the end of the scroll. */
+    padding-bottom: max(8px, var(--contribution-bar-space, 0px));
     scroll-padding-bottom: var(--contribution-bar-space, 0);
   }
   .contribution-mount {

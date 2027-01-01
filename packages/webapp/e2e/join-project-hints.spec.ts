@@ -91,12 +91,23 @@ for (const [width, height] of [[1280, 900], [390, 844]] as const) {
       expect(firstBox.x - areaBox.x).toBeGreaterThanOrEqual(7);
       expect(areaBox.x + areaBox.width - (firstBox.x + firstBox.width)).toBeGreaterThanOrEqual(7);
       expect(await area.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      // Nor is the halo of the last row, once scrolled to the end.
+      await area.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      const lastBox = (await page.locator('.project-area .project-card').last().boundingBox())!;
+      expect(areaBox.y + areaBox.height - (lastBox.y + lastBox.height)).toBeGreaterThanOrEqual(7);
+      await area.evaluate((el) => { el.scrollTop = 0; });
     }
 
     // Pick the 工程師 card: glow gone, only the 工程師 row lit, the rest faded.
     const job = jobCard(page, JOB);
     await job.scrollIntoViewIfNeeded();
-    const before = await job.boundingBox();
+    // Measured against the market, not the page: a click can scroll the page to clear the mobile dock.
+    const market = page.locator('.job-market').first();
+    const placeInMarket = async () => {
+      const [tile, frame] = [(await job.boundingBox())!, (await market.boundingBox())!];
+      return [tile.x - frame.x, tile.y - frame.y, tile.width, tile.height].map(Math.round);
+    };
+    const before = await placeInMarket();
     await job.click();
     await expect(job).toHaveAttribute('data-selected', 'true');
     await expect(glowing).toHaveCount(0);
@@ -118,7 +129,7 @@ for (const [width, height] of [[1280, 900], [390, 844]] as const) {
     expect(await hintText()).toContain(HINT);
 
     // JOIN-A6: single ring, no movement, ring not clipped by the market.
-    expect(await job.boundingBox()).toEqual(before);
+    expect(await placeInMarket()).toEqual(before);
     await expect(job).toHaveCSS('outline-style', 'none');
     const clipper = page.locator('.market-carousel__row, .job-market').first();
     const box = (await job.boundingBox())!;
