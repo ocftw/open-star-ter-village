@@ -73,6 +73,8 @@ export function currentHostUserId(): string | undefined {
 const CREATE_PATH = /^\/games\/[^/]+\/create\/?$/;
 const JOIN_PATH = /^\/games\/[^/]+\/[^/]+\/(join|recoverSeat)\/?$/;
 const LINK_PATH = /^\/games\/[^/]+\/[^/]+\/seats\/[^/]+\/link\/?$/;
+const MINE_PATH = /^\/games\/[^/]+\/[^/]+\/seats\/mine\/?$/;
+const MOVE_PATH = /^\/games\/[^/]+\/[^/]+\/seats\/[^/]+\/move\/?$/;
 const PLAY_AGAIN_PATH = /^\/games\/[^/]+\/[^/]+\/playAgain\/?$/;
 
 interface IdentityCtx {
@@ -92,10 +94,13 @@ interface IdentityCtx {
 export function hostIdentityMiddleware(secret: Uint8Array | undefined) {
   return async (ctx: IdentityCtx, next: () => Promise<unknown>) => {
     const isCreate = CREATE_PATH.test(ctx.path);
-    const isLink = LINK_PATH.test(ctx.path);
-    if (ctx.method !== 'POST' || !(isCreate || isLink || JOIN_PATH.test(ctx.path) || PLAY_AGAIN_PATH.test(ctx.path))) {
-      return next();
-    }
+    const isSeatRoute = ctx.method === 'GET'
+      ? MINE_PATH.test(ctx.path)
+      : LINK_PATH.test(ctx.path) || MOVE_PATH.test(ctx.path);
+    const applies = ctx.method === 'GET' ? isSeatRoute
+      : ctx.method === 'POST' && (isCreate || isSeatRoute || JOIN_PATH.test(ctx.path) || PLAY_AGAIN_PATH.test(ctx.path));
+    if (!applies) return next();
+    const isLink = isSeatRoute;
     const token = /^Bearer ([^\s]+)$/i.exec(ctx.get('authorization') ?? '')?.[1];
     let userId: string | undefined;
     if (secret && token) {

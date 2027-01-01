@@ -92,3 +92,33 @@ describe('a session cookie whose lookup failed (the member database is asleep)',
     expect(mockCreateRoom).not.toHaveBeenCalled();
   });
 });
+
+describe('your ongoing games', () => {
+  const games = [{ matchID: 'm1', createdAt: '2027-01-01T01:02:03.000Z', playerName: 'Dana', playerID: '1' }];
+  const lobby = (ongoingGames?: typeof games | null) =>
+    render(<Lobby memberAvailable nickname="Dana" signOut={async () => undefined} ongoingGames={ongoingGames} />);
+
+  beforeEach(() => localStorage.clear());
+
+  it('lists each seat with a link back to the game and forgets a moved-away mark on click', () => {
+    localStorage.setItem('open-star-ter-village.seat-moved.m1', '1');
+    const view = lobby(games);
+    expect(view.getByText('Dana')).toBeTruthy();
+    expect(view.getByTestId('ongoing-game').textContent).toContain('建立 1/1 09:02 ·'); // Taipei, plain spaces
+    const link = view.getByText('回到座位 · Return to seat').closest('a')!;
+    expect(link.getAttribute('href')).toBe('/game/m1');
+    fireEvent.click(link);
+    expect(localStorage.getItem('open-star-ter-village.seat-moved.m1')).toBeNull();
+  });
+
+  it('shows nothing without games or when signed out', () => {
+    expect(lobby([]).queryByTestId('ongoing-games')).toBeNull();
+    expect(lobby(undefined).queryByTestId('ongoing-games')).toBeNull();
+  });
+
+  it('keeps the lobby and shows one line when the lookup failed', () => {
+    const view = lobby(null);
+    expect(view.getByTestId('ongoing-games-error').textContent).toContain('Could not load your games. Reload to try again.');
+    expect(view.getByTestId('create-room-card')).toBeTruthy();
+  });
+});

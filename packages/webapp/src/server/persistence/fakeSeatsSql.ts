@@ -14,7 +14,14 @@ export class FakeSeatsSql implements SeatsSql {
     { joinRequest, credentialHash }: { joinRequest?: string; credentialHash?: string } = {},
   ): Promise<void> {
     const rows = this.rows.get(matchID) ?? [];
-    if (rows.some((row) => row.player_id === playerID && row.user_id === userID)) return;
+    const own = rows.find((row) => row.player_id === playerID && row.user_id === userID);
+    if (own) {
+      if (credentialHash && own.credential_hash !== credentialHash) {
+        this.rows.set(matchID, rows.map((row) => row === own
+          ? { ...row, credential_hash: credentialHash, join_request_hash: null } : row));
+      }
+      return;
+    }
     if (rows.some((row) => row.user_id === userID)) throw new SeatConflictError('member-seated');
     if (rows.some((row) => row.player_id === playerID)) throw new SeatConflictError('seat-taken');
     this.rows.set(matchID, [...rows, {

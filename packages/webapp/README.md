@@ -466,6 +466,59 @@ The game page reads host storage status
 from the game server and warns when a signed-in player has created a
 memory-only room.
 
+#### Moving a seat to another device
+
+A signed-in member can take their seat over from another browser. The lobby
+lists their own seats in unfinished, resumable matches (`listOngoingSeats`),
+and the game page offers the move. The game server adds three routes, all
+`Cache-Control: no-store`, all run through the same serialized queue as seat
+joins:
+
+- `GET /games/:name/:id/seats/mine` (member token): `{ playerID, playerName,
+  connected, seatVersion }`, or 404 `{"code":"NO_SEAT"}`.
+- `POST /games/:name/:id/seats/:playerID/move` (member token): body `{ confirm,
+  expectedSeatVersion }`. A different version answers 409 `SEAT_CHANGED`; a seat
+  with a live socket and no `confirm: true` answers 409 `SEAT_CONNECTED`. Both
+  change nothing. Success returns a new `playerCredentials` and the bumped
+  `seatVersion`.
+- `POST /games/:name/:id/seats/:playerID/check` (no token): `{ credentials }`
+  answers `{ current, seatVersion }`, so a browser can tell that its credential
+  was replaced.
+
+The rules:
+
+- Only the member's own link counts: the `match_seats` row must hold the hash
+  of the seat's current credential. Guest-hosted rooms, other members' seats,
+  vacated seats and links made before migration `0004` (null
+  `credential_hash`) answer `NO_SEAT`. No token is 401; members off or an
+  unreadable database is 503.
+- "Connected" means a socket holds the seat's current credential, not
+  `isConnected`: two tabs share one credential, so closing one writes
+  `isConnected: false` while the other is still online.
+- A move writes the new credential, `seatVersion + 1` (on the player, not in
+  `data`, which starting the room overwrites) and the re-pointed link in one
+  transaction. It runs behind the serialized queue and then the match's socket
+  queue, so `/update`, `/rename`, connection changes and moves cannot write an
+  older credential back. Old sockets of the seat are disconnected and a `sync`
+  that was already being validated is disconnected before it is registered.
+  A waiting room keeps its absent `isConnected`, and a rematch's recorded joins
+  follow the new credential.
+- Each route is limited per minute: 30 per IP, and for the member routes 10 per
+  member. Logs carry outcomes only, never credentials, tokens or member IDs.
+- On the browser, a seat found gone is remembered in `localStorage`
+  (`seat-moved.<matchID>`, shared by every tab). Nothing takes a seat back on
+  its own after that, not even a reload. Opening the match from the lobby list,
+  or pressing 回到座位 · Return to seat, clears it.
+
+**Deployment limit.** The store has no cross-process ownership check (see
+`MemberPostgresStore`; Phase 2). If an old game-server process writes a match's
+older metadata after a move, the `sync_match_seats` trigger deletes the seat
+link and the member can no longer find the seat. So exactly one game server may
+write at a time. Production runs one machine and `fly.toml` sets no `strategy`,
+so deploys and rollbacks are in place and the old process finishes SIGTERM
+first. Do not use the `bluegreen` or `canary` strategies, and do not run more
+than one game-server machine, until that check exists.
+
 The compiled `0003_match_seats` migration adds `matches_host_user_fk` with
 `NOT VALID`. PostgreSQL checks new or changed host IDs. The migration only
 validates older rows when every host ID has a matching user. To list legacy

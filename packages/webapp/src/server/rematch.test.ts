@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Game } from 'boardgame.io';
-import { LobbyClient } from 'boardgame.io/client';
+import { Client, LobbyClient } from 'boardgame.io/client';
+import { SocketIO } from 'boardgame.io/multiplayer';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
 import { FakeSeatsSql } from './persistence/fakeSeatsSql';
 import { issueTestHostToken } from './persistence/testHostToken';
@@ -341,5 +342,213 @@ describe('seat recovery through the running server never takes a new seat', () =
     const response = await fetch(`${url}/games/${GAME}/${matchID}/noSuchRoute`, { method: 'POST' });
     expect(response.status).toBe(404);
     expect(await response.text()).not.toContain('NO_JOIN_TO_RECOVER');
+  });
+});
+
+describe('moving a seat to another device (#573)', () => {
+  const api = async (method: 'GET' | 'POST', path: string, sub: string | undefined, body?: unknown) => {
+    const response = await fetch(`${url}/games/${GAME}/${path}`, {
+      method,
+      headers: { ...(sub ? (await bearer(sub)).headers : {}), 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: response.status, cache: response.headers.get('cache-control'), body: await response.json().catch(() => undefined) };
+  };
+  const mine = (matchID: string, sub?: string) => api('GET', `${matchID}/seats/mine`, sub);
+  const move = (matchID: string, seat: string, sub: string | undefined, body: unknown) =>
+    api('POST', `${matchID}/seats/${seat}/move`, sub, body);
+  const check = (matchID: string, seat: string, credentials: unknown) =>
+    api('POST', `${matchID}/seats/${seat}/check`, undefined, { credentials });
+  const clients: { stop(): void }[] = [];
+  const connect = (matchID: string, playerID: string, credentials: string) => {
+    const client = Client({ game: counter, matchID, playerID, credentials, multiplayer: SocketIO({ server: url }) });
+    client.start();
+    clients.push(client);
+    return client;
+  };
+  const until = async (check: () => boolean, label: string) => {
+    const end = Date.now() + 4_000;
+    while (!check()) {
+      if (Date.now() > end) throw new Error(`condition not met in time: ${label}`);
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  };
+  afterEach(() => { clients.splice(0).forEach((client) => { try { client.stop(); } catch { /* already stopped */ } }); });
+
+  /** member-1 hosts seat 0 (Alice); Bob (seat 1) is a member-2 seat. */
+  async function room() {
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+    const alice = await lobby.joinMatch(GAME, matchID, { playerID: '0', playerName: 'Alice' }, await bearer('member-1'));
+    const bob = await lobby.joinMatch(GAME, matchID, { playerID: '1', playerName: 'Bob' }, await bearer('member-2'));
+    return { matchID, alice: alice.playerCredentials, bob: bob.playerCredentials };
+  }
+  const player = async (matchID: string, seat: number) => (await lobby.getMatch(GAME, matchID)).players[seat] as { seatVersion?: number; isConnected?: boolean; credentials?: string };
+
+  it('looks up the member\'s own seat and moves it with a new credential', async () => {
+    await boot();
+    const { matchID, alice } = await room();
+    const found = await mine(matchID, 'member-1');
+    expect(found).toMatchObject({ status: 200, cache: 'no-store', body: { playerID: '0', playerName: 'Alice', connected: false, seatVersion: 0 } });
+    const moved = await move(matchID, '0', 'member-1', { confirm: false, expectedSeatVersion: 0 });
+    expect(moved).toMatchObject({ status: 200, cache: 'no-store', body: { playerID: '0', playerName: 'Alice', seatVersion: 1 } });
+    const fresh = moved.body.playerCredentials as string;
+    expect(fresh).not.toBe(alice);
+    await expect(check(matchID, '0', alice)).resolves.toMatchObject({ body: { current: false, seatVersion: 1 } });
+    await expect(check(matchID, '0', fresh)).resolves.toMatchObject({ body: { current: true, seatVersion: 1 } });
+    // Old credential: leave, update, rename are refused; link and the join replay too.
+    await expect(lobby.updatePlayer(GAME, matchID, { playerID: '0', credentials: alice, newName: 'X' })).rejects.toThrow(/403/);
+    await expect(lobby.leaveMatch(GAME, matchID, { playerID: '0', credentials: alice })).rejects.toThrow(/403/);
+    expect((await api('POST', `${matchID}/seats/0/link`, 'member-1', { credentials: alice })).status).toBe(403);
+    expect(seatSql.rows.get(matchID)?.find((row) => row.user_id === 'member-1')).toMatchObject({ join_request_hash: null });
+    await expect(lobby.updatePlayer(GAME, matchID, { playerID: '0', credentials: fresh, newName: 'Alice' })).resolves.toBeUndefined();
+    // Public match data carries a number only, never a credential.
+    expect(JSON.stringify(await lobby.getMatch(GAME, matchID))).not.toContain(fresh);
+    expect((await player(matchID, 0)).seatVersion).toBe(1);
+  });
+
+  it('answers 401, 404 and 503 as specified', async () => {
+    await boot();
+    const { matchID, alice } = await room();
+    expect((await mine(matchID)).status).toBe(401);
+    expect((await move(matchID, '0', undefined, { confirm: true, expectedSeatVersion: 0 })).status).toBe(401);
+    // Guest room, another member's seat, a stranger.
+    const guest = await lobby.createMatch(GAME, { numPlayers: 2 });
+    await lobby.joinMatch(GAME, guest.matchID, { playerID: '0', playerName: 'G' });
+    expect((await mine(guest.matchID, 'member-1')).body).toEqual({ code: 'NO_SEAT' });
+    expect((await move(guest.matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 })).status).toBe(404);
+    expect((await move(matchID, '1', 'member-1', { confirm: true, expectedSeatVersion: 0 })).status).toBe(404);
+    expect((await mine(matchID, 'member-9')).status).toBe(404);
+    expect((await mine('missing', 'member-1')).status).toBe(404);
+    // A left seat is no seat.
+    await lobby.leaveMatch(GAME, matchID, { playerID: '0', credentials: alice });
+    expect((await mine(matchID, 'member-1')).status).toBe(404);
+    expect((await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 })).status).toBe(404);
+    expect((await mine(matchID, 'member-2')).status).toBe(200);
+    // Database unreadable.
+    sql.failReadsNext(1);
+    const other = await room();
+    running.persistence.store!.seats.find = async () => { throw new Error('down'); };
+    expect((await mine(other.matchID, 'member-1')).status).toBe(503);
+  });
+
+  it('refuses a legacy link whose credential hash is null, and a stale hash', async () => {
+    await boot();
+    const { matchID } = await room();
+    const row = seatSql.rows.get(matchID)!.find((link) => link.user_id === 'member-1')!;
+    row.credential_hash = null;
+    expect((await mine(matchID, 'member-1')).body).toEqual({ code: 'NO_SEAT' });
+    expect((await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 })).status).toBe(404);
+  });
+
+  it('asks before moving a seat that is connected, even when one of two tabs closed', async () => {
+    await boot();
+    const { matchID, alice } = await room();
+    const one = connect(matchID, '0', alice);
+    const two = connect(matchID, '0', alice);
+    await until(() => Boolean(one.getState()?.isConnected && two.getState()?.isConnected), 'both tabs connected');
+    expect((await mine(matchID, 'member-1')).body.connected).toBe(true);
+    const before = seatSql.rows.get(matchID)!.find((row) => row.user_id === 'member-1')!.credential_hash;
+    await expect(move(matchID, '0', 'member-1', { confirm: false, expectedSeatVersion: 0 }))
+      .resolves.toMatchObject({ status: 409, body: { code: 'SEAT_CONNECTED' } });
+    one.stop();
+    await until(() => (running.persistence.store!.liveSeats(matchID)).length === 1, 'one tab left');
+    expect((await player(matchID, 0)).isConnected).toBe(false);
+    expect((await mine(matchID, 'member-1')).body.connected).toBe(true);
+    await expect(move(matchID, '0', 'member-1', { confirm: false, expectedSeatVersion: 0 }))
+      .resolves.toMatchObject({ status: 409, body: { code: 'SEAT_CONNECTED' } });
+    // Nothing changed.
+    expect(seatSql.rows.get(matchID)!.find((row) => row.user_id === 'member-1')!.credential_hash).toBe(before);
+    await expect(check(matchID, '0', alice)).resolves.toMatchObject({ body: { current: true, seatVersion: 0 } });
+    // Confirmed: the old tab is disconnected for good.
+    const moved = await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 });
+    expect(moved.status).toBe(200);
+    await until(() => running.persistence.store!.liveSeats(matchID).length === 0, 'old socket dropped');
+    expect((await mine(matchID, 'member-1')).body.connected).toBe(false);
+  });
+
+  it('lets only one of two requests with the same expectedSeatVersion win', async () => {
+    await boot();
+    const { matchID } = await room();
+    const results = await Promise.all([1, 2].map(() => move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 })));
+    expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
+    expect(results.find((result) => result.status === 409)!.body).toEqual({ code: 'SEAT_CHANGED' });
+    expect((await player(matchID, 0)).seatVersion).toBe(1);
+  });
+
+  it('rejects a malformed move body and rate limits each route', async () => {
+    await boot();
+    const { matchID } = await room();
+    expect((await move(matchID, '0', 'member-1', { expectedSeatVersion: 0 })).status).toBe(400);
+    for (let i = 0; i < 10; i++) expect((await mine(matchID, 'member-1')).status).toBe(200);
+    const limited = await fetch(`${url}/games/${GAME}/${matchID}/seats/mine`, (await bearer('member-1')));
+    expect(limited.status).toBe(429);
+    expect(limited.headers.get('retry-after')).toBeTruthy();
+    // Routes count separately.
+    expect((await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 5 })).status).toBe(409);
+    for (let i = 0; i < 30; i++) await check(matchID, '0', 'x');
+    expect((await check(matchID, '0', 'x')).status).toBe(429);
+  });
+
+  it('keeps the old credential and memory when the write fails', async () => {
+    await boot();
+    const { matchID, alice } = await room();
+    sql.failAll = true;
+    expect((await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 })).status).toBe(503);
+    sql.failAll = false;
+    await expect(check(matchID, '0', alice)).resolves.toMatchObject({ body: { current: true, seatVersion: 0 } });
+    expect(seatSql.rows.get(matchID)!.find((row) => row.user_id === 'member-1')!.credential_hash).toBeTruthy();
+    expect((await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 })).status).toBe(200);
+  });
+
+  it('still returns the new credential when dropping the old sockets fails', async () => {
+    await boot();
+    const { matchID, alice } = await room();
+    running.persistence.store!.seatMoved = async () => { throw new Error('reload failed'); };
+    const moved = await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 });
+    expect(moved.status).toBe(200);
+    await expect(check(matchID, '0', moved.body.playerCredentials)).resolves.toMatchObject({ body: { current: true } });
+    await expect(check(matchID, '0', alice)).resolves.toMatchObject({ body: { current: false } });
+  });
+
+  it('check treats empty seats and empty credentials as not current', async () => {
+    await boot();
+    const { matchID, alice } = await room();
+    await expect(check(matchID, '2', '')).resolves.toMatchObject({ body: { current: false } });
+    await expect(check(matchID, '2', alice)).resolves.toMatchObject({ body: { current: false } });
+    await expect(check(matchID, '0', '')).resolves.toMatchObject({ body: { current: false } });
+    await expect(check(matchID, '0', 5)).resolves.toMatchObject({ body: { current: false } });
+  });
+
+  it('keeps isConnected absent for a waiting room and does not log credentials or tokens', async () => {
+    await boot();
+    const logs: unknown[][] = [];
+    for (const method of ['info', 'warn', 'error', 'log'] as const) {
+      jest.spyOn(console, method).mockImplementation((...args: unknown[]) => { logs.push(args); });
+    }
+    const { matchID, alice } = await room();
+    expect((await player(matchID, 0)).isConnected).toBeUndefined();
+    const token = (await bearer('member-1')).headers.Authorization;
+    const moved = await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 });
+    expect((await player(matchID, 0)).isConnected).toBeUndefined();
+    await lobby.updatePlayer(GAME, matchID, { playerID: '0', credentials: alice, newName: 'X' }).catch(() => undefined);
+    await lobby.leaveMatch(GAME, matchID, { playerID: '0', credentials: alice }).catch(() => undefined);
+    const text = JSON.stringify(logs);
+    for (const secret of [alice, moved.body.playerCredentials, token.replace('Bearer ', ''), 'member-1']) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it('keeps a moved player promotable when a rematch host steps aside', async () => {
+    await boot();
+    const { matchID, seats } = await finishedMatch();
+    // Carol is a member in the rematch; she joins, then moves devices.
+    const { nextMatchID } = await playAgain(matchID, '2', seats['2']);
+    await rejoin(nextMatchID, 'Carol', '2', await bearer('member-3'));
+    const moved = await move(nextMatchID, '2', 'member-3', { confirm: true, expectedSeatVersion: 0 });
+    expect(moved.status).toBe(200);
+    expect((await decline(matchID, seats['0'])).status).toBe(200);
+    // The rematch still found her join by its new credential and promoted her.
+    expect(await seatsOf(nextMatchID)).toEqual({ 0: 'Carol' });
+    await expect(check(nextMatchID, '0', moved.body.playerCredentials)).resolves.toMatchObject({ body: { current: true } });
   });
 });

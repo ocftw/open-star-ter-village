@@ -17,6 +17,7 @@ import { memberEntry } from '@/lib/memberCallback';
 import { PLAYER_NAME_STORAGE_KEY, isValidPlayerName } from '@/lib/playerName';
 import GameIntentTracker from '@/components/GameIntentTracker';
 import { SESSION_UNAVAILABLE_COPY } from '@/components/members/GameMemberContext';
+import OngoingGames, { type OngoingGame } from '@/components/members/OngoingGames';
 import type { MemberNotice } from '@/components/lobby/LobbyNav';
 import {
   createRoom,
@@ -76,7 +77,7 @@ function CardHeading({
 
 export default function Lobby({
   memberAvailable, memberNotice = 'unavailable', nickname, signOut, destination = '/lobby', pendingRoom,
-  sessionUnavailable = false,
+  sessionUnavailable = false, ongoingGames,
 }: {
   memberAvailable: boolean;
   memberNotice?: MemberNotice;
@@ -86,6 +87,8 @@ export default function Lobby({
   pendingRoom?: string;
   /** The sign-in cookie's session could not be read (database asleep): create and join wait. */
   sessionUnavailable?: boolean;
+  /** The signed-in member's saved seats; `null` when they could not be read, undefined when signed out. */
+  ongoingGames?: OngoingGame[] | null;
 }) {
   const router = useRouter();
   const [playerName, setPlayerName] = React.useState(nickname ?? '');
@@ -261,6 +264,8 @@ export default function Lobby({
         <h1 style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 22, fontWeight: 800, marginBottom: 28 }}>
           開始一場遊戲 <span className="en-cap">Start a session</span>
         </h1>
+
+        {ongoingGames !== undefined && <OngoingGames games={ongoingGames ?? undefined} />}
 
         <div className="grid-2col">
           {/* Create room */}

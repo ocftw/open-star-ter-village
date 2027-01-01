@@ -247,6 +247,8 @@ type Socket = {
   emit(event: string, ...args: unknown[]): void;
   on(event: string, listener: (...args: never[]) => unknown): void;
   join(room: string): void;
+  disconnect(close?: boolean): void;
+  disconnected?: boolean;
 };
 type Namespace = {
   removeAllListeners(event: string): void;
@@ -261,6 +263,7 @@ type SocketIOInternals = {
 };
 type InitArgs = Parameters<SocketIO['init']>;
 type MatchQueue = { add<T>(task: () => Promise<T>): Promise<T> };
+type TrackedQueue = MatchQueue & { size: number; pending: number; onIdle(): Promise<void> };
 
 /**
  * Queue a move on its match's queue (concurrency one), stamping its arrival
@@ -284,6 +287,32 @@ function ignoreUnavailable<T>(request: Promise<T>): Promise<T | { error: 'match 
  * queue) is the stock transport. Mirrors boardgame.io 0.50.2's handlers.
  */
 export class PersistentSocketIO extends SafeSocketIO {
+  /**
+   * boardgame.io drops a match's queue when its last socket leaves. Work that
+   * is still running or waiting (a seat move, a connection change) would then
+   * share the match with a fresh queue, and the two would run at once. Keep
+   * the queue until it is idle, and drop it then only if nobody came back.
+   */
+  deleteMatchQueue(matchID: string): void {
+    const internals = this as unknown as { perMatchQueue: Map<string, TrackedQueue>; roomInfo: Map<string, Set<string>> };
+    const queue = internals.perMatchQueue.get(matchID);
+    if (!queue || (queue.size === 0 && queue.pending === 0)) {
+      internals.perMatchQueue.delete(matchID);
+      return;
+    }
+    void queue.onIdle().then(() => {
+      if (internals.perMatchQueue.get(matchID) !== queue || queue.size > 0 || queue.pending > 0) return;
+      if (internals.roomInfo.get(matchID)?.size) return;
+      internals.perMatchQueue.delete(matchID);
+    });
+  }
+
+  /** Drop the match's queue once nobody is in its room and it has gone idle. */
+  releaseQueue(matchID: string): void {
+    const rooms = (this as unknown as { roomInfo: Map<string, Set<string>> }).roomInfo;
+    if (!rooms.get(matchID)?.size) this.deleteMatchQueue(matchID);
+  }
+
   init(app: InitArgs[0], games: InitArgs[1], origins?: InitArgs[2]): void {
     super.init(app, games, origins);
     const io = (app as unknown as { _io: { of(name: string): Namespace } })._io;
@@ -295,6 +324,17 @@ export class PersistentSocketIO extends SafeSocketIO {
         .filter((client) => client.matchID === matchID && client.playerID != null)
         .map(({ playerID, credentials }) => ({ playerID: String(playerID), credentials }));
       db.matchWiped = forgetResync;
+      // The seat's credential was replaced: sockets still holding the old one
+      // must stop receiving the seat's hand, so drop them.
+      db.seatMoved = async (matchID, playerID) => {
+        const { metadata } = await db.fetch(matchID, { metadata: true });
+        const current = metadata?.players[Number(playerID)]?.credentials;
+        for (const [socketID, client] of Array.from(internals.clientInfo)) {
+          if (client.matchID !== matchID || String(client.playerID) !== playerID || client.credentials === current) continue;
+          internals.removeClient(socketID);
+          client.socket.disconnect(true);
+        }
+      };
     }
     for (const game of games) {
       const nsp = io.of(game.name!);
@@ -321,15 +361,41 @@ export class PersistentSocketIO extends SafeSocketIO {
           const m = master(matchID, socket);
           const syncResponse = await ignoreUnavailable(m.onSync(matchID, playerID, credentials, numPlayers));
           if (syncResponse) return;
-          internals.addClient({ socket, matchID, playerID, credentials }, game);
-          await ignoreUnavailable(m.onConnectionChange(matchID, playerID, credentials, true));
+          // Register inside the match queue, behind any seat move, and check
+          // the credential again there: a move that landed after onSync
+          // validated it must not leave this socket receiving the seat.
+          await this.getMatchQueue(matchID).add(async () => {
+            const spectator = playerID === undefined || playerID === null;
+            if (!spectator) {
+              let current = false;
+              try {
+                const { metadata } = await db.fetch(matchID, { metadata: true });
+                current = Boolean(metadata) && (!auth || await auth.authenticateCredentials({ playerID, credentials, metadata: metadata! } as never));
+              } catch (error) {
+                if (!(error instanceof MatchUnavailableError)) throw error;
+              }
+              if (!current) {
+                socket.disconnect(true);
+                return;
+              }
+            }
+            if (socket.disconnected) return;
+            internals.addClient({ socket, matchID, playerID, credentials }, game);
+            const change = await ignoreUnavailable(m.onConnectionChange(matchID, playerID, credentials, true));
+            if (change && 'error' in change && change.error === 'unauthorized') {
+              internals.removeClient(socket.id);
+              socket.disconnect(true);
+            }
+          }).finally(() => this.releaseQueue(matchID));
         });
         socket.on('disconnect', async () => {
           const client = internals.clientInfo.get(socket.id);
           internals.removeClient(socket.id);
           if (client) {
             const { matchID, playerID, credentials } = client;
-            await ignoreUnavailable(master(matchID, socket).onConnectionChange(matchID, playerID, credentials, false));
+            await this.getMatchQueue(matchID).add(() =>
+              ignoreUnavailable(master(matchID, socket).onConnectionChange(matchID, playerID, credentials, false)))
+              .finally(() => this.releaseQueue(matchID));
           }
         });
         socket.on('chat', async (matchID: string, chatMessage: Parameters<Master['onChatMessage']>[1], credentials?: string) => {

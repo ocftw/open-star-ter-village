@@ -19,6 +19,15 @@ export interface HeaderMember {
  * `memberCallback` value: where sign-in / onboarding returns to.
  */
 export async function resolveHeaderMember(destination: string): Promise<HeaderMember> {
+  return (await resolveHeaderMemberWithId(destination)).header;
+}
+
+/**
+ * The same, plus the verified member ID for server-side lookups. Kept apart
+ * from {@link HeaderMember} because pages spread that object into client
+ * component props, which would put the ID in the page payload.
+ */
+export async function resolveHeaderMemberWithId(destination: string): Promise<{ header: HeaderMember; userId?: string }> {
   let sessionUnavailable = false;
   const member = await currentMember().catch(() => {
     sessionUnavailable = true;
@@ -27,7 +36,7 @@ export async function resolveHeaderMember(destination: string): Promise<HeaderMe
   const { authEnabled, providers, showTestLogin } = memberSignInOptions();
   const nickname = member?.nickname ?? undefined;
   const needsNickname = Boolean(member) && !nickname;
-  return {
+  return { userId: member?.id, header: {
     available: !sessionUnavailable && (Boolean(nickname) || providers.length > 0 || showTestLogin),
     // Off/unconfigured persistence is "temporarily unavailable"; persistence on
     // but no sign-in provider yet is "coming soon".
@@ -36,5 +45,5 @@ export async function resolveHeaderMember(destination: string): Promise<HeaderMe
     signInHref: memberEntry(needsNickname ? '/onboarding' : '/sign-in', destination),
     sessionUnavailable,
     needsNickname,
-  };
+  } };
 }
