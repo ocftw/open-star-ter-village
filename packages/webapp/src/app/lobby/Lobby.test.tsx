@@ -94,7 +94,7 @@ describe('a session cookie whose lookup failed (the member database is asleep)',
 });
 
 describe('your ongoing games', () => {
-  const games = [{ matchID: 'm1', createdAt: '2027-01-01T01:02:03.000Z', playerName: 'Dana', playerID: '1' }];
+  const games = [{ matchID: 'm1', createdAt: '2027-01-01T01:02:03.000Z', playerName: 'Dana', otherPlayers: ['阿明', 'Kai'], playerID: '1' }];
   const lobby = (ongoingGames?: typeof games | null) =>
     render(<Lobby memberAvailable nickname="Dana" signOut={async () => undefined} ongoingGames={ongoingGames} />);
 
@@ -103,8 +103,8 @@ describe('your ongoing games', () => {
   it('lists each seat with a link back to the game and forgets a moved-away mark on click', () => {
     localStorage.setItem('open-star-ter-village.seat-moved.m1', '1');
     const view = lobby(games);
-    expect(view.getByText('Dana')).toBeTruthy();
-    expect(view.getByTestId('ongoing-game').textContent).toContain('建立 1/1 09:02 ·'); // Taipei, plain spaces
+    expect(view.getByText('Dana、阿明、Kai')).toBeTruthy();
+    expect(view.getByText('2027/01/01 09:02 建立 · 座位 Seat 1')).toBeTruthy(); // Taipei, plain spaces
     const link = view.getByText('回到座位 · Return to seat').closest('a')!;
     expect(link.getAttribute('href')).toBe('/game/m1');
     fireEvent.click(link);

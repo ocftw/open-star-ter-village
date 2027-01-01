@@ -275,6 +275,7 @@ export function useSeatMove({
   const dialogs = (
     <SeatMoveDialog
       kind={dialog}
+      seat={pending?.seat}
       busy={busy}
       onConfirm={() => void confirmMove()}
       onCancel={holdBack}

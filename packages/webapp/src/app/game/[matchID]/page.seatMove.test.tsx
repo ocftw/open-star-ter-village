@@ -86,6 +86,7 @@ describe('a new device', () => {
     mockMine.mockResolvedValue({ ok: true, value: { ...mySeat, connected: true } });
     const view = render(page());
     await waitFor(() => expect(view.getByTestId('seat-move-confirm')).toBeTruthy());
+    expect(view.getByTestId('seat-move-confirm').textContent).toContain('座位 Seat 1 · Bob移到這台裝置後，另一台會停止操作。');
     fireEvent.click(view.getByTestId('seat-move-cancel'));
     expect(mockMove).not.toHaveBeenCalled();
     expect(loadCredentials('room-1')).toBeNull();

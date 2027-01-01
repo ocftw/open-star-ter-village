@@ -10,9 +10,9 @@ beforeEach(() => {
 });
 
 test('maps rows to the fields the lobby shows', async () => {
-  query.mockResolvedValue({ rows: [{ match_id: 'm1', created_at: new Date('2027-01-01T01:02:03Z'), player_id: '1', player_name: 'Dana' }] });
+  query.mockResolvedValue({ rows: [{ match_id: 'm1', created_at: new Date('2027-01-01T01:02:03Z'), player_id: '1', player_name: 'Dana', other_players: ['Kai'] }] });
   await expect(listOngoingSeats('member-1')).resolves.toEqual([
-    { matchID: 'm1', createdAt: '2027-01-01T01:02:03.000Z', playerName: 'Dana', playerID: '1' },
+    { matchID: 'm1', createdAt: '2027-01-01T01:02:03.000Z', playerName: 'Dana', otherPlayers: ['Kai'], playerID: '1' },
   ]);
   expect(query).toHaveBeenCalledWith(ONGOING_SEATS_SQL, ['member-1', 24, '1']);
 });
