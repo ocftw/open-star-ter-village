@@ -3,8 +3,8 @@ import { checkSeat, fetchMySeat, moveSeat } from './seatMoveApi';
 
 jest.mock('@/lib/getHostToken', () => ({ hostTokenInit: jest.fn(async () => ({ headers: { Authorization: 'Bearer t' } })) }));
 
-const reply = (status: number, body?: unknown) =>
-  jest.fn(async () => ({ ok: status < 300, status, json: async () => { if (body === undefined) throw new Error('no body'); return body; } }));
+const reply = (status: number, body?: unknown): jest.Mock =>
+  jest.fn(async (..._args: unknown[]) => ({ ok: status < 300, status, json: async () => { if (body === undefined) throw new Error('no body'); return body; } }));
 const use = (fetchMock: jest.Mock) => { (globalThis as { fetch: unknown }).fetch = fetchMock; };
 
 test('a bare 404 is an old server, a coded one is "no seat"', async () => {
