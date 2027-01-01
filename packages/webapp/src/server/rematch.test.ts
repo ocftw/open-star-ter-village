@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import { Server as HttpServer } from 'node:http';
 import type { Game } from 'boardgame.io';
 import { Client, LobbyClient } from 'boardgame.io/client';
 import { SocketIO } from 'boardgame.io/multiplayer';
@@ -473,6 +474,46 @@ describe('moving a seat to another device (#573)', () => {
     expect(results.map((result) => result.status).sort()).toEqual([200, 409]);
     expect(results.find((result) => result.status === 409)!.body).toEqual({ code: 'SEAT_CHANGED' });
     expect((await player(matchID, 0)).seatVersion).toBe(1);
+  });
+
+  it.each(['update', 'rename'])('never writes the old credential back when /%s overlaps the move', async (route) => {
+    await boot();
+    const write = (matchID: string, credentials: string) =>
+      api('POST', `${matchID}/${route}`, undefined, { playerID: '0', credentials, newName: 'Alice' });
+    const arrived: string[] = [];
+    const emit = HttpServer.prototype.emit as (event: string | symbol, ...args: unknown[]) => boolean;
+    jest.spyOn(HttpServer.prototype, 'emit').mockImplementation(function (this: HttpServer, event: string | symbol, ...args: unknown[]) {
+      if (event === 'request') arrived.push((args[0] as { url: string }).url);
+      return emit.call(this, event, ...args);
+    });
+    const overlap = async (first: 'write' | 'move') => {
+      const { matchID, alice } = await room();
+      const paths = { write: `${matchID}/${route}`, move: `${matchID}/seats/0/move` };
+      const calls = {
+        write: () => write(matchID, alice),
+        move: () => move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 }),
+      };
+      const second = first === 'write' ? 'move' : 'write';
+      let release!: () => void;
+      sql.writeGate = new Promise<void>((resolve) => { release = resolve; });
+      const attempts = sql.transactionAttempts;
+      const running = { [first]: calls[first]() } as Record<'write' | 'move', ReturnType<typeof api>>;
+      await until(() => sql.transactionAttempts > attempts, 'the first request is stalled in SQL');
+      running[second] = calls[second]();
+      await until(() => arrived.some((path) => path.endsWith(paths[second])), 'the second request arrived');
+      await new Promise((resolve) => setTimeout(resolve, 50)); // time to overtake, if nothing held it back
+      sql.writeGate = undefined;
+      release();
+      const [moved, written] = [await running.move, await running.write];
+      expect(moved.status).toBe(200);
+      expect(written.status).toBe(first === 'write' ? 200 : 403);
+      const stored = JSON.stringify(sql.rows.get(matchID)!.metadata);
+      expect(stored).toContain(moved.body.playerCredentials);
+      expect(stored).not.toContain(alice);
+      await expect(check(matchID, '0', alice)).resolves.toMatchObject({ body: { current: false, seatVersion: 1 } });
+    };
+    await overlap('write');
+    await overlap('move');
   });
 
   it('rejects a malformed move body and rate limits each route', async () => {
