@@ -500,6 +500,16 @@ describe('moving a seat to another device (#573)', () => {
     expect((await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 })).status).toBe(200);
   });
 
+  it('still returns the new credential when dropping the old sockets fails', async () => {
+    await boot();
+    const { matchID, alice } = await room();
+    running.persistence.store!.seatMoved = async () => { throw new Error('reload failed'); };
+    const moved = await move(matchID, '0', 'member-1', { confirm: true, expectedSeatVersion: 0 });
+    expect(moved.status).toBe(200);
+    await expect(check(matchID, '0', moved.body.playerCredentials)).resolves.toMatchObject({ body: { current: true } });
+    await expect(check(matchID, '0', alice)).resolves.toMatchObject({ body: { current: false } });
+  });
+
   it('check treats empty seats and empty credentials as not current', async () => {
     await boot();
     const { matchID, alice } = await room();

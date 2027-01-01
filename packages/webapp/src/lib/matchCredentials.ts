@@ -30,6 +30,8 @@ function isMatchCredentials(value: unknown): value is MatchCredentials {
 }
 
 export function saveCredentials(credentials: MatchCredentials): void {
+  // A seat taken on purpose ends any "moved to another device" memory of this match.
+  clearSeatMovedAway(credentials.matchID);
   localStorage.setItem(getStorageKey(credentials.matchID), JSON.stringify(credentials));
 }
 

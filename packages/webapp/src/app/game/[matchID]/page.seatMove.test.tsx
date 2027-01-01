@@ -289,3 +289,15 @@ describe('a seat that moved and was then promoted to host', () => {
     expect(mockCheck).toHaveBeenCalledTimes(calls);
   });
 });
+
+it('taking a seat on purpose forgets the moved-away mark, so the new seat is kept', async () => {
+  markSeatMovedAway('room-1');
+  saveCredentials({ ...oldSeat, credential: 'fresh-cred' });
+  expect(isSeatMovedAway('room-1')).toBe(false);
+  mockGetMatch.mockImplementation(async () => room(0));
+  const view = render(page());
+  await waitFor(() => expect(view.getByTestId('board').textContent).toBe('1:fresh-cred'));
+  await act(() => mockPollMatch());
+  expect(loadCredentials('room-1')?.credential).toBe('fresh-cred');
+  expect(view.queryByTestId('seat-moved-notice')).toBeNull();
+});

@@ -307,6 +307,12 @@ export class PersistentSocketIO extends SafeSocketIO {
     });
   }
 
+  /** Drop the match's queue once nobody is in its room and it has gone idle. */
+  private releaseQueue(matchID: string): void {
+    const rooms = (this as unknown as { roomInfo: Map<string, Set<string>> }).roomInfo;
+    if (!rooms.get(matchID)?.size) this.deleteMatchQueue(matchID);
+  }
+
   init(app: InitArgs[0], games: InitArgs[1], origins?: InitArgs[2]): void {
     super.init(app, games, origins);
     const io = (app as unknown as { _io: { of(name: string): Namespace } })._io;
@@ -380,7 +386,7 @@ export class PersistentSocketIO extends SafeSocketIO {
               internals.removeClient(socket.id);
               socket.disconnect(true);
             }
-          });
+          }).finally(() => this.releaseQueue(matchID));
         });
         socket.on('disconnect', async () => {
           const client = internals.clientInfo.get(socket.id);
@@ -388,7 +394,8 @@ export class PersistentSocketIO extends SafeSocketIO {
           if (client) {
             const { matchID, playerID, credentials } = client;
             await this.getMatchQueue(matchID).add(() =>
-              ignoreUnavailable(master(matchID, socket).onConnectionChange(matchID, playerID, credentials, false)));
+              ignoreUnavailable(master(matchID, socket).onConnectionChange(matchID, playerID, credentials, false)))
+              .finally(() => this.releaseQueue(matchID));
           }
         });
         socket.on('chat', async (matchID: string, chatMessage: Parameters<Master['onChatMessage']>[1], credentials?: string) => {

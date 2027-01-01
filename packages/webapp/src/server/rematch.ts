@@ -535,7 +535,12 @@ export function createRematchRules(
           return seatReply(ctx, 'move', 503, 'UNAVAILABLE');
         }
         onSeatsChanged();
-        await store!.seatMoved(matchID, playerID);
+        // The move is committed: whatever happens to the old sockets, the new credential is returned.
+        try {
+          await store!.seatMoved(matchID, playerID);
+        } catch {
+          console.warn('Member seat move: old sockets not dropped');
+        }
         console.info('Member seat move', { outcome: 'moved' });
         ctx.body = { playerID, playerCredentials, playerName: moved.name, seatVersion: moved.seatVersion };
       } catch {

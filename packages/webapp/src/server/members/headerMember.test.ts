@@ -1,5 +1,5 @@
 import { currentMember } from './auth';
-import { resolveHeaderMember } from './headerMember';
+import { resolveHeaderMember, resolveHeaderMemberWithId } from './headerMember';
 
 jest.mock('./auth', () => ({ currentMember: jest.fn() }));
 jest.mock('next-auth/providers/google', () => ({ __esModule: true, default: () => ({ id: 'google' }) }));
@@ -43,4 +43,10 @@ test('member features off', async () => {
 test('persistence on without a provider is coming soon', async () => {
   jest.replaceProperty(process, 'env', { NODE_ENV: 'test', DATABASE_URL: 'configured', AUTH_SECRET: 'configured' } as never);
   expect(await resolveHeaderMember('/')).toMatchObject({ available: false, notice: 'coming-soon' });
+});
+
+test('the member ID stays out of the props-ready header object', async () => {
+  jest.mocked(currentMember).mockResolvedValue({ id: 'm1', nickname: 'Dana' });
+  expect(JSON.stringify(await resolveHeaderMember('/'))).not.toContain('m1');
+  expect(await resolveHeaderMemberWithId('/')).toMatchObject({ userId: 'm1', header: { nickname: 'Dana' } });
 });
