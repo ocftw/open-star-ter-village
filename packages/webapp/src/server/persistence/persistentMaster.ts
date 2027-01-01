@@ -308,7 +308,7 @@ export class PersistentSocketIO extends SafeSocketIO {
   }
 
   /** Drop the match's queue once nobody is in its room and it has gone idle. */
-  private releaseQueue(matchID: string): void {
+  releaseQueue(matchID: string): void {
     const rooms = (this as unknown as { roomInfo: Map<string, Set<string>> }).roomInfo;
     if (!rooms.get(matchID)?.size) this.deleteMatchQueue(matchID);
   }

@@ -711,6 +711,19 @@ describe('moving a seat drops the old device (#573)', () => {
     await until(() => fresh.getState()?.G?.n === 2);
   });
 
+  it('keeps no match queue after moves in rooms nobody is connected to', async () => {
+    const { running, url, auth, move } = await seated();
+    expect((await move()).playerCredentials).toBeTruthy();
+    const missing = await fetch(`${url}/games/counter/no-such-room/seats/0/move`, {
+      method: 'POST',
+      headers: { ...auth.headers, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: true, expectedSeatVersion: 0 }),
+    });
+    expect(missing.status).toBe(404);
+    const { perMatchQueue } = running.server.transport as unknown as { perMatchQueue: Map<string, unknown> };
+    await until(() => perMatchQueue.size === 0);
+  });
+
   it('keeps later writes behind a move stalled in SQL, even when the last socket leaves or re-syncs', async () => {
     const { sql, running, url, lobby, matchID, alice, move } = await seated();
     const old = connect(url, openCounter, matchID, '0', alice);
