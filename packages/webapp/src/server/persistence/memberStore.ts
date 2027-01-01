@@ -164,6 +164,11 @@ export class MemberPostgresStore extends PostgresStore {
    * open (a late stale rejection evicted it) keeps those seats connected.
    */
   liveSeats: (matchID: string) => LiveSeat[] = () => [];
+  /**
+   * Set by the socket transport: a seat's credential was replaced (the seat
+   * moved to another device), so sockets still holding the old one go.
+   */
+  seatMoved: (matchID: string, playerID: string) => void | Promise<void> = () => undefined;
   /** Set by the socket transport: the match was wiped, so drop its pending resync. */
   matchWiped: (matchID: string) => void = () => undefined;
 

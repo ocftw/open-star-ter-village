@@ -53,11 +53,23 @@ export class SequelizeSeatsSql implements SeatsSql {
   ): Promise<void> {
     // The caller locks the match row before inserting, so both unique keys can
     // be checked in the same transaction without overwriting an existing link.
-    const rows = await this.sequelize.query<SeatLink>(
-      'select player_id, user_id from match_seats where match_id = $1 and (player_id = $2 or user_id = $3)',
+    const rows = await this.sequelize.query<Pick<SeatLink, 'player_id' | 'user_id' | 'credential_hash'>>(
+      'select player_id, user_id, credential_hash from match_seats where match_id = $1 and (player_id = $2 or user_id = $3)',
       { bind: [matchID, playerID, userID], type: QueryTypes.SELECT, transaction: tx as Transaction },
     );
-    if (rows.some((row) => row.player_id === playerID && row.user_id === userID)) return;
+    const own = rows.find((row) => row.player_id === playerID && row.user_id === userID);
+    if (own) {
+      // A seat moved to another device: the new credential replaces the old
+      // one, and the old browser's join replay proof goes with it.
+      if (credentialHash && own.credential_hash !== credentialHash) {
+        await this.sequelize.query(
+          `update match_seats set credential_hash = $4, join_request_hash = null
+            where match_id = $1 and player_id = $2 and user_id = $3`,
+          { bind: [matchID, playerID, userID, credentialHash], transaction: tx as Transaction },
+        );
+      }
+      return;
+    }
     if (rows.some((row) => row.user_id === userID)) throw new SeatConflictError('member-seated');
     if (rows.length) throw new SeatConflictError('seat-taken');
     await this.sequelize.query(

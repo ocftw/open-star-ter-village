@@ -66,6 +66,9 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     store: persistence.store,
     trustFlyClientIp: runsBehindFlyProxy(env),
     onSeatsChanged: () => notifyLobby(),
+    matchQueue: (matchID) => (server.transport as unknown as {
+      getMatchQueue(id: string): { add<T>(task: () => Promise<T>): Promise<T> };
+    }).getMatchQueue(matchID),
   })
     .register(server.router as unknown as Parameters<ReturnType<typeof createRematchRules>['register']>[0]);
   const lobbyUpdates = registerLobbyUpdates(server);

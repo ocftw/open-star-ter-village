@@ -3,10 +3,12 @@ import { once } from 'node:events';
 import { connect as connectTcp } from 'node:net';
 import type { Game } from 'boardgame.io';
 import { Client, LobbyClient } from 'boardgame.io/client';
+import { ActivePlayers } from 'boardgame.io/core';
 import { SocketIO } from 'boardgame.io/multiplayer';
 import game from '@/game';
 import { playerView } from '@/game/core/playerView';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
+import { FakeSeatsSql } from './persistence/fakeSeatsSql';
 import { hasPendingResync, RESYNC_RETRY } from './persistence/persistentMaster';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
@@ -29,13 +31,13 @@ const counter: Game<{ n: number }> = {
 const servers: RunningGameServer[] = [];
 const clients: { stop(): void }[] = [];
 
-async function start(games: Game[], env: Record<string, string | undefined>, sql?: FakeMatchesSql) {
+async function start(games: Game[], env: Record<string, string | undefined>, sql?: FakeMatchesSql, seats?: FakeSeatsSql) {
   const running = await startGameServer({
     games,
     port: 0,
     origins: [],
     env,
-    storeOverrides: sql ? { sql, endGameRetryDelaysMs: [1], backgroundRetryMs: 30, backgroundRetryMaxMs: 60 } : {},
+    storeOverrides: sql ? { sql, ...(seats ? { seats } : {}), endGameRetryDelaysMs: [1], backgroundRetryMs: 30, backgroundRetryMaxMs: 60 } : {},
   });
   servers.push(running);
   const url = `http://localhost:${running.port}`;
@@ -71,7 +73,7 @@ beforeEach(() => {
   jest.spyOn(console, 'error').mockImplementation(() => undefined);
 });
 afterEach(async () => {
-  clients.splice(0).forEach((client) => client.stop());
+  clients.splice(0).forEach((client) => { try { client.stop(); } catch { /* stopped by the test */ } });
   await Promise.all(servers.splice(0).map((running) => running.stop(1_000)));
   jest.restoreAllMocks();
 });
@@ -633,5 +635,106 @@ describe('end-game persistence status (DB-C9)', () => {
     guestAlice.events.endGame!({ winners: ['0'] });
     await until(() => Boolean(guestAlice.getState()!.ctx.gameover));
     expect(await status(guest.matchID)).toBe(false);
+  });
+});
+
+// Every seat may move, so a test can broadcast from a seat that is not the old device.
+const openCounter: Game<{ n: number }> = { ...counter, turn: { activePlayers: ActivePlayers.ALL } };
+
+describe('moving a seat drops the old device (#573)', () => {
+  async function seated() {
+    const sql = new FakeMatchesSql();
+    const { running, url, lobby } = await start([openCounter], MEMBER_ENV, sql, new FakeSeatsSql());
+    const auth = { headers: { Authorization: `Bearer ${await issueTestHostToken(secretBytes, { sub: 'member-1' })}` } };
+    const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 }, auth);
+    const alice = await lobby.joinMatch('counter', matchID, { playerID: '0', playerName: 'Alice' }, auth);
+    const bob = await lobby.joinMatch('counter', matchID, { playerID: '1', playerName: 'Bob' });
+    const move = async () => {
+      const response = await fetch(`${url}/games/counter/${matchID}/seats/0/move`, {
+        method: 'POST',
+        headers: { ...auth.headers, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ confirm: true, expectedSeatVersion: 0 }),
+      });
+      return (await response.json()) as { playerCredentials: string };
+    };
+    return { sql, running, url, lobby, matchID, auth, alice: alice.playerCredentials, bob: bob.playerCredentials, move };
+  }
+  const liveCount = (running: RunningGameServer, matchID: string) => running.persistence.store!.liveSeats(matchID).length;
+
+  it('disconnects the old socket, refuses its moves and lets the new credential play', async () => {
+    const { running, url, matchID, alice, bob, move } = await seated();
+    const old = connect(url, openCounter, matchID, '0', alice);
+    const other = connect(url, openCounter, matchID, '1', bob);
+    await until(() => Boolean(old.getState()?.isConnected && other.getState()?.isConnected));
+    const { playerCredentials } = await move();
+    await until(() => liveCount(running, matchID) === 1, 4_000, 'old socket dropped');
+    old.moves.bump();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(other.getState()!.G.n).toBe(0);
+    const fresh = connect(url, openCounter, matchID, '0', playerCredentials);
+    await until(() => Boolean(fresh.getState()?.isConnected));
+    fresh.moves.bump();
+    await until(() => other.getState()!.G.n === 1);
+  });
+
+  it('ends up disconnecting a sync that validated before the move landed, and it gets no later broadcast', async () => {
+    const { running, url, matchID, alice, bob, move } = await seated();
+    const { PersistentMaster } = jest.requireActual('./persistence/persistentMaster') as typeof import('./persistence/persistentMaster');
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    const original = PersistentMaster.prototype.onSync;
+    let held = false;
+    jest.spyOn(PersistentMaster.prototype, 'onSync').mockImplementation(async function (this: InstanceType<typeof PersistentMaster>, ...args) {
+      const result = await original.apply(this, args);
+      if (args[1] === '0' && args[2] === alice && !held) {
+        held = true;
+        await gate;
+      }
+      return result;
+    });
+    const other = connect(url, openCounter, matchID, '1', bob);
+    await until(() => Boolean(other.getState()?.isConnected));
+    const old = connect(url, openCounter, matchID, '0', alice);
+    await until(() => held);
+    const { playerCredentials } = await move();
+    // Broadcast while the re-check is still queued behind nothing: the socket is not registered.
+    other.moves.bump();
+    await until(() => other.getState()!.G.n === 1);
+    release();
+    await until(() => old.getState()?.isConnected === false || liveCount(running, matchID) === 1, 4_000, 'old sync settled');
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(running.persistence.store!.liveSeats(matchID).some((seat) => seat.credentials === alice)).toBe(false);
+    other.moves.bump();
+    await until(() => other.getState()!.G.n === 2);
+    expect(old.getState()?.G?.n ?? 0).toBeLessThan(2);
+    const fresh = connect(url, openCounter, matchID, '0', playerCredentials);
+    await until(() => fresh.getState()?.G?.n === 2);
+  });
+
+  it('keeps later writes behind a move stalled in SQL, even when the last socket leaves or re-syncs', async () => {
+    const { sql, running, url, lobby, matchID, alice, move } = await seated();
+    const old = connect(url, openCounter, matchID, '0', alice);
+    await until(() => Boolean(old.getState()?.isConnected));
+    let release!: () => void;
+    sql.writeGate = new Promise<void>((resolve) => { release = resolve; });
+    const moving = move();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    old.stop();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const again = connect(url, openCounter, matchID, '0', alice);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    sql.writeGate = undefined;
+    release();
+    const { playerCredentials } = await moving;
+    await until(() => liveCount(running, matchID) === 0, 4_000, 'stale sockets gone');
+    void again;
+    const stored = (await lobby.getMatch('counter', matchID)).players[0] as { isConnected?: boolean };
+    expect(stored.isConnected).toBe(false);
+    const row = sql.rows.get(matchID)!;
+    expect(JSON.stringify(row.metadata)).toContain(playerCredentials);
+    expect(JSON.stringify(row.metadata)).not.toContain(alice);
+    const fresh = connect(url, openCounter, matchID, '0', playerCredentials);
+    await until(() => Boolean(fresh.getState()?.isConnected));
+    await until(() => ((sql.rows.get(matchID)!.metadata as { players: Record<string, { isConnected?: boolean }> }).players[0].isConnected) === true);
   });
 });

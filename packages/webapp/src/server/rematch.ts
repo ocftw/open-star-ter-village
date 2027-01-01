@@ -41,7 +41,10 @@ export type RematchMetadata = BgioServer.MatchData & {
 };
 
 type Metadata = RematchMetadata;
-type PlayerMetadata = Metadata['players'][number];
+type PlayerMetadata = Metadata['players'][number] & {
+  /** Bumped each time the seat moves to another device; absent means 0. Not in `data`: startRoom overwrites that. */
+  seatVersion?: number;
+};
 type MatchStore = StorageAPI.Async | StorageAPI.Sync;
 
 interface HostAwareStore {
@@ -122,7 +125,7 @@ export function createRematchRules(
   db: MatchStore & HostAwareStore,
   {
     hostGraceMs = DEFAULT_HOST_GRACE_MS, now = () => Date.now(), store, trustFlyClientIp = false,
-    onSeatsChanged = () => undefined,
+    onSeatsChanged = () => undefined, matchQueue,
   }: {
     hostGraceMs?: number; now?: () => number; store?: MemberPostgresStore;
     /** Key the seat-link client limit on `Fly-Client-IP` (see {@link clientIp}). */
@@ -133,6 +136,12 @@ export function createRematchRules(
      * updates wrap, so they would otherwise publish nothing.
      */
     onSeatsChanged?: () => void;
+    /**
+     * The socket transport's per-match queue (moves, connection changes). Seat
+     * moves run inside it, after {@link serialize}, so they cannot interleave
+     * with the writes that share the seat metadata.
+     */
+    matchQueue?: (matchID: string) => { add<T>(task: () => Promise<T>): Promise<T> };
   } = {},
 ) {
   const creatingRematch = new AsyncLocalStorage<Rematch>();
@@ -319,9 +328,29 @@ export function createRematchRules(
     ctx.body = { playerID: seat, playerCredentials };
   }
 
-  const memberAttempts = new Map<string, number>();
-  const ipAttempts = new Map<string, number>();
-  let attemptMinute = -1;
+  /** Per-route, per-minute attempt counters: every IP, and every verified member when there is one. */
+  const limits = new Map<string, { minute: number; member: Map<string, number>; ip: Map<string, number> }>();
+
+  /** True (and Retry-After set) when this request is over the route's per-minute limit; else counts it. */
+  function rateLimited(ctx: RouteCtx, route: string, member?: string): boolean {
+    const seconds = Math.floor(now() / 1000);
+    const minute = Math.floor(seconds / 60);
+    let bucket = limits.get(route);
+    if (!bucket || bucket.minute !== minute) {
+      bucket = { minute, member: new Map(), ip: new Map() };
+      limits.set(route, bucket);
+    }
+    const client = clientIp(ctx, trustFlyClientIp);
+    const memberCount = member ? bucket.member.get(member) ?? 0 : 0;
+    const ipCount = bucket.ip.get(client) ?? 0;
+    if (memberCount >= 10 || ipCount >= 30) {
+      ctx.set('Retry-After', String(60 - seconds % 60));
+      return true;
+    }
+    if (member) bucket.member.set(member, memberCount + 1);
+    bucket.ip.set(client, ipCount + 1);
+    return false;
+  }
 
   async function linkSeat(ctx: RouteCtx, gameName: string, matchID: string, playerID: string) {
     ctx.set('Cache-Control', 'no-store');
@@ -333,23 +362,7 @@ export function createRematchRules(
     const member = currentHostUserId();
     if (!member) return reject(401, 'Member sign-in required');
     if (!store) return reject(503, 'Member features are unavailable');
-
-    const seconds = Math.floor(now() / 1000);
-    const minute = Math.floor(seconds / 60);
-    if (minute !== attemptMinute) {
-      attemptMinute = minute;
-      memberAttempts.clear();
-      ipAttempts.clear();
-    }
-    const client = clientIp(ctx, trustFlyClientIp);
-    const memberCount = memberAttempts.get(member) ?? 0;
-    const ipCount = ipAttempts.get(client) ?? 0;
-    if (memberCount >= 10 || ipCount >= 30) {
-      ctx.set('Retry-After', String(60 - seconds % 60));
-      return reject(429, 'Too many seat link requests');
-    }
-    memberAttempts.set(member, memberCount + 1);
-    ipAttempts.set(client, ipCount + 1);
+    if (rateLimited(ctx, 'link', member)) return reject(429, 'Too many seat link requests');
 
     let credentials: unknown;
     try {
@@ -374,6 +387,161 @@ export function createRematchRules(
       console.info('Member seat link', { outcome: 'linked' });
       ctx.body = { linked: true };
     });
+  }
+
+  // ---- moving a seat to another device ------------------------------------
+
+  type SeatCode = 'NO_SEAT' | 'SEAT_CHANGED' | 'SEAT_CONNECTED' | 'RATE_LIMITED' | 'UNAVAILABLE' | 'UNAUTHENTICATED' | 'BAD_REQUEST';
+  const seatVersionOf = (player: PlayerMetadata | undefined) =>
+    typeof player?.seatVersion === 'number' ? player.seatVersion : 0;
+
+  /** True while a socket holds this seat's current credential. `isConnected` is not used: two tabs share one credential. */
+  const seatConnected = (matchID: string, playerID: string, player: PlayerMetadata) =>
+    Boolean(store) && store!.liveSeats(matchID).some((seat) =>
+      seat.playerID === playerID && seat.credentials === player.credentials);
+
+  function seatReply(ctx: RouteCtx, route: string, status: number, code: SeatCode) {
+    console.info('Member seat ' + route, { outcome: code });
+    ctx.status = status;
+    ctx.body = { code };
+  }
+
+  /**
+   * The member's own seat of the match, if one is usable: a link row of this
+   * member whose credential hash equals the seat's CURRENT credential hash.
+   * Anything else (guest room, another member's seat, a left seat, a link
+   * from before credential hashes) is no seat.
+   */
+  async function ownSeat(gameName: string, matchID: string, member: string, playerID?: string) {
+    const metadata = await fetchMetadata(matchID);
+    if (!metadata || metadata.gameName !== gameName || !db.hostUserId?.(matchID)) return undefined;
+    const [link] = await store!.seats.find(matchID, member);
+    if (!link || (playerID !== undefined && link.player_id !== playerID)) return undefined;
+    const player = metadata.players[Number(link.player_id)] as PlayerMetadata | undefined;
+    if (!player?.name || !player.credentials || !link.credential_hash ||
+        link.credential_hash !== seatCredentialHash(player.credentials)) return undefined;
+    return { metadata, playerID: link.player_id, player };
+  }
+
+  const inMatchQueue = <T>(matchID: string, run: () => Promise<T>) =>
+    matchQueue ? matchQueue(matchID).add(run) : run();
+
+  /** Shared guard of the member routes: 401, 503 and the rate limit. Returns the member, or undefined once it has answered. */
+  function refuseMember(ctx: RouteCtx, route: string): string | undefined {
+    ctx.set('Cache-Control', 'no-store');
+    const member = currentHostUserId();
+    if (!member) {
+      seatReply(ctx, route, 401, 'UNAUTHENTICATED');
+      return undefined;
+    }
+    if (!store) {
+      seatReply(ctx, route, 503, 'UNAVAILABLE');
+      return undefined;
+    }
+    if (rateLimited(ctx, route, member)) {
+      seatReply(ctx, route, 429, 'RATE_LIMITED');
+      return undefined;
+    }
+    return member;
+  }
+
+  async function mySeat(ctx: RouteCtx, gameName: string, matchID: string) {
+    const member = refuseMember(ctx, 'lookup');
+    if (!member) return;
+    return serialize(async () => {
+      try {
+        const seat = await ownSeat(gameName, matchID, member);
+        if (!seat) return seatReply(ctx, 'lookup', 404, 'NO_SEAT');
+        ctx.body = {
+          playerID: seat.playerID,
+          playerName: seat.player.name,
+          connected: seatConnected(matchID, seat.playerID, seat.player),
+          seatVersion: seatVersionOf(seat.player),
+        };
+      } catch {
+        seatReply(ctx, 'lookup', 503, 'UNAVAILABLE');
+      }
+    });
+  }
+
+  async function checkSeat(ctx: RouteCtx, gameName: string, matchID: string, playerID: string) {
+    ctx.set('Cache-Control', 'no-store');
+    if (rateLimited(ctx, 'check')) return seatReply(ctx, 'check', 429, 'RATE_LIMITED');
+    let credentials: unknown;
+    try {
+      ({ credentials } = await readJson(ctx.req));
+    } catch {
+      return seatReply(ctx, 'check', 400, 'BAD_REQUEST');
+    }
+    return serialize(async () => {
+      let metadata: Metadata | undefined;
+      try {
+        metadata = await fetchMetadata(matchID);
+      } catch {
+        return seatReply(ctx, 'check', 503, 'UNAVAILABLE');
+      }
+      if (!metadata || metadata.gameName !== gameName) return seatReply(ctx, 'check', 404, 'NO_SEAT');
+      const player = metadata.players[Number(playerID)] as PlayerMetadata | undefined;
+      const current = String(Number(playerID)) === playerID && isSeated(player) &&
+        typeof credentials === 'string' && credentials !== '' &&
+        await authentic(ctx, metadata, playerID, credentials);
+      ctx.body = { current, seatVersion: seatVersionOf(player) };
+    });
+  }
+
+  async function moveSeat(ctx: RouteCtx, gameName: string, matchID: string, playerID: string) {
+    const member = refuseMember(ctx, 'move');
+    if (!member) return;
+    let body: Record<string, unknown>;
+    try {
+      body = await readJson(ctx.req);
+    } catch {
+      return seatReply(ctx, 'move', 400, 'BAD_REQUEST');
+    }
+    const { confirm, expectedSeatVersion } = body;
+    if (typeof confirm !== 'boolean' || typeof expectedSeatVersion !== 'number' || !Number.isInteger(expectedSeatVersion)) {
+      return seatReply(ctx, 'move', 400, 'BAD_REQUEST');
+    }
+    // serialize first, then the match queue (always this order): everything
+    // that reads or writes this seat's metadata runs before or after the move.
+    return serialize(() => inMatchQueue(matchID, async () => {
+      try {
+        // Checked again here, inside the queue, against the current state.
+        const seat = await ownSeat(gameName, matchID, member, playerID);
+        if (!seat) return seatReply(ctx, 'move', 404, 'NO_SEAT');
+        const { metadata, player } = seat;
+        if (expectedSeatVersion !== seatVersionOf(player)) return seatReply(ctx, 'move', 409, 'SEAT_CHANGED');
+        if (confirm !== true && seatConnected(matchID, playerID, player)) {
+          return seatReply(ctx, 'move', 409, 'SEAT_CONNECTED');
+        }
+
+        const playerCredentials = await ctx.app.context.auth.generateCredentials(ctx);
+        const moved: PlayerMetadata = { ...player, credentials: playerCredentials, seatVersion: seatVersionOf(player) + 1 };
+        // A waiting room has no game socket to set this back, and a room where
+        // everyone reads `false` looks abandoned: only touch a field that exists.
+        if (player.isConnected !== undefined) moved.isConnected = false;
+        const staged: Metadata = { ...metadata, players: { ...metadata.players, [Number(playerID)]: moved } };
+        const rematch = metadata[REMATCH];
+        if (rematch) {
+          staged[REMATCH] = {
+            ...rematch,
+            joins: rematch.joins.map((join) => join.credential === player.credentials
+              ? { ...join, credential: playerCredentials } : join),
+          };
+        }
+        try {
+          await store!.saveMemberSeat(matchID, playerID, member, { metadata: staged });
+        } catch {
+          return seatReply(ctx, 'move', 503, 'UNAVAILABLE');
+        }
+        onSeatsChanged();
+        await store!.seatMoved(matchID, playerID);
+        console.info('Member seat move', { outcome: 'moved' });
+        ctx.body = { playerID, playerCredentials, playerName: moved.name, seatVersion: moved.seatVersion };
+      } catch {
+        seatReply(ctx, 'move', 503, 'UNAVAILABLE');
+      }
+    }));
   }
 
   async function decline(ctx: Ctx, fromMatchID: string) {
@@ -487,6 +655,14 @@ export function createRematchRules(
         return next();
       }));
       router.post('/games/:name/:id/leave', (_ctx, next) => serialize(next));
+      // These read and write the same seat metadata as a seat move.
+      router.post('/games/:name/:id/update', (_ctx, next) => serialize(next));
+      router.post('/games/:name/:id/rename', (_ctx, next) => serialize(next));
+      router.get('/games/:name/:id/seats/mine', (ctx) => mySeat(ctx, ctx.params.name, ctx.params.id));
+      router.post('/games/:name/:id/seats/:playerID/move', (ctx) =>
+        moveSeat(ctx, ctx.params.name, ctx.params.id, ctx.params.playerID));
+      router.post('/games/:name/:id/seats/:playerID/check', (ctx) =>
+        checkSeat(ctx, ctx.params.name, ctx.params.id, ctx.params.playerID));
       router.post('/games/:name/:id/seats/:playerID/link', (ctx) =>
         linkSeat(ctx, ctx.params.name, ctx.params.id, ctx.params.playerID));
       router.get('/games/:name/:id/member-status', async (ctx) => {
