@@ -1484,6 +1484,7 @@ div.job-tile,
   pointer-events: none;
   z-index: 5;
 }
+/* Rises up and to the right, so the first row's gain clears the 影響力排行 heading too. */
 .score-gain-popup--desktop { animation: score-gain-rise 1200ms linear forwards; }
 .score-gain-toast {
   position: absolute;
@@ -1492,18 +1493,26 @@ div.job-tile,
   display: flex; justify-content: center;
   pointer-events: none;
 }
-.score-gain-popup--mobile { animation: score-gain-fade 1200ms linear forwards; }
+/* Solid, because the toast sits over whatever the board has scrolled under the header. */
+.score-gain-popup--mobile {
+  padding: 2px 10px;
+  border: 2px solid var(--ink);
+  border-radius: 999px;
+  background: #fff;
+  animation: score-gain-fade 1200ms linear forwards;
+}
 @keyframes score-gain-rise {
-  0% { transform: translateY(0); opacity: 1; }
-  83% { opacity: 1; }
-  100% { transform: translateY(-26px); opacity: 0; }
+  0% { transform: translate(0, 0); opacity: 1; }
+  18% { transform: translate(28px, -5px); }
+  40%, 83% { transform: translate(28px, -26px); opacity: 1; }
+  100% { transform: translate(28px, -26px); opacity: 0; }
 }
 @keyframes score-gain-fade {
   0%, 83% { transform: translateY(0); opacity: 1; }
   100% { transform: translateY(-8px); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .score-gain-popup--desktop { animation: none; transform: translateY(-26px); }
+  .score-gain-popup--desktop { animation: none; transform: translate(28px, -26px); }
   .score-gain-popup--mobile { animation: none; }
 }
 /* ===== end score gain popup ===== */

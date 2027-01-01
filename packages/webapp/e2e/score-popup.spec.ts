@@ -13,10 +13,19 @@ type Frame = { t: number; text: string; placement: string; popup: Box; name: Box
 const popup = (page: Page) => page.getByTestId('score-gain-popup');
 const status = (page: Page) => page.locator('.score-gain-announcer');
 
+/** Every gain drawn on the board. The history line has a space, and the announcer is for screen readers only. */
+const visibleGains = (page: Page) => page.getByText(/^影響力\+\d+$/).and(page.locator(':not(.score-gain-announcer *)'));
+
+/** Evidence stills: card flights are skipped to their end, so only the popup is caught mid-motion. */
 async function capture(page: Page, name: string) {
   const dir = process.env.SCORE_POPUP_EVIDENCE_DIR;
   if (!dir) return;
   await mkdir(dir, { recursive: true });
+  await page.evaluate(() => document.getAnimations().forEach((animation) => {
+    const target = (animation.effect as KeyframeEffect | null)?.target;
+    const endless = animation.effect?.getComputedTiming().endTime === Infinity;
+    if (!endless && !target?.closest('[data-testid="score-gain-popup"]')) animation.finish();
+  }));
   await page.screenshot({ path: join(dir, `${name}.png`) });
 }
 
@@ -43,6 +52,7 @@ async function record(page: Page) {
         const hits = [
           ...Array.from(document.querySelectorAll('.influence-ranking-name')).filter((n) => n !== own && over(p, textBox(n))),
           ...Array.from(document.querySelectorAll('.influence-ranking-topline b')).filter((n) => over(p, box(n))),
+          ...Array.from(document.querySelectorAll('.influence-ranking h3')).filter((n) => over(p, textBox(n))),
           ...Array.from(document.querySelectorAll('button, a[href]')).filter((n) => {
             // Only controls that are really on screen at that spot count, not ones scrolled under the header.
             const b = box(n);
@@ -108,6 +118,8 @@ for (const [width, height] of [[1280, 832], [1280, 560]] as const) {
       await confirmButton(page).click();
       await expect(popup(page)).toHaveText('影響力+2');
       await capture(page, `start-plus2-${width}x${height}`);
+      if (process.env.SCORE_POPUP_EVIDENCE_DIR) await page.waitForTimeout(400);
+      await capture(page, `start-plus2-risen-${width}x${height}`);
       await expect(popup(page)).toHaveCount(0);
       const seen = await frames(page);
       const [first, last] = [seen[0], seen[seen.length - 1]];
@@ -177,6 +189,21 @@ for (const width of [390, 420]) {
       expect(seen.flatMap((f) => f.hits)).toEqual([]);
       expect(await said(page)).toEqual(['影響力+2']);
     });
+
+    test('SG-A1 SG-A3: a refill shows its +1 once, on a solid toast', async ({ page }) => {
+      await open(page);
+      await record(page);
+      await refill(page);
+      await expect(popup(page)).toHaveText('影響力+1');
+      await expect(visibleGains(page)).toHaveCount(1);
+      await expect(page.getByRole('status').filter({ hasText: '影響力+1' })).toHaveCount(1);
+      await expect(popup(page)).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+      await expect(page.getByTestId('job-market')).toHaveAttribute('data-refill-phase', 'dealing');
+      await capture(page, `refill-plus1-${width}`);
+      await expect(popup(page)).toHaveCount(0);
+      expect((await frames(page)).flatMap((f) => f.hits)).toEqual([]);
+      expect(await said(page)).toEqual(['影響力+1']);
+    });
   });
 }
 
@@ -192,6 +219,9 @@ test.describe('silence and layout changes', () => {
     expect(await frames(page)).toEqual([]);
     await refill(page);
     await expect(popup(page)).toHaveText('影響力+1');
+    await expect(visibleGains(page)).toHaveCount(1);
+    await expect(page.getByRole('status').filter({ hasText: '影響力+1' })).toHaveCount(1);
+    await expect(page.getByTestId('job-market')).toHaveAttribute('data-refill-phase', 'dealing');
     await capture(page, 'refill-plus1-1280x832');
     await expect(popup(page)).toHaveCount(0);
     expect(await said(page)).toEqual(['影響力+1']);
