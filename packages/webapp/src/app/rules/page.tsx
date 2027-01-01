@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import LobbyNav from '@/components/lobby/LobbyNav';
+import { leaveMemberSessionTo } from '@/server/members/auth';
+import { resolveHeaderMember } from '@/server/members/headerMember';
 
 export const metadata: Metadata = {
   title: '遊戲規則 | 開源星手村',
@@ -40,10 +42,14 @@ const actions = [
   },
 ] as const;
 
-export default function RulesPage() {
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+export default async function RulesPage() {
+  const member = await resolveHeaderMember('/rules');
   return (
     <main className="rules-page">
-      <LobbyNav />
+      <LobbyNav member={{ ...member, signOut: leaveMemberSessionTo.bind(null, '/rules') }} />
       <div className="rules-wrap">
         <section className="rules-hero" aria-labelledby="rules-title">
           <span className="sticker">🎲 線上版 · 簡化規則</span>

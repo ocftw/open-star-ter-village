@@ -2,6 +2,7 @@ import { cookies } from 'next/headers';
 import NextAuth, { AuthError, type NextAuthConfig, type Session } from 'next-auth';
 import type { Pool } from 'pg';
 import { memberAdapter, rethrowSessionLookupFailure } from './adapter';
+import { memberCallback } from '@/lib/memberCallback';
 import { memberDatabase, memberFeaturesEnabled } from './database';
 import { memberProviders } from './providers';
 
@@ -65,4 +66,10 @@ export async function currentMember(): Promise<Session['user'] | undefined> {
 export async function leaveMemberSession() {
   'use server';
   if (memberFeaturesEnabled() && process.env.AUTH_SECRET) await signOut({ redirectTo: '/lobby' });
+}
+
+/** Signs out and returns to the page the header was on (anything unsafe falls back to `/lobby`). */
+export async function leaveMemberSessionTo(destination: string) {
+  'use server';
+  if (memberFeaturesEnabled() && process.env.AUTH_SECRET) await signOut({ redirectTo: memberCallback(destination) });
 }

@@ -37,17 +37,12 @@ test('observer can read the rules', async ({ page }) => {
   await expect(page.getByTestId('tutorial-body')).toContainText('遊戲目標');
 });
 
-for (const width of [390, 420]) {
-  test(`mobile dev-only test entry reads full rules at ${width}px`, async ({ page }) => {
+for (const width of [320, 390, 420]) {
+  test(`mobile 規則 opens the full rules at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 844 });
     await page.goto('/dev?user=player1&mode=offline&seed=e2e-2');
     await dismissRoundStartOverlay(page);
-    await expect(page.getByRole('link', { name: /規則|RULES/ })).toHaveCount(0);
-    await expect(page.getByRole('button', { name: /規則|RULES/ })).toHaveCount(0);
-    await expect(page.getByTestId('header-rules')).toHaveCount(0);
-
-    await page.getByTestId('dev-tools-open').click();
-    await page.getByTestId('dev-open-tutorial').click();
+    await page.getByTestId('header-rules').click();
     const body = page.getByTestId('tutorial-body');
     await expect(body).toContainText('以橫向滑動查看');
     await expect(body).not.toContainText('‹');
@@ -69,5 +64,7 @@ for (const width of [390, 420]) {
     await expect(close).toBeInViewport();
     await close.click();
     await expect(page.getByTestId('tutorial-dialog')).toHaveCount(0);
+    await expect(page.getByTestId('header-rules')).toBeFocused();
+    await expect(page).toHaveURL(/\/dev/);
   });
 }

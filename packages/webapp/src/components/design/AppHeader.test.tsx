@@ -2,15 +2,15 @@
  * @jest-environment jsdom
  */
 import React from 'react';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import LobbyNav from '@/components/lobby/LobbyNav';
+import AppHeader from './AppHeader';
 import GameHeader from '@/components/board/GameHeader';
 import { GameContext } from '@/components/GameContextHelpers';
 import events from '@/game/data/card/events.json';
 
-const pushMock = jest.fn();
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: pushMock }),
+  useRouter: () => ({ push: jest.fn() }),
 }));
 
 const gameContext = {
@@ -52,10 +52,10 @@ describe('shared application header shell', () => {
     const lobbyHasLogo = lobby.hasLogoLink;
     lobby.unmount();
 
-    const game = shellOf(<GameHeader gameContext={gameContext} />);
+    const game = shellOf(<GameHeader gameContext={gameContext} onOpenRules={jest.fn()} onLeave={jest.fn()} />);
     expect(game.style).toEqual(lobbyStyle);
     expect(lobbyHasLogo).toBe(true);
-    expect(game.hasLogoLink).toBe(true);
+    expect(game.hasLogoLink).toBe(false);
   });
 
   it('game header keeps sticky positioning without changing resting visuals', () => {
@@ -63,53 +63,44 @@ describe('shared application header shell', () => {
     const lobbyStyle = lobby.style;
     lobby.unmount();
 
-    const game = shellOf(<GameHeader gameContext={gameContext} />);
+    const game = shellOf(<GameHeader gameContext={gameContext} onOpenRules={jest.fn()} onLeave={jest.fn()} />);
     expect(game.el.style.position).toBe('sticky');
     // Resting visual treatment (colors, divider, height) matches the lobby.
     expect(game.style).toEqual(lobbyStyle);
   });
 
   it('shows Rules and Leave without the round pill or player chips (#553)', () => {
-    render(<GameHeader gameContext={gameContext} />);
+    render(<GameHeader gameContext={gameContext} onOpenRules={jest.fn()} onLeave={jest.fn()} />);
     expect(screen.queryByTestId('header-round')).toBeNull();
     expect(screen.queryByTestId('round-progress')).toBeNull();
+    expect(screen.getByRole('button', { name: '規則 RULES' })).toBeTruthy();
     expect(screen.getByRole('button', { name: '離開 LEAVE' })).toBeTruthy();
-    const rules = screen.getByRole('link', { name: '規則 RULES' });
-    expect(rules.getAttribute('href')).toBe('/rules');
-    expect(rules.getAttribute('target')).toBe('_blank');
     expect(screen.getByTestId('app-header').querySelector('[data-testid^="player-status-"]')).toBeNull();
   });
 
-  it('compact mobile variant: full wordmark, no pill, menu, rules or leave (#522)', () => {
-    const compact = shellOf(<GameHeader gameContext={gameContext} compact />);
-    expect(compact.hasLogoLink).toBe(true);
+  it('compact mobile variant: brand, rules and leave, no pill or menu (#522, #547)', () => {
+    const compact = shellOf(<GameHeader gameContext={gameContext} compact onOpenRules={jest.fn()} onLeave={jest.fn()} />);
+    expect(compact.hasLogoLink).toBe(false);
     expect(compact.el.textContent).toContain('開源星手村');
     expect(screen.queryByTestId('header-round')).toBeNull();
-    expect(screen.queryByTestId('header-leave')).toBeNull();
+    expect(screen.getByTestId('header-leave')).toBeTruthy();
     expect(screen.queryByTestId('header-menu')).toBeNull();
     expect(screen.queryByRole('menu')).toBeNull();
     expect(screen.queryByRole('link', { name: /RULES|規則/ })).toBeNull();
     expect(compact.style.minHeight).toBe('52px');
     expect(compact.style.background).toBe('var(--paper)');
     expect(compact.style.borderBottom).toBe('1.5px solid var(--paper-3)');
-    const brand = compact.el.querySelector('a[aria-label="回首頁 Home"]') as HTMLElement;
-    expect(brand.style.minHeight).toBe('44px');
-    expect(brand.style.minWidth).toBe('44px');
   });
 
   it('desktop surfaces keep the full wordmark', () => {
-    const desktop = shellOf(<GameHeader gameContext={gameContext} />);
+    const desktop = shellOf(<GameHeader gameContext={gameContext} onOpenRules={jest.fn()} onLeave={jest.fn()} />);
     expect(desktop.el.textContent).toContain('開源星手村');
   });
 
-  it('Leave opens the existing exit dialog and cancel stays in the game', () => {
-    pushMock.mockClear();
-    render(<GameHeader gameContext={gameContext} />);
-    expect(screen.queryByTestId('exit-dialog')).toBeNull();
-    fireEvent.click(screen.getByTestId('header-leave'));
-    expect(screen.getByRole('dialog', { name: '要離開嗎？' })).toBeTruthy();
-    fireEvent.click(screen.getByTestId('exit-cancel'));
-    expect(screen.queryByTestId('exit-dialog')).toBeNull();
-    expect(pushMock).not.toHaveBeenCalled();
+  it('a compact header outside the game keeps a 44px home link', () => {
+    const { el } = shellOf(<AppHeader compact />);
+    const brand = el.querySelector('a[aria-label="回首頁 Home"]') as HTMLElement;
+    expect(brand.style.minHeight).toBe('44px');
+    expect(brand.style.minWidth).toBe('44px');
   });
 });

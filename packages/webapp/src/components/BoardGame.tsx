@@ -35,6 +35,7 @@ import { ProfessionPicker, getEligibleTargetJobNames } from './board/professionP
 import { Modal, PLAYER_COLORS, StickerButton, Toast } from '@/components/design';
 import { ScoreBoardSelector } from '@/game/store/slice/scoreBoard';
 import { getPlayerName } from './playerNameMap';
+import ExitDialog from './board/ExitDialog';
 import GameHeader from './board/GameHeader';
 import TutorialDialog from './board/TutorialDialog';
 import HandPanel from './board/HandPanel';
@@ -228,11 +229,21 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
   const hand = playerID !== null && <HandPanel gameContext={gameContext} layout={isMobile ? 'strip' : 'rail'} />;
   const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
   const [dockOpen, setDockOpen] = React.useState(false);
-  const [rulesOpen, setRulesOpen] = React.useState(false);
-  // The desktop-only dialog unmounts on mobile; don't let it reopen on return.
+  // Held above the layout swap so rotating a device keeps the header's dialog open.
+  const [headerDialog, setHeaderDialog] = React.useState<'rules' | 'leave' | null>(null);
+  const headerActions = {
+    onOpenRules: () => setHeaderDialog('rules'),
+    onLeave: () => setHeaderDialog('leave'),
+  };
+  // Modal returns focus to the button that opened it; after a swap that button is gone, so use the new one.
   React.useEffect(() => {
-    if (isMobile) setRulesOpen(false);
-  }, [isMobile]);
+    if (!headerDialog) return;
+    return () => {
+      if (document.activeElement === document.body) {
+        document.querySelector<HTMLElement>(`[data-testid="header-${headerDialog}"]`)?.focus();
+      }
+    };
+  }, [headerDialog]);
   React.useEffect(() => setDockOpen(false), [gameContext.matchID, ctx.turn, ctx.currentPlayer, playerID]);
   // Choosing a board action hands the screen back to the cards; 行動 reopens the container (#521).
   React.useEffect(() => {
@@ -309,7 +320,7 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
       className="m-board"
     >
       <div className="m-top">
-        <GameHeader gameContext={gameContext} compact />
+        <GameHeader gameContext={gameContext} compact {...headerActions} />
         <TurnStrip gameContext={gameContext} projectsRef={projectsRef} horizontal />
         <ScoreGainToast gain={scoreGain} name={otherScorer} />
       </div>
@@ -350,8 +361,7 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
         backgroundSize: '22px 22px',
       }}
     >
-      <GameHeader gameContext={gameContext} onOpenRules={() => setRulesOpen(true)} />
-      <TutorialDialog open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <GameHeader gameContext={gameContext} {...headerActions} />
 
       <div
         className="board-upper"
@@ -404,6 +414,10 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
     <RefillFlowProvider gameContext={gameContext}>
       <ScoreGainAnnouncer gain={scoreGain} name={otherScorer} />
       <StartProjectContext.Provider value={start}>{layout}</StartProjectContext.Provider>
+      <TutorialDialog open={headerDialog === 'rules'} onClose={() => setHeaderDialog(null)} variant={isMobile ? 'mobile' : 'desktop'} />
+      {/* Mounted lazily: ExitDialog uses the app router, which only exists
+          once the user can actually open it. */}
+      {headerDialog === 'leave' && <ExitDialog open onClose={() => setHeaderDialog(null)} matchID={gameContext.matchID} />}
     </RefillFlowProvider>
   );
 };

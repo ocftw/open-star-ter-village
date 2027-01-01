@@ -197,7 +197,7 @@ export default function DevToolsWidget({
               Changing transport starts a fresh three-player match.
             </p>
             <hr style={{ margin: '16px 0', border: 0, borderTop: '1px solid #d8d1c7' }} />
-            {/* DEV TEST ONLY (#519): no production mobile rules entry exists yet. */}
+            {/* DEV TEST ONLY (#519): shows the mobile copy at any width. */}
             <button
               type="button"
               data-testid="dev-open-tutorial"
