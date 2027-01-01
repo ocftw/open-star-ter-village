@@ -5,6 +5,7 @@ import { Client, LobbyClient } from 'boardgame.io/client';
 import { SocketIO } from 'boardgame.io/multiplayer';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
 import { FakeSeatsSql } from './persistence/fakeSeatsSql';
+import { storedCredential } from './persistence/seatCredential';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
 
@@ -508,7 +509,7 @@ describe('moving a seat to another device (#573)', () => {
       expect(moved.status).toBe(200);
       expect(written.status).toBe(first === 'write' ? 200 : 403);
       const stored = JSON.stringify(sql.rows.get(matchID)!.metadata);
-      expect(stored).toContain(moved.body.playerCredentials);
+      expect(stored).toContain(storedCredential(moved.body.playerCredentials));
       expect(stored).not.toContain(alice);
       await expect(check(matchID, '0', alice)).resolves.toMatchObject({ body: { current: false, seatVersion: 1 } });
     };

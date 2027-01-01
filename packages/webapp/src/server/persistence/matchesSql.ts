@@ -13,6 +13,8 @@ export interface MatchRow {
   result: unknown;
   state_id: number;
   is_gameover: boolean;
+  /** boardgame.io log entries, same version as `state`. */
+  log: unknown;
 }
 
 export type MatchWrite = Omit<MatchRow, 'initial_state'> & { initial_state: unknown };
@@ -94,11 +96,12 @@ export class SequelizeMatchesSql implements MatchesSql {
   async insert(tx: Tx, row: MatchWrite): Promise<void> {
     await this.run(
       `insert into matches
-        (match_id, game_name, game_version, host_user_id, state, initial_state, metadata, result, state_id, is_gameover)
-        values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10)`,
+        (match_id, game_name, game_version, host_user_id, state, initial_state, metadata, result, state_id, is_gameover, log)
+        values ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7::jsonb, $8::jsonb, $9, $10, $11::jsonb)`,
       [
         row.match_id, row.game_name, row.game_version, row.host_user_id, json(row.state),
         json(row.initial_state), json(row.metadata), json(row.result), row.state_id, row.is_gameover,
+        json(row.log ?? []),
       ],
       tx,
     );
@@ -107,16 +110,16 @@ export class SequelizeMatchesSql implements MatchesSql {
   async update(tx: Tx, row: MatchWrite): Promise<void> {
     await this.run(
       `update matches set host_user_id = $2, state = $3::jsonb, metadata = $4::jsonb, result = $5::jsonb,
-        state_id = $6, is_gameover = $7, abandoned_at = null, updated_at = now()
+        state_id = $6, is_gameover = $7, log = $8::jsonb, abandoned_at = null, updated_at = now()
         where match_id = $1`,
-      [row.match_id, row.host_user_id, json(row.state), json(row.metadata), json(row.result), row.state_id, row.is_gameover],
+      [row.match_id, row.host_user_id, json(row.state), json(row.metadata), json(row.result), row.state_id, row.is_gameover, json(row.log ?? [])],
       tx,
     );
   }
 
   async findRestorable(matchID: string, resumeWindowHours: number): Promise<MatchRow | undefined> {
     const rows = await this.query<MatchRow>(
-      `select match_id, game_name, game_version, host_user_id, state, initial_state, metadata, result, state_id, is_gameover
+      `select match_id, game_name, game_version, host_user_id, state, initial_state, metadata, result, state_id, is_gameover, log
         from matches
         where match_id = $1 and abandoned_at is null and updated_at > now() - ($2 * interval '1 hour')`,
       [matchID, resumeWindowHours],

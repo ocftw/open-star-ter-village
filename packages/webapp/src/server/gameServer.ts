@@ -6,6 +6,7 @@ import packageJson from '../../package.json';
 import { hostIdentityMiddleware } from './persistence/hostToken';
 import { createPersistence, type Persistence } from './persistence';
 import type { MemberStoreOptions } from './persistence/memberStore';
+import { acceptHashedCredentials } from './persistence/seatCredential';
 import { shutdownGracefully } from './persistence/shutdown';
 import { registerLobbyUpdates } from './lobbyUpdates';
 import { createRematchRules, runsBehindFlyProxy } from './rematch';
@@ -34,6 +35,30 @@ export interface MatchPersistenceStatus {
   endGameUnsaved: boolean;
 }
 
+const INVALID_CREDENTIALS_MESSAGE = '座位憑證無效 · Invalid seat credential';
+
+/**
+ * boardgame.io answers a wrong credential with `Invalid credentials <what was
+ * sent>`, and the lobby page shows that text. Replace it with a fixed message.
+ */
+export async function hideInvalidCredentials(
+  ctx: { status: number; body: unknown },
+  next: () => Promise<unknown>,
+): Promise<void> {
+  try {
+    await next();
+  } catch (error) {
+    const { status, message } = error as { status?: number; message?: unknown };
+    if (status !== 403 || typeof message !== 'string' || !message.startsWith('Invalid credentials')) throw error;
+    ctx.status = 403;
+    ctx.body = INVALID_CREDENTIALS_MESSAGE;
+    return;
+  }
+  if (ctx.status === 403 && typeof ctx.body === 'string' && ctx.body.startsWith('Invalid credentials')) {
+    ctx.body = INVALID_CREDENTIALS_MESSAGE;
+  }
+}
+
 export async function startGameServer(options: GameServerOptions): Promise<RunningGameServer> {
   const env = options.env ?? process.env;
   const persistence = createPersistence(env, options.storeOverrides);
@@ -51,6 +76,14 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   });
 
   server.app.use(hostIdentityMiddleware(persistence.hostTokenSecret));
+  server.app.use(hideInvalidCredentials);
+
+  // A restored seat holds the hash of its credential: hash what a client sends
+  // before boardgame.io compares it. Wrapped on the shared Auth instance (not
+  // the `authenticateCredentials` option, which would also demand credentials
+  // of matches that have none). What a client sends is always plaintext, so
+  // the stored hash itself is not accepted as a credential.
+  acceptHashedCredentials(server.auth as Parameters<typeof acceptHashedCredentials>[0]);
 
   // Member seat joins commit in their own transaction instead of through the
   // setMetadata that the lobby updates wrap, so the rules publish them. Bound

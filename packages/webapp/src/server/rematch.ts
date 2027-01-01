@@ -3,7 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Server as BgioServer, StorageAPI } from 'boardgame.io';
 import { currentHostUserId, hostIdentity } from './persistence/hostToken';
 import type { MemberPostgresStore } from './persistence/memberStore';
-import { SeatConflictError, seatCredentialHash } from './persistence/seatsSql';
+import { credentialKey, credentialMatches, isStoredCredential } from './persistence/seatCredential';
+import { SeatConflictError } from './persistence/seatsSql';
 
 /**
  * Rematch host and seat rules (DB-P4), applied on top of boardgame.io's
@@ -231,19 +232,61 @@ export function createRematchRules(
    * request hash already proves it is that join.
    */
   async function provenSeat(
-    matchID: string, metadata: Metadata, member: string,
+    ctx: Ctx, matchID: string, metadata: Metadata, member: string,
     { joinRequest, playerName, requested }: { joinRequest?: string; playerName: string; requested?: string },
   ): Promise<{ playerID: string; playerCredentials: string } | 'no-link' | 'refused'> {
     const [link] = await store!.seats.find(matchID, member);
     if (!link) return 'no-link';
-    const player = metadata.players[Number(link.player_id)];
-    if (joinRequest && joinRequest === link.join_request_hash &&
-        (requested === undefined || requested === link.player_id) &&
-        player?.name === playerName && player.credentials &&
-        link.credential_hash && link.credential_hash === seatCredentialHash(player.credentials)) {
-      return { playerID: link.player_id, playerCredentials: player.credentials };
+    const player = metadata.players[Number(link.player_id)] as PlayerMetadata | undefined;
+    const proves = (current: PlayerMetadata | undefined) =>
+      Boolean(joinRequest) && joinRequest === link.join_request_hash &&
+      (requested === undefined || requested === link.player_id) &&
+      current?.name === playerName && Boolean(current.credentials) &&
+      Boolean(link.credential_hash) && link.credential_hash === credentialKey(current!.credentials!);
+    if (!proves(player)) return 'refused';
+    if (!isStoredCredential(player!.credentials)) return { playerID: link.player_id, playerCredentials: player!.credentials! };
+    // After a restart only the hash of the credential is left, so the proven
+    // member gets a new one. The join request stays valid: the response can
+    // be lost again and the same request retried.
+    return inMatchQueue(matchID, async () => {
+      const latest = (await fetchMetadata(matchID))?.players[Number(link.player_id)] as PlayerMetadata | undefined;
+      if (!latest || latest.credentials !== player!.credentials || !proves(latest)) return 'refused' as const;
+      const { playerCredentials } = await reissueCredential(ctx, matchID, metadata, link.player_id, latest, member, true);
+      return { playerID: link.player_id, playerCredentials };
+    });
+  }
+
+  /**
+   * Replace a seat's credential (seat move, or a re-issue after a restart) and
+   * save it with the member's seat link. The replaced credential's sockets go.
+   */
+  async function reissueCredential(
+    ctx: Ctx, matchID: string, metadata: Metadata, playerID: string, player: PlayerMetadata, member: string,
+    keepJoinRequest: boolean,
+  ) {
+    const playerCredentials = await ctx.app.context.auth.generateCredentials(ctx);
+    const moved: PlayerMetadata = { ...player, credentials: playerCredentials, seatVersion: seatVersionOf(player) + 1 };
+    // A waiting room has no game socket to set this back, and a room where
+    // everyone reads `false` looks abandoned: only touch a field that exists.
+    if (player.isConnected !== undefined) moved.isConnected = false;
+    const staged: Metadata = { ...metadata, players: { ...metadata.players, [Number(playerID)]: moved } };
+    const rematch = metadata[REMATCH];
+    if (rematch) {
+      staged[REMATCH] = {
+        ...rematch,
+        joins: rematch.joins.map((join) => join.credential === player.credentials
+          ? { ...join, credential: playerCredentials } : join),
+      };
     }
-    return 'refused';
+    await store!.saveMemberSeat(matchID, playerID, member, { metadata: staged, keepJoinRequest });
+    onSeatsChanged();
+    // The change is committed: whatever happens to the old sockets, the new credential stands.
+    try {
+      await store!.seatMoved(matchID, playerID);
+    } catch {
+      console.warn('Member seat move: old sockets not dropped');
+    }
+    return { playerCredentials, moved };
   }
 
   async function join(ctx: Ctx, matchID: string, metadata: Metadata, rematch?: Rematch) {
@@ -258,7 +301,7 @@ export function createRematchRules(
     const joinRequest = hashJoinRequest(body.joinRequestID);
     if (store && member && db.hostUserId?.(matchID)) {
       try {
-        const proven = await provenSeat(matchID, metadata, member, { joinRequest, playerName, requested });
+        const proven = await provenSeat(ctx, matchID, metadata, member, { joinRequest, playerName, requested });
         if (typeof proven === 'object') {
           ctx.body = proven;
           return;
@@ -398,7 +441,7 @@ export function createRematchRules(
   /** True while a socket holds this seat's current credential. `isConnected` is not used: two tabs share one credential. */
   const seatConnected = (matchID: string, playerID: string, player: PlayerMetadata) =>
     Boolean(store) && store!.liveSeats(matchID).some((seat) =>
-      seat.playerID === playerID && seat.credentials === player.credentials);
+      seat.playerID === playerID && credentialMatches(seat.credentials, player.credentials));
 
   function seatReply(ctx: RouteCtx, route: string, status: number, code: SeatCode) {
     console.info('Member seat ' + route, { outcome: code });
@@ -419,7 +462,7 @@ export function createRematchRules(
     if (!link || (playerID !== undefined && link.player_id !== playerID)) return undefined;
     const player = metadata.players[Number(link.player_id)] as PlayerMetadata | undefined;
     if (!player?.name || !player.credentials || !link.credential_hash ||
-        link.credential_hash !== seatCredentialHash(player.credentials)) return undefined;
+        link.credential_hash !== credentialKey(player.credentials)) return undefined;
     return { metadata, playerID: link.player_id, player };
   }
 
@@ -515,32 +558,13 @@ export function createRematchRules(
           return seatReply(ctx, 'move', 409, 'SEAT_CONNECTED');
         }
 
-        const playerCredentials = await ctx.app.context.auth.generateCredentials(ctx);
-        const moved: PlayerMetadata = { ...player, credentials: playerCredentials, seatVersion: seatVersionOf(player) + 1 };
-        // A waiting room has no game socket to set this back, and a room where
-        // everyone reads `false` looks abandoned: only touch a field that exists.
-        if (player.isConnected !== undefined) moved.isConnected = false;
-        const staged: Metadata = { ...metadata, players: { ...metadata.players, [Number(playerID)]: moved } };
-        const rematch = metadata[REMATCH];
-        if (rematch) {
-          staged[REMATCH] = {
-            ...rematch,
-            joins: rematch.joins.map((join) => join.credential === player.credentials
-              ? { ...join, credential: playerCredentials } : join),
-          };
-        }
+        let reissued;
         try {
-          await store!.saveMemberSeat(matchID, playerID, member, { metadata: staged });
+          reissued = await reissueCredential(ctx, matchID, metadata, playerID, player, member, false);
         } catch {
           return seatReply(ctx, 'move', 503, 'UNAVAILABLE');
         }
-        onSeatsChanged();
-        // The move is committed: whatever happens to the old sockets, the new credential is returned.
-        try {
-          await store!.seatMoved(matchID, playerID);
-        } catch {
-          console.warn('Member seat move: old sockets not dropped');
-        }
+        const { playerCredentials, moved } = reissued;
         console.info('Member seat move', { outcome: 'moved' });
         ctx.body = { playerID, playerCredentials, playerName: moved.name, seatVersion: moved.seatVersion };
       } catch {
@@ -606,7 +630,7 @@ export function createRematchRules(
     if (!playerName || !joinRequest) return noJoin();
     let proven: Awaited<ReturnType<typeof provenSeat>>;
     try {
-      proven = await provenSeat(matchID, metadata, member, { joinRequest, playerName });
+      proven = await provenSeat(ctx, matchID, metadata, member, { joinRequest, playerName });
     } catch (error) {
       return seatError(ctx, error);
     }

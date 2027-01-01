@@ -186,6 +186,14 @@ test('member sign-in persists a played move across a game-server restart', async
     expect(guestRows.rowCount).toBe(0);
     await expect.poll(server.guestHostReported).toBe(true);
 
+    // What a page refresh shows for the game history before the restart.
+    await page.reload();
+    await dismissRoundStartOverlay(page);
+    const history = page.getByTestId('game-history-list');
+    await expect(history).not.toBeEmpty();
+    const historyBeforeRestart = await history.innerText();
+    expect(historyBeforeRestart.trim()).not.toBe('');
+
     // A navigation releases the playing client's socket. Reload from the same browser seat after restart.
     await page.goto('/lobby');
     await server.stop();
@@ -195,6 +203,7 @@ test('member sign-in persists a played move across a game-server restart', async
     await page.goto(`/game/${matchId}`);
     await dismissRoundStartOverlay(page);
     await expect(host).toHaveAttribute('data-actions', afterActions);
+    await expect(page.getByTestId('game-history-list')).toHaveText(historyBeforeRestart);
     expect(await storedMatch()).toEqual(afterMove);
     await evidence(page, 'restored-match.png');
 

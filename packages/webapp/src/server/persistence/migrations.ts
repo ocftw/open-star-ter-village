@@ -153,6 +153,68 @@ $$;
     id: '0004_match_seat_credential_hash',
     sql: `alter table match_seats add column credential_hash text;`,
   },
+  {
+    // Game history survives a restart (`log`, written with `state`), and seat
+    // credentials are stored as `sha256:<hex>` instead of plaintext. Existing
+    // rows start with an empty log: none was ever saved.
+    id: '0005_match_log_and_hashed_credentials',
+    sql: `
+alter table matches add column log jsonb not null default '[]'::jsonb;
+
+-- The same value as seatCredentialHash() in TypeScript (match_seats.credential_hash):
+-- a plaintext credential is hashed, a stored 'sha256:<hex>' yields its hex.
+create function osv_seat_credential_key(t text) returns text language sql immutable as $$
+  select case
+    when t ~ '^sha256:[0-9a-f]{64}$' then substr(t, 8)
+    else encode(sha256(convert_to('osv-seat-credential:' || t, 'UTF8')), 'hex')
+  end
+$$;
+create function osv_seat_credential_stored(t text) returns text language sql immutable as $$
+  select 'sha256:' || osv_seat_credential_key(t)
+$$;
+
+-- Same rules as before, but a credential that only changed from plaintext to
+-- its hash is the same seat, not a new occupant.
+create or replace function sync_match_seats() returns trigger language plpgsql as $$
+begin
+  delete from match_seats s where s.match_id = new.match_id
+    and osv_seat_credential_key(new.metadata->'players'->s.player_id->>'credentials')
+      is distinct from osv_seat_credential_key(old.metadata->'players'->s.player_id->>'credentials')
+    and not (
+      coalesce(new.metadata->'players'->'0'->'data'->>'promotedFromSeat' = s.player_id, false)
+      and osv_seat_credential_key(new.metadata->'players'->'0'->>'credentials')
+        is not distinct from osv_seat_credential_key(old.metadata->'players'->s.player_id->>'credentials')
+    );
+  update match_seats set player_id = '0'
+    where match_id = new.match_id
+      and player_id = new.metadata->'players'->'0'->'data'->>'promotedFromSeat'
+      and osv_seat_credential_key(old.metadata->'players'->player_id->>'credentials')
+        = osv_seat_credential_key(new.metadata->'players'->'0'->>'credentials')
+      and osv_seat_credential_key(new.metadata->'players'->player_id->>'credentials') is distinct from
+        osv_seat_credential_key(old.metadata->'players'->player_id->>'credentials');
+  return null;
+end;
+$$;
+
+update matches m set metadata = jsonb_set(m.metadata, '{players}', (
+  select coalesce(jsonb_object_agg(e.key, case
+    when jsonb_typeof(e.value->'credentials') = 'string'
+      then jsonb_set(e.value, '{credentials}', to_jsonb(osv_seat_credential_stored(e.value->>'credentials')))
+    else e.value end), '{}'::jsonb)
+  from jsonb_each(m.metadata->'players') e
+))
+where jsonb_typeof(m.metadata->'players') = 'object';
+
+update matches m set metadata = jsonb_set(m.metadata, '{osvRematch,joins}', (
+  select coalesce(jsonb_agg(case
+    when jsonb_typeof(j.value->'credential') = 'string'
+      then jsonb_set(j.value, '{credential}', to_jsonb(osv_seat_credential_stored(j.value->>'credential')))
+    else j.value end order by j.ord), '[]'::jsonb)
+  from jsonb_array_elements(m.metadata->'osvRematch'->'joins') with ordinality j(value, ord)
+))
+where jsonb_typeof(m.metadata->'osvRematch'->'joins') = 'array';
+`,
+  },
 ];
 
 /** Run inside a transaction so concurrent web and game server starts share the same lock. */

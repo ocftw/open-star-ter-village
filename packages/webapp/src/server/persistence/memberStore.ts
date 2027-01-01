@@ -8,7 +8,8 @@ import { REMATCH, REMATCH_DECLINED, REMATCH_HOST_CHANGE, type Rematch, type Rema
 import { currentHostUserId } from './hostToken';
 import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from './matchesSql';
 import { reportPersistenceFailure } from './report';
-import { SeatConflictError, seatCredentialHash, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
+import { credentialKey, credentialMatches, storedCredential } from './seatCredential';
+import { SeatConflictError, SequelizeSeatsSql, type SeatsSql } from './seatsSql';
 
 /**
  * Pool and timeouts for the game store; see `MEMBER_POOL_OPTIONS` in
@@ -124,6 +125,23 @@ export interface LiveSeat {
   credentials: string | undefined;
 }
 
+/** `metadata.players` as written to PostgreSQL: credentials stored as hashes, memory untouched. */
+function hashPlayerCredentials(players: RematchMetadata['players'] | undefined): RematchMetadata['players'] {
+  return Object.fromEntries(Object.entries(players ?? {}).map(([id, player]) => [
+    id,
+    typeof player?.credentials === 'string' ? { ...player, credentials: storedCredential(player.credentials) } : player,
+  ])) as RematchMetadata['players'];
+}
+
+function hashRematchCredentials(rematch: Rematch | undefined): Rematch | undefined {
+  if (!rematch) return rematch;
+  return {
+    ...rematch,
+    joins: rematch.joins.map((join) => typeof join.credential === 'string'
+      ? { ...join, credential: storedCredential(join.credential) } : join),
+  };
+}
+
 const isGameover = (state: State) => state.ctx.gameover !== undefined;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
@@ -166,9 +184,10 @@ export class MemberPostgresStore extends PostgresStore {
   liveSeats: (matchID: string) => LiveSeat[] = () => [];
   /**
    * Set by the socket transport: a seat's credential was replaced (the seat
-   * moved to another device), so sockets still holding the old one go.
+   * moved to another device), so sockets still holding the old one go. With no
+   * `playerID`, every seat of the match is checked.
    */
-  seatMoved: (matchID: string, playerID: string) => void | Promise<void> = () => undefined;
+  seatMoved: (matchID: string, playerID?: string) => void | Promise<void> = () => undefined;
   /** Set by the socket transport: the match was wiped, so drop its pending resync. */
   matchWiped: (matchID: string) => void = () => undefined;
 
@@ -256,7 +275,12 @@ export class MemberPostgresStore extends PostgresStore {
    */
   async saveMemberSeat(
     matchID: string, playerID: string, userID: string,
-    { metadata: staged, joinRequest }: { metadata?: RematchMetadata; joinRequest?: string } = {},
+    { metadata: staged, joinRequest, keepJoinRequest }: {
+      metadata?: RematchMetadata;
+      joinRequest?: string;
+      /** A credential replacement that is not the member's own move keeps the join request proof. */
+      keepJoinRequest?: boolean;
+    } = {},
   ): Promise<void> {
     const entry = this.entries.get(matchID);
     const hostChange = staged?.[REMATCH_HOST_CHANGE];
@@ -278,11 +302,11 @@ export class MemberPostgresStore extends PostgresStore {
     // Bind the link to the credential written in this same transaction, so a
     // join replay can verify it against the seat's current credential later.
     const credential = (row.metadata as RematchMetadata).players?.[Number(playerID)]?.credentials;
-    const credentialHash = credential ? seatCredentialHash(credential) : undefined;
+    const credentialHash = credential ? credentialKey(credential) : undefined;
     entry.writeStartedAt = Date.now();
     const write = this.sql.transaction(async (tx) => {
       await this.writeRow(tx, row);
-      await this.seats.link(tx, matchID, playerID, userID, { joinRequest, credentialHash });
+      await this.seats.link(tx, matchID, playerID, userID, { joinRequest, credentialHash, keepJoinRequest });
     }).finally(() => {
       entry.writeStartedAt = undefined;
     }).then(() => {
@@ -668,9 +692,11 @@ export class MemberPostgresStore extends PostgresStore {
       // The deltalog is per-update transport data, not match state.
       state: { ...state, deltalog: undefined },
       initial_state: entry.initialState,
+      log: entry.log,
       metadata: {
         ...entry.metadata,
-        osvRematch: entry.metadata[REMATCH],
+        players: hashPlayerCredentials(entry.metadata.players),
+        osvRematch: hashRematchCredentials(entry.metadata[REMATCH]),
         osvRematchDeclined: entry.metadata[REMATCH_DECLINED],
       },
       result: state.ctx.gameover ?? null,
@@ -738,7 +764,7 @@ export class MemberPostgresStore extends PostgresStore {
     const live = this.liveSeats(matchID);
     for (const [id, player] of Object.entries(metadata.players ?? {})) {
       // boardgame.io's credential rule: a seat without credentials admits anyone.
-      const connected = live.some((seat) => seat.playerID === id && (!player.credentials || seat.credentials === player.credentials));
+      const connected = live.some((seat) => seat.playerID === id && (!player.credentials || credentialMatches(seat.credentials, player.credentials)));
       if (connected || player.isConnected !== undefined) player.isConnected = connected;
     }
     const entry: Entry = {
@@ -746,7 +772,8 @@ export class MemberPostgresStore extends PostgresStore {
       state: row.state as State,
       initialState: row.initial_state as State,
       metadata,
-      log: [],
+      // Rows from before the log column hold [] and anything unreadable is treated as empty.
+      log: Array.isArray(row.log) ? (row.log as LogEntry[]) : [],
       dirty: false,
       hasSnapshot: true,
       endGameUnsaved: false,
