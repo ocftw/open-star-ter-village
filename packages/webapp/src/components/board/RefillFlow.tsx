@@ -2,7 +2,6 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { GameContext } from '@/components/GameContextHelpers';
-import { RuleSelector } from '@/game/store/slice/rule';
 import { useAppSelector } from '@/lib/hooks';
 import { getCurrentAction } from '@/lib/reducers/actionStepSlice';
 import {
@@ -28,12 +27,10 @@ export type RefillFlowApi = {
   /** 「已更換成新人力」 toast, opened by the last landing. */
   toastKey: number | null;
   closeToast: () => void;
-  /** #520 score popup 「影響力+N」, separate from the toast. */
-  popup: { key: number; amount: number } | null;
 };
 
 const INERT: RefillFlowApi = {
-  view: null, busy: false, begin: () => undefined, toastKey: null, closeToast: () => undefined, popup: null,
+  view: null, busy: false, begin: () => undefined, toastKey: null, closeToast: () => undefined,
 };
 const RefillFlowContext = createContext<RefillFlowApi>(INERT);
 export const useRefillFlow = () => useContext(RefillFlowContext);
@@ -52,7 +49,6 @@ export function RefillFlowProvider({ gameContext, children }: { gameContext: Gam
   const currentAction = useAppSelector(getCurrentAction);
   const [state, setState] = useState<FlowState>(IDLE);
   const [toastKey, setToastKey] = useState<number | null>(null);
-  const [popup, setPopup] = useState<RefillFlowApi['popup']>(null);
   const timers = useRef<number[]>([]);
   const guard = useRef<{ turn: number; playerID: string | null; currentPlayer: string } | null>(null);
   const counter = useRef(0);
@@ -69,13 +65,11 @@ export function RefillFlowProvider({ gameContext, children }: { gameContext: Gam
     guard.current = null;
     setState(IDLE);
     setToastKey(null);
-    setPopup(null);
   }, [clearTimers]);
 
   const begin = useCallback((pending: RefillPending) => {
     clearTimers();
     setToastKey(null);
-    setPopup(null);
     guard.current = { turn: pending.turn, playerID: pending.playerID, currentPlayer: pending.currentPlayer };
     setState({ phase: 'awaiting', pending, sequence: null });
     // Rejected / unrelated G never matches: give the originals back.
@@ -121,9 +115,6 @@ export function RefillFlowProvider({ gameContext, children }: { gameContext: Gam
       clearTimers();
       guard.current = { turn: ctx.turn, playerID, currentPlayer: ctx.currentPlayer };
       const split = splitAccepted(current.pending, G);
-      const amount = RuleSelector.getActionVictoryPoints(G.rules, 'removeAndRefillJobs');
-      setPopup({ key: ++counter.current, amount });
-      later(() => setPopup(null), REFILL_TIMING.popup);
       if (prefersReducedMotion()) {
         // Acceptance only: faces appear in place, already in survivors-then-new order.
         finish();
@@ -134,7 +125,7 @@ export function RefillFlowProvider({ gameContext, children }: { gameContext: Gam
     }
     const g = guard.current;
     if (g && (g.turn !== ctx.turn || g.playerID !== playerID || g.currentPlayer !== ctx.currentPlayer)) reset();
-  }, [G, ctx.turn, ctx.currentPlayer, playerID, log, clearTimers, finish, later, reset, runSequence]);
+  }, [G, ctx.turn, ctx.currentPlayer, playerID, log, clearTimers, finish, reset, runSequence]);
 
   // Choosing another action while a refill is in flight drops the animation.
   useEffect(() => {
@@ -151,8 +142,8 @@ export function RefillFlowProvider({ gameContext, children }: { gameContext: Gam
   );
   const closeToast = useCallback(() => setToastKey(null), []);
   const api = useMemo<RefillFlowApi>(
-    () => ({ view, busy: state.phase !== 'idle', begin, toastKey, closeToast, popup }),
-    [view, state.phase, begin, toastKey, closeToast, popup],
+    () => ({ view, busy: state.phase !== 'idle', begin, toastKey, closeToast }),
+    [view, state.phase, begin, toastKey, closeToast],
   );
 
   return <RefillFlowContext.Provider value={api}>{children}</RefillFlowContext.Provider>;

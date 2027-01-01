@@ -2186,31 +2186,6 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   to { transform: none; opacity: 1; }
 }
 
-.job-market__score {
-  position: absolute;
-  top: -14px;
-  left: 50%;
-  z-index: 4;
-  translate: -50% 0;
-  pointer-events: none;
-}
-.job-market__score-popup {
-  display: inline-block;
-  padding: 4px 12px;
-  border: 2px solid var(--ink);
-  border-radius: 999px;
-  background: var(--ink);
-  color: #fff;
-  font-size: 14px;
-  font-weight: 800;
-  animation: refill-score 2s ease-out both;
-}
-@keyframes refill-score {
-  0% { transform: translateY(8px); opacity: 0; }
-  12% { transform: none; opacity: 1; }
-  80% { opacity: 1; }
-  100% { transform: translateY(-6px); opacity: 0; }
-}
 .job-market__toast {
   position: absolute;
   bottom: 8px;
@@ -2228,7 +2203,6 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 @media (prefers-reduced-motion: reduce) {
   .job-tile[data-shrinking] { animation: none; transform: scale(0.6); opacity: 0.35; }
   .job-tile-wrap[data-motion='deal'] { animation: none; }
-  .job-market__score-popup { animation: none; }
 }
 /* ===== end issue 496 ===== */
 
