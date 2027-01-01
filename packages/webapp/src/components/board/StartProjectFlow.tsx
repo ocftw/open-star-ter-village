@@ -74,7 +74,7 @@ export default function StartProjectFlow({
                 <CloseIcon />
               </IconButton>
             </>
-          ) : <span>點選下方手牌</span>}
+          ) : <span>點選下方專案卡</span>}
         </div>
         <div className="start-project__slot" data-testid="start-project-job-slot">
           {job ? (

@@ -543,10 +543,10 @@ it('keeps mobile actions and the expandable hand accessible in a stack', () => {
   render(<MobileSheet action={<button>選擇行動</button>} hand={<button>手牌</button>} />);
   expect(screen.getByRole('button', { name: '選擇行動' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: '手牌' })).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: '展開手牌 · Show hand' }));
+  fireEvent.click(screen.getByRole('button', { name: '展開你的專案卡 · Show hand' }));
   expect(screen.getByRole('button', { name: '手牌' })).toBeTruthy();
   expect(screen.getByTestId('mobile-sheet-handle').getAttribute('aria-expanded')).toBe('true');
-  fireEvent.click(screen.getByRole('button', { name: '收合手牌 · Hide hand' }));
+  fireEvent.click(screen.getByRole('button', { name: '收合你的專案卡 · Hide hand' }));
   expect(screen.queryByRole('button', { name: '手牌' })).toBeNull();
 });
 

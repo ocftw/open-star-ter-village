@@ -23,7 +23,7 @@ export default function MobileSheet({
         <>
           <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
             <IconButton
-              label={expanded ? '收合手牌 · Hide hand' : '展開手牌 · Show hand'}
+              label={expanded ? '收合你的專案卡 · Hide hand' : '展開你的專案卡 · Show hand'}
               data-testid="mobile-sheet-handle"
               aria-expanded={expanded}
               aria-controls="mobile-hand"
@@ -31,7 +31,7 @@ export default function MobileSheet({
             >
               <DoubleChevron direction={expanded ? 'up' : 'down'} />
             </IconButton>
-            <span style={{ fontSize: 12, fontWeight: 700 }}>你的手牌</span>
+            <span style={{ fontSize: 12, fontWeight: 700 }}>你的專案卡</span>
           </div>
           <div id="mobile-hand" hidden={!expanded}>{hand}</div>
         </>

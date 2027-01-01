@@ -51,12 +51,12 @@ export default function HandPanel({
   return (
     <section
       ref={railRef}
-      aria-label="你的手牌"
+      aria-label="你的專案卡"
       data-testid="hand-panel"
       className={`hand-panel hand-panel--${strip ? 'strip' : 'rail'}`}
     >
       <div className="hand-panel__head">
-        <h2 className="hand-panel__title">你的手牌</h2>
+        <h2 className="hand-panel__title">你的專案卡</h2>
         <span className="en-cap hand-panel__en">YOUR HAND</span>
       </div>
       {hand.length > 0 && (
@@ -64,7 +64,7 @@ export default function HandPanel({
           className="hand-row"
           data-testid="hand-row"
           tabIndex={strip ? 0 : undefined}
-          aria-label={strip ? '你的手牌' : undefined}
+          aria-label={strip ? '你的專案卡' : undefined}
         >
           {hand.map(({ card, tier }) => (
             <div key={card.id} data-start-id={card.id} className="hand-row__item">
@@ -81,7 +81,7 @@ export default function HandPanel({
         </div>
       )}
       {hand.length === 0 && (
-        <div className="hand-panel__empty hatch">沒有手牌 · No cards in hand</div>
+        <div className="hand-panel__empty hatch">沒有專案卡 · No cards in hand</div>
       )}
     </section>
   );
