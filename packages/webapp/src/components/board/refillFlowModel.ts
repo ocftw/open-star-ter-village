@@ -16,7 +16,6 @@ export const REFILL_TIMING = {
   deal: 520,
   /** Stagger inside a deal step before the flight starts. */
   dealDelay: 60,
-  popup: 2000,
 } as const;
 
 export type RefillCard = { id: string; name: string };

@@ -126,7 +126,7 @@ for (const [width, height] of [[1280, 832], [390, 844]] as const) {
 
       // Exactly one move: AP drops once and the score gains once.
       await expect.poll(() => ap(page), { timeout: 10_000 }).toBe(startAp - 1);
-      await expect(page.getByTestId('score-popup')).toHaveText('影響力+1');
+      await expect(page.getByTestId('score-gain-popup')).toHaveText('影響力+1');
       if (width === 1280) await expect(page.getByTestId('ranking-row-Alice')).toHaveAttribute('data-score', '1');
       await expect(page.getByText('已更換成新人力')).toBeVisible({ timeout: 10_000 });
 
@@ -206,7 +206,7 @@ test('refill deals only real cards while 斜槓青年 stays first until the turn
   await markConfirmed(page);
   await market.getByTestId('ca-confirm').click();
 
-  await expect(page.getByTestId('score-popup')).toHaveText('影響力+1');
+  await expect(page.getByTestId('score-gain-popup')).toHaveText('影響力+1');
   await expect(market).toHaveAttribute('data-refill-phase', 'dealing');
   await expect(count).toHaveAttribute('data-count', '8');
   await expect(wild).not.toHaveAttribute('data-motion', /.*/);

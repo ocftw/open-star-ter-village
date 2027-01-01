@@ -5,9 +5,11 @@ import { getPlayerName } from '@/components/playerNameMap';
 import { PlayersSelector } from '@/game/store/slice/players';
 import { RuleSelector } from '@/game/store/slice/rule';
 import RoundProgress from './RoundProgress';
+import { ScoreGainAnchor } from './ScoreGainPopup';
+import type { ScoreGain } from './scoreGain';
 
 /** Influence ranking: score ties retain seat order, regardless of turn order. */
-export function ScorePanel({ gameContext }: { gameContext: GameContext }) {
+export function ScorePanel({ gameContext, gain = null }: { gameContext: GameContext; gain?: ScoreGain | null }) {
   const { G, matchData, playerID } = gameContext;
   const points = ScoreBoardSelector.getAllPlayerPoints(G.table.scoreBoard);
   const entries = Object.keys(G.players)
@@ -51,6 +53,7 @@ export function ScorePanel({ gameContext }: { gameContext: GameContext }) {
                     >
                       {name}
                     </span>
+                    {gain?.playerID === id && <ScoreGainAnchor gain={gain} />}
                     <div className="influence-ranking-line">
                       <span aria-hidden="true">★</span>
                       <span

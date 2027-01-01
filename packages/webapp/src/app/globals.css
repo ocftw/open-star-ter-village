@@ -1458,6 +1458,87 @@ div.job-tile,
 }
 /* ===== end story 3 ===== */
 
+/* ===== score gain popup (#520) ===== */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0;
+  overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0;
+}
+.score-gain-popup {
+  display: inline-block;
+  /* Figma 146:793: cream letters with a 3px outside edge; half of the 6px stroke is under the fill. */
+  font-weight: 900;
+  font-size: 20px;
+  line-height: 1.1;
+  white-space: nowrap;
+  color: #fffdf8;
+  -webkit-text-stroke: 6px #f05a1e;
+  paint-order: stroke fill;
+  pointer-events: none;
+  user-select: none;
+}
+.influence-ranking-topline { position: relative; }
+.influence-ranking-gain-anchor {
+  position: absolute;
+  top: 0; bottom: 0; left: 0; right: 90px;
+  display: flex; align-items: center; justify-content: center;
+  pointer-events: none;
+  z-index: 5;
+}
+/* Rises up and to the right, so the first row's gain clears the 影響力排行 heading too. */
+.score-gain-popup--desktop { position: relative; isolation: isolate; animation: score-gain-rise 1200ms linear forwards; }
+/* The soft white patch behind the letters in the same frame. */
+.score-gain-popup--desktop::before {
+  content: '';
+  position: absolute;
+  inset: 0 -4px;
+  z-index: -1;
+  border-radius: 999px;
+  background: #fff;
+  filter: blur(5px);
+}
+/* Hangs from the header's edge, in the gap above the 等待 banner that shows while others act. */
+.score-gain-toast {
+  position: absolute;
+  top: calc(100% - 5px);
+  left: 0; right: 0;
+  display: flex; justify-content: center;
+  pointer-events: none;
+}
+/* Solid, because the toast sits over whatever the board has scrolled under the header. */
+.score-gain-popup--mobile {
+  display: inline-flex;
+  gap: 8px;
+  padding: 1px 12px;
+  border: 2px solid #f05a1e;
+  border-radius: 999px;
+  background: #fff;
+  animation: score-gain-fade 1200ms linear forwards;
+}
+/* Names run up to 20 characters; the amount always stays readable. */
+.score-gain-popup__name {
+  max-width: 8em;
+  /* Keeps the letters' 3px edge inside the clipped box. */
+  padding: 3px;
+  margin: -3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@keyframes score-gain-rise {
+  0% { transform: translate(0, 0); opacity: 1; }
+  18% { transform: translate(38px, -5px); }
+  40%, 83% { transform: translate(38px, -26px); opacity: 1; }
+  100% { transform: translate(38px, -26px); opacity: 0; }
+}
+@keyframes score-gain-fade {
+  0%, 83% { transform: translateY(0); opacity: 1; }
+  100% { transform: translateY(-8px); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .score-gain-popup--desktop { animation: none; transform: translate(38px, -26px); }
+  .score-gain-popup--mobile { animation: none; }
+}
+/* ===== end score gain popup ===== */
+
 /* ===== story 4: game history (#485) ===== */
 .game-history { min-width: 0; padding: 0 12px; }
 .game-history h3 { margin: 0 0 8px; font-size: 16px; font-weight: 700; }
@@ -2135,31 +2216,6 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
   to { transform: none; opacity: 1; }
 }
 
-.job-market__score {
-  position: absolute;
-  top: -14px;
-  left: 50%;
-  z-index: 4;
-  translate: -50% 0;
-  pointer-events: none;
-}
-.job-market__score-popup {
-  display: inline-block;
-  padding: 4px 12px;
-  border: 2px solid var(--ink);
-  border-radius: 999px;
-  background: var(--ink);
-  color: #fff;
-  font-size: 14px;
-  font-weight: 800;
-  animation: refill-score 2s ease-out both;
-}
-@keyframes refill-score {
-  0% { transform: translateY(8px); opacity: 0; }
-  12% { transform: none; opacity: 1; }
-  80% { opacity: 1; }
-  100% { transform: translateY(-6px); opacity: 0; }
-}
 .job-market__toast {
   position: absolute;
   bottom: 8px;
@@ -2177,7 +2233,6 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 @media (prefers-reduced-motion: reduce) {
   .job-tile[data-shrinking] { animation: none; transform: scale(0.6); opacity: 0.35; }
   .job-tile-wrap[data-motion='deal'] { animation: none; }
-  .job-market__score-popup { animation: none; }
 }
 /* ===== end issue 496 ===== */
 

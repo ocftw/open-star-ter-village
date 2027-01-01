@@ -4,6 +4,23 @@ const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), '
   + 'textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+// Modals currently shown. An open one makes the rest of the page inert and silent.
+let openModals = 0;
+const listeners = new Set<() => void>();
+function countModal(change: 1 | -1) {
+  openModals += change;
+  listeners.forEach((listener) => listener());
+}
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** True while any Modal is open. */
+export function useModalOpen(): boolean {
+  return React.useSyncExternalStore(subscribe, () => openModals > 0, () => false);
+}
+
 /**
  * Bespoke sticker modal (prototype .modal) — the no-MUI dialog shell, built
  * on the native <dialog> element. showModal() supplies top-layer rendering,
@@ -54,7 +71,9 @@ export default function Modal({
     // mount→cleanup→remount the cleanup's close() would deliver a stray close
     // to the remounted dialog and tear it right back down.
     dialog.showModal();
+    countModal(1);
     return () => {
+      countModal(-1);
       dialog.close();
       if (invoker && document.contains(invoker)) {
         invoker.focus();

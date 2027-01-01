@@ -51,6 +51,10 @@ import { getActionAreaView } from './board/actionAreaView';
 import ProjectArea from './board/ProjectArea';
 import MobileActionDock from './board/MobileActionDock';
 import { ScorePanel } from './board/SidePanels';
+import { useScoreGain } from './useScoreGain';
+import { useModalOpen } from './design/Modal';
+import { ScoreGainAnnouncer, ScoreGainToast } from './board/ScoreGainPopup';
+import type { ScoreFeed } from './board/scoreGain';
 import TurnStrip from './board/TurnStrip';
 import type { CompletedProject } from './board/completedProjects';
 import { createCompletedProjectsClient } from './board/completedProjectsClient';
@@ -98,9 +102,10 @@ function useUpperTrackHeight(
   }, [shellRef, bottomRowRef, isMobile]);
 }
 
-const Board = ({ gameContext: boardProps, completedProjects }: {
+const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
   gameContext: GameContext;
   completedProjects: CompletedProject[];
+  scoreFeed: ScoreFeed;
 }) => {
   const { gameContext, movePending } = useMovePending(boardProps);
   const { G, playerID, ctx, matchData } = gameContext;
@@ -131,6 +136,18 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
     if (hasEnded) dispatch(resetAction());
   }, [hasEnded, dispatch]);
   const isMobile = useIsMobile();
+  // A round's settlement arrives together with the next round's event dialog, or the game-over one.
+  const roundStartUndecided = !roundStart.ready && G.table.round > 0 && G.table.eventSlot !== null;
+  const modalOpen = useModalOpen();
+  const boardCovered = modalOpen || roundStart.open || roundStartUndecided || (!!gameover && showGameOver);
+  // Every player's accepted gains, for seated viewers only.
+  const scoreGain = useScoreGain({
+    resetKey: `${gameContext.matchID}:${playerID ?? 'observer'}:${gameContext.isConnected === false ? 'offline' : 'online'}`,
+    feed: scoreFeed,
+    playerID,
+    held: boardCovered,
+  });
+  const otherScorer = scoreGain && scoreGain.playerID !== playerID ? getPlayerName(matchData, scoreGain.playerID) : undefined;
   const startActive = actionAreaView === 'context' && currentAction === UserActionMoves.CreateProject;
   const start = useStartProject(gameContext, startActive);
   const startMountRef = React.useRef<HTMLDivElement>(null);
@@ -305,6 +322,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
       <div className="m-top">
         <GameHeader gameContext={gameContext} compact {...headerActions} />
         <TurnStrip gameContext={gameContext} projectsRef={projectsRef} horizontal />
+        <ScoreGainToast gain={scoreGain} name={otherScorer} />
       </div>
       <main className="m-scroll" data-testid="mobile-scroll">
         {!canAct && actionArea}
@@ -358,7 +376,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
       >
         {/* LEFT — ranking and history */}
         <div className="board-col board-col--left">
-          <ScorePanel gameContext={gameContext} />
+          <ScorePanel gameContext={gameContext} gain={scoreGain} />
           <GameHistory entries={history} matchData={matchData} />
         </div>
 
@@ -394,6 +412,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   );
   return (
     <RefillFlowProvider gameContext={gameContext}>
+      <ScoreGainAnnouncer gain={scoreGain} name={otherScorer} />
       <StartProjectContext.Provider value={start}>{layout}</StartProjectContext.Provider>
       <TutorialDialog open={headerDialog === 'rules'} onClose={() => setHeaderDialog(null)} variant={isMobile ? 'mobile' : 'desktop'} />
       {/* Mounted lazily: ExitDialog uses the app router, which only exists
@@ -749,7 +768,11 @@ const Boardgame: React.FC<Props> = ({ isLocal, gameConfig, numPlayers, ...props 
       game: gameConfig ?? game,
       // The board receives playerView output, while the factory is typed from the server game config.
       board: (props: BoardProps<GameState>) => (
-        <Board gameContext={props as GameContext} completedProjects={archive.entriesFor(props.matchID)} />
+        <Board
+          gameContext={props as GameContext}
+          completedProjects={archive.entriesFor(props.matchID)}
+          scoreFeed={archive.scoreFeedFor(props.matchID)}
+        />
       ),
       multiplayer: archive.multiplayer,
       enhancer: archive.enhancer,

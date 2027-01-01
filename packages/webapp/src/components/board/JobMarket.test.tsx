@@ -189,7 +189,6 @@ describe('JobMarket refill (#496)', () => {
     expect(screen.getAllByTestId(/^job-remove-/)).toHaveLength(8);
     expect(document.querySelector('[data-motion], [data-testid="job-slot-empty"]')).toBeNull();
     expect(screen.getByTestId('job-market-count').textContent).toBe('JOB MARKET · 8 CARDS');
-    expect(screen.queryByTestId('score-popup')).toBeNull();
   });
 });
 
