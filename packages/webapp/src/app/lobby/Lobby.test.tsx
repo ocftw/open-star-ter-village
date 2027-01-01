@@ -104,6 +104,7 @@ describe('your ongoing games', () => {
     localStorage.setItem('open-star-ter-village.seat-moved.m1', '1');
     const view = lobby(games);
     expect(view.getByText('Dana')).toBeTruthy();
+    expect(view.getByTestId('ongoing-game').textContent).toContain('建立 1/1 09:02 ·'); // Taipei, plain spaces
     const link = view.getByText('回到座位 · Return to seat').closest('a')!;
     expect(link.getAttribute('href')).toBe('/game/m1');
     fireEvent.click(link);

@@ -12,10 +12,16 @@ export interface OngoingGame {
   playerID: string;
 }
 
-// A fixed zone keeps the server-rendered and hydrated text identical.
-const created = (iso: string) => new Intl.DateTimeFormat('zh-TW', {
-  timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
-}).format(new Date(iso));
+const TAIPEI_OFFSET_MS = 8 * 60 * 60 * 1000;
+
+/**
+ * Taipei time, for example `1/2 01:05`. Not `Intl`: Node and browsers put
+ * different space characters in its output, which breaks hydration.
+ */
+const created = (iso: string) => {
+  const [, month, day, time] = new Date(Date.parse(iso) + TAIPEI_OFFSET_MS).toISOString().match(/-(\d\d)-(\d\d)T(\d\d:\d\d)/)!;
+  return `${Number(month)}/${Number(day)} ${time}`;
+};
 
 /**
  * 「你進行中的對局」: the signed-in member's own saved seats. `games` undefined
