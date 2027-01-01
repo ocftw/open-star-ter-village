@@ -88,7 +88,7 @@ afterEach(() => {
 it('opens empty nonmodal slots and filters both rails, with removable selections', () => {
   setup();
   expect(document.activeElement).toBe(screen.getByTestId('start-project-heading'));
-  expect(projectSlot().textContent).toBe('點選下方手牌');
+  expect(projectSlot().textContent).toBe('點選下方專案卡');
   expect(jobSlot().textContent).toBe('點選下方人力卡');
   expect(confirm().disabled).toBe(true);
   expect(screen.queryByTestId('hand-card-OTHER')).toBeNull();
@@ -108,7 +108,7 @@ it('opens empty nonmodal slots and filters both rails, with removable selections
   expect(confirm().disabled).toBe(true);
   tap('hand-card-P1');
   fireEvent.keyDown(screen.getByTestId('hand-card-P1'), { key: 'Enter' });
-  expect(projectSlot().textContent).toBe('點選下方手牌');
+  expect(projectSlot().textContent).toBe('點選下方專案卡');
   tap('hand-card-P2');
   tap('job-card-J4');
   expect(ids('hand')).toEqual(['P1', 'P2', 'P3']);

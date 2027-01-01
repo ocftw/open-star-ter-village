@@ -40,8 +40,8 @@ function setup(opts: { wild?: boolean; hand?: ProjectCard[]; playerID?: string |
 test('renders the labelled panel with cards in hand order and no count sticker', () => {
   setup();
   const panel = screen.getByTestId('hand-panel');
-  expect(panel.getAttribute('aria-label')).toBe('你的手牌');
-  expect(within(panel).getByRole('heading', { name: '你的手牌' })).toBeTruthy();
+  expect(panel.getAttribute('aria-label')).toBe('你的專案卡');
+  expect(within(panel).getByRole('heading', { name: '你的專案卡' })).toBeTruthy();
   expect(within(panel).getByText('YOUR HAND')).toBeTruthy();
   expect(panel.querySelector('.sticker')).toBeNull();
   const ids = Array.from(panel.querySelectorAll('[data-testid^="hand-card-"]')).map((el) => el.getAttribute('data-testid'));
@@ -54,7 +54,7 @@ test('strip layout keeps the same cards in the panel', () => {
   expect(screen.getAllByTestId(/^hand-card-/)).toHaveLength(3);
   const row = screen.getByTestId('hand-row');
   expect(row.getAttribute('tabindex')).toBe('0');
-  expect(row.getAttribute('aria-label')).toBe('你的手牌');
+  expect(row.getAttribute('aria-label')).toBe('你的專案卡');
 });
 
 test('rail layout does not make the row a keyboard scroll target', () => {
@@ -64,7 +64,7 @@ test('rail layout does not make the row a keyboard scroll target', () => {
 
 test('shows the empty copy when there are no cards', () => {
   setup({ hand: [] });
-  expect(screen.getByText('沒有手牌 · No cards in hand')).toBeTruthy();
+  expect(screen.getByText('沒有專案卡 · No cards in hand')).toBeTruthy();
   expect(screen.queryAllByTestId(/^hand-card-/)).toHaveLength(0);
 });
 
