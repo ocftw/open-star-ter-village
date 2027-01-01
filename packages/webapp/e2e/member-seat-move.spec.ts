@@ -45,7 +45,12 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
     try {
       await signIn(oldPage, nickname);
       memberId = (await (await oldPage.request.get('/api/auth/session')).json()).user.id;
-      await oldPage.getByRole('group', { name: /players/i }).getByRole('button', { name: '2', exact: true }).click();
+      // A click before the page has loaded its scripts is lost, so check it took effect.
+      const twoPlayers = oldPage.getByRole('group', { name: /players/i }).getByRole('button', { name: '2', exact: true });
+      await expect(async () => {
+        await twoPlayers.click();
+        await expect(twoPlayers).toHaveAttribute('aria-pressed', 'true', { timeout: 500 });
+      }).toPass({ timeout: 20_000 });
       await oldPage.getByRole('button', { name: /建立房間/ }).click();
       await expect(oldPage).toHaveURL(/\/game\/[^/]+$/);
       matchId = new URL(oldPage.url()).pathname.split('/').at(-1)!;
@@ -55,9 +60,12 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       await oldPage.getByRole('button', { name: /start game/i }).click();
       await dismissRoundStartOverlay(oldPage);
 
-      // The second device: the same member, no saved seat.
-      const newDevice = await browser.newContext({ baseURL, viewport, storageState: await oldDevice.storageState() });
+      // The second device: the same member, no saved seat (storageState would copy localStorage too).
+      const newDevice = await browser.newContext({ baseURL, viewport });
+      await newDevice.addCookies(await oldDevice.cookies());
       const newPage = await newDevice.newPage();
+      const pageErrors: string[] = [];
+      newPage.on('pageerror', (error) => pageErrors.push(error.message));
       await newPage.goto('/lobby');
       const list = newPage.getByTestId('ongoing-games');
       await expect(list).toBeVisible();
@@ -69,6 +77,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       await evidence(newPage, `move-confirm-${viewport.width}.png`);
       await newPage.getByTestId('seat-move-cancel').click();
       await expect(newPage.getByTestId('seat-return')).toBeVisible();
+      await dismissRoundStartOverlay(newPage);
       const version = async () => (await db.query(
         "select metadata -> 'players' -> '0' ->> 'seatVersion' as v from matches where match_id = $1", [matchId],
       )).rows[0].v;
@@ -77,8 +86,11 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 390, height: 844 
       // Confirm: the new device plays, the old one is told within five seconds.
       await newPage.getByTestId('seat-return').click();
       await newPage.getByTestId('seat-move-confirm-button').click();
-      await expect(newPage.getByTestId(`ranking-row-${nickname}`)).toBeVisible();
+      await expect(newPage.getByText('已回到你的座位 · You are back in your seat')).toBeVisible();
+      await expect(newPage.getByText('觀戰模式', { exact: false })).toHaveCount(0);
+      await dismissRoundStartOverlay(newPage);
       await evidence(newPage, `after-move-new-${viewport.width}.png`);
+      expect(pageErrors).toEqual([]);
       expect(await version()).toBe('1');
       await expect(oldPage.getByTestId('seat-moved-notice')).toBeVisible({ timeout: 5_000 });
       await evidence(oldPage, `after-move-old-${viewport.width}.png`);
