@@ -715,9 +715,7 @@ div.job-tile,
 }
 .job-tile[data-visual-state='focused'] {
   border-color: var(--orange);
-  outline: 2px solid var(--orange);
-  outline-offset: 2px;
-  transform: translateY(-3px);
+  box-shadow: 0 0 0 2px var(--orange);
 }
 /* GeneralHint: steady teal ring + breathing halo, solid ink border kept. */
 .job-tile[data-visual-state='generalHint'] {

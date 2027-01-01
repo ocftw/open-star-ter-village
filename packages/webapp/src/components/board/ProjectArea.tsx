@@ -2,7 +2,7 @@ import React from 'react';
 import { GameContext } from '@/components/GameContextHelpers';
 import { RuleSelector } from '@/game/store/slice/rule';
 import { ProjectSlotState } from '@/game';
-import BoardProjectSlot from './BoardProjectSlot';
+import BoardProjectSlot, { ProjectCardVisualState } from './BoardProjectSlot';
 import { ProfessionPicker } from './professionPicker';
 import { capacityHint, splitProjectSlots } from './projectArea';
 import type { ContributionFeedback } from './useContributionFeedback';
@@ -11,13 +11,20 @@ import { useIsMobile } from '@/lib/useIsMobile';
 const YOURS_EMPTY = '還沒有發起專案。按右側「發起專案」開始。';
 const OTHERS_EMPTY = '其他玩家還沒有發起專案。';
 
+export type JoinHint = {
+  visualState?: ProjectCardVisualState;
+  hintJobNames?: string[];
+  unavailable?: boolean;
+};
+
 export default function ProjectArea({
-  gameContext, projectsRef, professionPickerFor, veiled = false, contributionMax, onContributionCap, contributionFeedback,
+  gameContext, projectsRef, professionPickerFor, joinHintFor, veiled = false, contributionMax, onContributionCap, contributionFeedback,
 }: {
   gameContext: GameContext;
   projectsRef: React.RefObject<HTMLDivElement>;
   veiled?: boolean;
   professionPickerFor: (slot: ProjectSlotState) => ProfessionPicker | undefined;
+  joinHintFor?: (slot: ProjectSlotState) => JoinHint | undefined;
   contributionMax?: number | null;
   onContributionCap?: () => void;
   contributionFeedback?: ContributionFeedback | null;
@@ -73,6 +80,7 @@ export default function ProjectArea({
             matchData={matchData}
             idle={false}
             professionPicker={professionPickerFor(slot)}
+            {...joinHintFor?.(slot)}
             placed={placed.includes(slot.id)}
             contributionMax={contributionMax}
             onContributionCap={onContributionCap}
