@@ -189,10 +189,9 @@ test('member sign-in persists a played move across a game-server restart', async
     // What a page refresh shows for the game history before the restart.
     await page.reload();
     await dismissRoundStartOverlay(page);
-    const history = page.getByTestId('game-history-list');
-    await expect(history).not.toBeEmpty();
-    const historyBeforeRestart = await history.innerText();
-    expect(historyBeforeRestart.trim()).not.toBe('');
+    const history = page.getByTestId('game-history-list').getByRole('listitem');
+    await expect(history.filter({ hasText: '換人力' })).toHaveCount(1);
+    const historyBeforeRestart = await history.allTextContents();
 
     // A navigation releases the playing client's socket. Reload from the same browser seat after restart.
     await page.goto('/lobby');
@@ -203,7 +202,7 @@ test('member sign-in persists a played move across a game-server restart', async
     await page.goto(`/game/${matchId}`);
     await dismissRoundStartOverlay(page);
     await expect(host).toHaveAttribute('data-actions', afterActions);
-    await expect(page.getByTestId('game-history-list')).toHaveText(historyBeforeRestart);
+    await expect(history).toHaveText(historyBeforeRestart);
     expect(await storedMatch()).toEqual(afterMove);
     await evidence(page, 'restored-match.png');
 
