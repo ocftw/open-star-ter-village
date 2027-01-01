@@ -639,7 +639,8 @@ describeDb('PostgreSQL persistence (real database)', () => {
       const { matchID: other } = await memberSeats(lobby, 'member-2');
       const rows = await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION]);
       expect(rows.rows.map((row) => row.match_id)).toEqual([matchID]);
-      expect(rows.fields.map((field) => field.name).sort()).toEqual(['created_at', 'match_id', 'player_id', 'player_name']);
+      expect(rows.fields.map((field) => field.name).sort()).toEqual(['created_at', 'match_id', 'other_players', 'player_id', 'player_name']);
+      expect(rows.rows[0]).toMatchObject({ player_id: '0', player_name: 'Alice', other_players: ['Bob'] });
       expect(JSON.stringify(rows.rows)).not.toMatch(/credentials/);
       await q('update matches set is_gameover = true where match_id = $1', [matchID]);
       expect((await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION])).rows).toEqual([]);
@@ -648,6 +649,29 @@ describeDb('PostgreSQL persistence (real database)', () => {
       await q('update matches set abandoned_at = null, game_version = $2 where match_id = $1', [matchID, 'other']);
       expect((await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION])).rows).toEqual([]);
       expect((await admin.query(ONGOING_SEATS_SQL, ['member-2', 24, GAME_VERSION])).rows.map((row) => row.match_id)).toEqual([other]);
+    });
+
+    it('leaves out expired games and started games somebody left, but lists a waiting room with open seats', async () => {
+      await q("delete from matches where host_user_id = 'member-1'");
+      const { lobby } = await start(memberEnv());
+      const host = await auth('member-1');
+      const list = async () => (await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION])).rows
+        .map((row) => ({ match_id: row.match_id, other_players: row.other_players }));
+
+      const { matchID: waiting } = await lobby.createMatch('counter', { numPlayers: 3 }, { headers: host.headers });
+      await lobby.joinMatch('counter', waiting, { playerID: '0', playerName: 'Alice' }, { headers: host.headers });
+      expect(await list()).toEqual([{ match_id: waiting, other_players: [] }]);
+
+      const { matchID: started, credA, credB } = await memberSeats(lobby);
+      await lobby.updatePlayer('counter', started, { playerID: '0', credentials: credA, data: { started: true } });
+      expect((await list()).map((row) => row.match_id)).toEqual([started, waiting]);
+      await lobby.leaveMatch('counter', started, { playerID: '1', credentials: credB });
+      expect(await list()).toEqual([{ match_id: waiting, other_players: [] }]);
+
+      await q("update matches set updated_at = now() - interval '23 hours' where match_id = $1", [waiting]);
+      expect(await list()).toHaveLength(1);
+      await q("update matches set updated_at = now() - interval '25 hours' where match_id = $1", [waiting]);
+      expect(await list()).toEqual([]);
     });
   });
 
