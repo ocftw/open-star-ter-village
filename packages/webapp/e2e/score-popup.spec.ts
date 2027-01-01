@@ -347,6 +347,9 @@ test.describe("other players' gains in a real match", () => {
         expect(seen.flatMap((f) => f.hits)).toEqual([]);
         expect(seen.every((f) => f.popup.left >= 0 && f.popup.right <= use.viewport.width)).toBe(true);
         expect(await said(bob)).toEqual([`${scorer} 影響力+1`]);
+        // The update did reach the observer.
+        if (layout === 'desktop') await expect(observer.getByTestId(`ranking-row-${scorer}`)).toHaveAttribute('data-score', '1');
+        else await expect(observer.getByTestId('turn-ap')).toHaveAttribute('data-ap', '3');
         expect(await frames(observer)).toEqual([]);
         expect(await said(observer)).toEqual([]);
 
