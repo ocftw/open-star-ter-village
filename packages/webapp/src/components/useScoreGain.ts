@@ -15,15 +15,18 @@ type Options = {
   feed: ScoreFeed;
   /** Seated viewer; null for observers, who see no gains. */
   playerID: string | null;
+  /** Something covers the board: gains wait in the queue until it is gone. */
+  held?: boolean;
   durationMs?: number;
 };
 
 /** Queues every player's accepted positive score gains for a seated viewer, one visible at a time. */
-export function useScoreGain({ resetKey, feed, playerID, durationMs = SCORE_GAIN_DURATION_MS }: Options): ScoreGain | null {
+export function useScoreGain({ resetKey, feed, playerID, held = false, durationMs = SCORE_GAIN_DURATION_MS }: Options): ScoreGain | null {
   const [state, dispatch] = React.useReducer(scoreGainReducer, initialScoreGainState);
   const cursor = React.useRef<{ key: string; epoch: number; count: number } | null>(null);
 
-  React.useEffect(() => {
+  // Before paint, so a previous viewer's gain never shows under the new one.
+  React.useLayoutEffect(() => {
     const previous = cursor.current;
     cursor.current = { key: resetKey, epoch: feed.epoch, count: feed.updates.length };
     if (!previous) return;
@@ -36,6 +39,11 @@ export function useScoreGain({ resetKey, feed, playerID, durationMs = SCORE_GAIN
       orderGains(update, playerID).forEach((gain) => dispatch({ type: 'gain', ...gain }));
     }
   }, [resetKey, feed, playerID]);
+
+  const ready = !held && !state.active && state.queue.length > 0;
+  React.useLayoutEffect(() => {
+    if (ready) dispatch({ type: 'next' });
+  }, [ready]);
 
   const activeId = state.active?.id;
   React.useEffect(() => {

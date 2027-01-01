@@ -28,17 +28,22 @@ describe('scoreGainReducer', () => {
   it('queues gains in order and advances on expiry', () => {
     let s = scoreGainReducer(initialScoreGainState, { type: 'gain', playerID: '0', amount: 2 });
     s = scoreGainReducer(s, { type: 'gain', playerID: '1', amount: 1 });
-    expect(s.active?.amount).toBe(2);
-    s = scoreGainReducer(s, { type: 'expire', id: 99 });
-    expect(s.active?.amount).toBe(2);
-    s = scoreGainReducer(s, { type: 'expire', id: s.active!.id });
-    expect(s.active).toMatchObject({ playerID: '1', amount: 1 });
+    expect(s.active).toBeNull();
+    s = scoreGainReducer(s, { type: 'next' });
+    expect(s.active).toMatchObject({ playerID: '0', amount: 2 });
+    expect(scoreGainReducer(s, { type: 'next' })).toBe(s);
+    expect(scoreGainReducer(s, { type: 'expire', id: 99 })).toBe(s);
     s = scoreGainReducer(s, { type: 'expire', id: s.active!.id });
     expect(s.active).toBeNull();
+    s = scoreGainReducer(s, { type: 'next' });
+    expect(s.active).toMatchObject({ playerID: '1', amount: 1 });
+    s = scoreGainReducer(s, { type: 'expire', id: s.active!.id });
+    expect(scoreGainReducer(s, { type: 'next' })).toMatchObject({ active: null, queue: [] });
   });
   it('reset clears active and queue', () => {
     let s = scoreGainReducer(initialScoreGainState, { type: 'gain', playerID: '0', amount: 2 });
     s = scoreGainReducer(s, { type: 'gain', playerID: '1', amount: 1 });
+    s = scoreGainReducer(s, { type: 'next' });
     s = scoreGainReducer(s, { type: 'reset' });
     expect(s.active).toBeNull();
     expect(s.queue).toEqual([]);

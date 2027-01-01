@@ -52,7 +52,10 @@ async function record(page: Page) {
         const row = el.closest('.influence-ranking-row');
         const own = row?.querySelector('.influence-ranking-name') ?? null;
         const p = box(el);
+        const column = el.closest('.board-col')?.getBoundingClientRect();
+        const clipped = !!column && (p.top < column.top || p.bottom > column.bottom);
         const hits = [
+          ...(clipped ? [el] : []),
           ...Array.from(document.querySelectorAll('.influence-ranking-name')).filter((n) => n !== own && over(p, textBox(n))),
           ...Array.from(document.querySelectorAll('.influence-ranking-topline b')).filter((n) => over(p, box(n))),
           ...Array.from(document.querySelectorAll('.influence-ranking h3, [data-testid="waiting-for-player-alert"]')).filter((n) => over(p, textBox(n))),
@@ -152,6 +155,23 @@ for (const [width, height] of [[1280, 832], [1280, 560]] as const) {
       const seen = await frames(page);
       expect(seen[seen.length - 1].rank).toBe(0);
       expect(seen.flatMap((f) => f.hits)).toEqual([]);
+    });
+
+    test('SG-A1: a lower row, or one scrolled away, is brought into the column', async ({ page }) => {
+      await open(page);
+      const column = page.locator('.board-col--left');
+      await record(page);
+      for (const [who, name] of [['player1', 'Alice'], ['player2', 'Bob'], ['player3', 'Charlie']] as const) {
+        await as(page, who);
+        // Alice has scrolled down to the history; the others start from the top.
+        await column.evaluate((el, end) => { el.scrollTop = end ? el.scrollHeight : 0; }, who === 'player1');
+        await refill(page);
+        await expect(page.getByTestId(`ranking-row-${name}`).getByTestId('score-gain-popup')).toHaveText('影響力+1');
+        if (who === 'player3') await capture(page, `third-row-${width}x${height}`);
+        await expect(popup(page)).toHaveCount(0);
+        await endTurn(page);
+      }
+      expect((await frames(page)).flatMap((f) => f.hits)).toEqual([]);
     });
 
     test('SG-A3: reduced motion holds the gain above the name', async ({ page }) => {
@@ -268,24 +288,30 @@ test.describe("other players' gains in a real match", () => {
   const lobby = new LobbyClient({ server });
   const LONG = '名字非常非常長的玩家一號二號三號四號五號';
 
+  /** Seat 0 is played from here; seat 1 is Bob's page. */
+  async function startMatch(scorer: string) {
+    const { matchID } = await lobby.createMatch(gameName, {
+      numPlayers: 2, setupData: { forcedFirstEvent: 'increase_one_owned_project_contribution_value' },
+    });
+    const seats = await Promise.all([scorer, 'Bob'].map(async (playerName, index) => {
+      const playerID = String(index);
+      const joined = await lobby.joinMatch(gameName, matchID, { playerID, playerName });
+      return { matchID, playerID, playerName, credential: joined.playerCredentials };
+    }));
+    await lobby.updatePlayer(gameName, matchID, { playerID: '0', credentials: seats[0].credential, data: { started: true } });
+    const rival = Client({
+      game: OpenStarTerVillage, matchID, playerID: '0', credentials: seats[0].credential, multiplayer: SocketIO({ server }),
+    });
+    return { matchID, seats, rival };
+  }
+
   for (const { layout, scorer, use } of [
     { layout: 'desktop', scorer: LONG, use: { viewport: { width: 1280, height: 832 } } },
     { layout: 'mobile', scorer: '小明', use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
     { layout: 'mobile', scorer: LONG, use: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } },
   ] as const) {
     test(`${layout}: a seated player sees whose gain it is, an observer sees none (${scorer.length} characters)`, async ({ browser }) => {
-      const { matchID } = await lobby.createMatch(gameName, {
-        numPlayers: 2, setupData: { forcedFirstEvent: 'increase_one_owned_project_contribution_value' },
-      });
-      const seats = await Promise.all([scorer, 'Bob'].map(async (playerName, index) => {
-        const playerID = String(index);
-        const joined = await lobby.joinMatch(gameName, matchID, { playerID, playerName });
-        return { matchID, playerID, playerName, credential: joined.playerCredentials };
-      }));
-      await lobby.updatePlayer(gameName, matchID, { playerID: '0', credentials: seats[0].credential, data: { started: true } });
-      const rival = Client({
-        game: OpenStarTerVillage, matchID, playerID: '0', credentials: seats[0].credential, multiplayer: SocketIO({ server }),
-      });
+      const { matchID, seats, rival } = await startMatch(scorer);
       const seated = await browser.newContext(use);
       const watching = await browser.newContext(use);
       try {
@@ -336,4 +362,33 @@ test.describe("other players' gains in a real match", () => {
       }
     });
   }
+
+  test('a gain behind a dialog waits until it is closed', async ({ browser }) => {
+    const { matchID, seats, rival } = await startMatch('小明');
+    const seated = await browser.newContext({ viewport: { width: 1280, height: 832 } });
+    try {
+      rival.start();
+      await expect.poll(() => rival.getState()?.isConnected).toBe(true);
+      await seated.addInitScript((seat) => {
+        localStorage.setItem(`open-star-ter-village.match-credentials.${seat.matchID}`, JSON.stringify(seat));
+      }, seats[1]);
+      const bob = await seated.newPage();
+      await bob.goto(`/game/${matchID}`);
+      await expect(bob.getByTestId('round-start-overlay')).toBeVisible();
+      await record(bob);
+      rival.moves.removeAndRefillJobs([rival.getState()!.G.table.jobSlots[0].id]);
+      await expect(bob.getByTestId('ranking-row-小明')).toHaveAttribute('data-score', '1');
+      await bob.waitForTimeout(1500);
+      expect(await frames(bob)).toEqual([]);
+      expect(await said(bob)).toEqual([]);
+
+      await dismissRoundStartOverlay(bob);
+      await expect(popup(bob)).toHaveText('影響力+1');
+      await expect(popup(bob)).toHaveCount(0);
+      expect(await said(bob)).toEqual(['小明 影響力+1']);
+    } finally {
+      rival.stop();
+      await seated.close();
+    }
+  });
 });

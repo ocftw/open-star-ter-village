@@ -14,6 +14,7 @@ export type ScoreGainState = {
 export type ScoreGainAction =
   | { type: 'reset' }
   | ({ type: 'gain' } & PlayerGain)
+  | { type: 'next' }
   | { type: 'expire'; id: number };
 
 export const initialScoreGainState: ScoreGainState = { active: null, queue: [], seq: 0 };
@@ -76,16 +77,15 @@ export function scoreGainReducer(state: ScoreGainState, action: ScoreGainAction)
       return { active: null, queue: [], seq: state.seq };
     case 'gain': {
       const { playerID, amount } = action;
-      if (state.active) return { ...state, queue: [...state.queue, { playerID, amount }] };
-      const seq = state.seq + 1;
-      return { active: { id: seq, playerID, amount }, queue: state.queue, seq };
+      return { ...state, queue: [...state.queue, { playerID, amount }] };
     }
-    case 'expire': {
-      if (!state.active || state.active.id !== action.id) return state;
-      const [next, ...rest] = state.queue;
-      if (next === undefined) return { ...state, active: null };
+    case 'next': {
+      const [next, ...queue] = state.queue;
+      if (state.active || next === undefined) return state;
       const seq = state.seq + 1;
-      return { active: { id: seq, ...next }, queue: rest, seq };
+      return { active: { id: seq, ...next }, queue, seq };
     }
+    case 'expire':
+      return state.active?.id === action.id ? { ...state, active: null } : state;
   }
 }

@@ -51,6 +51,7 @@ import ProjectArea from './board/ProjectArea';
 import MobileActionDock from './board/MobileActionDock';
 import { ScorePanel } from './board/SidePanels';
 import { useScoreGain } from './useScoreGain';
+import { useModalOpen } from './design/Modal';
 import { ScoreGainAnnouncer, ScoreGainToast } from './board/ScoreGainPopup';
 import type { ScoreFeed } from './board/scoreGain';
 import TurnStrip from './board/TurnStrip';
@@ -134,11 +135,16 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
     if (hasEnded) dispatch(resetAction());
   }, [hasEnded, dispatch]);
   const isMobile = useIsMobile();
+  // A round's settlement arrives together with the next round's event dialog, or the game-over one.
+  const roundStartUndecided = !roundStart.ready && G.table.round > 0 && G.table.eventSlot !== null;
+  const modalOpen = useModalOpen();
+  const boardCovered = modalOpen || roundStart.open || roundStartUndecided || (!!gameover && showGameOver);
   // Every player's accepted gains, for seated viewers only.
   const scoreGain = useScoreGain({
     resetKey: `${gameContext.matchID}:${playerID ?? 'observer'}:${gameContext.isConnected === false ? 'offline' : 'online'}`,
     feed: scoreFeed,
     playerID,
+    held: boardCovered,
   });
   const otherScorer = scoreGain && scoreGain.playerID !== playerID ? getPlayerName(matchData, scoreGain.playerID) : undefined;
   const startActive = actionAreaView === 'context' && currentAction === UserActionMoves.CreateProject;

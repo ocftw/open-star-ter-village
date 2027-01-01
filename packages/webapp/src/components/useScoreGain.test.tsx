@@ -7,7 +7,7 @@ import { useScoreGain } from './useScoreGain';
 import { ScoreGainAnnouncer, ScoreGainPopup, ScoreGainToast } from './board/ScoreGainPopup';
 import type { ScoreFeed } from './board/scoreGain';
 
-type P = { resetKey: string; feed: ScoreFeed; playerID: string | null };
+type P = { resetKey: string; feed: ScoreFeed; playerID: string | null; held?: boolean };
 const feed = (epoch: number, ...gains: number[]): ScoreFeed => ({ epoch, updates: gains.map((n) => ({ 0: n })) });
 const props = (score: ScoreFeed, over: Partial<P> = {}): P => ({ resetKey: 'm:0', feed: score, playerID: '0', ...over });
 const setup = (initial: P) => renderHook((p: P) => useScoreGain(p), { initialProps: initial });
@@ -80,6 +80,24 @@ describe('useScoreGain', () => {
       expire();
     }
     expect(seen).toEqual([['1', 2], ['0', 1], ['2', 3], ['0', 4]]);
+  });
+
+  it('keeps gains waiting while the board is covered, then shows each in full', () => {
+    const { result, rerender } = setup(props(feed(1)));
+    rerender(props(feed(1, 1, 2), { held: true }));
+    act(() => { jest.advanceTimersByTime(10_000); });
+    expect(result.current).toBeNull();
+    rerender(props(feed(1, 1, 2)));
+    expect(result.current?.amount).toBe(1);
+    expire();
+    expect(result.current?.amount).toBe(2);
+  });
+
+  it("never returns the previous viewer's gain once the switch has committed", () => {
+    const { result, rerender } = setup(props(feed(1)));
+    rerender(props(feed(1, 1)));
+    rerender(props(feed(1, 1), { resetKey: 'm:observer', playerID: null }));
+    expect(result.current).toBeNull();
   });
 
   it('is silent for observers', () => {

@@ -18,6 +18,26 @@ export function ScoreGainPopup({ gain, name, placement }: { gain: ScoreGain; nam
   );
 }
 
+/** Desktop placement: on the scorer's ranking row, which is scrolled into its column first when that is short. */
+export function ScoreGainAnchor({ gain }: { gain: ScoreGain }) {
+  const ref = React.useRef<HTMLSpanElement>(null);
+  React.useLayoutEffect(() => {
+    const row = ref.current?.closest('.influence-ranking-row');
+    const column = row?.closest('.board-col');
+    if (!row || !column) return;
+    const { top, bottom } = row.getBoundingClientRect();
+    const view = column.getBoundingClientRect();
+    const rise = 30;
+    if (top - rise < view.top) column.scrollTop -= view.top - top + rise;
+    else if (bottom > view.bottom) column.scrollTop += bottom - view.bottom;
+  }, [gain.id]);
+  return (
+    <span ref={ref} className="influence-ranking-gain-anchor" data-testid="score-gain-anchor">
+      <ScoreGainPopup gain={gain} placement="desktop" />
+    </span>
+  );
+}
+
 /** Mobile placement: top-centred toast under the sticky header. Ignores pointer events. `name` is set for other players' gains. */
 export function ScoreGainToast({ gain, name }: { gain: ScoreGain | null; name?: string }) {
   if (!gain) return null;
