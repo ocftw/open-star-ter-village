@@ -633,6 +633,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     });
 
     it('lists only the member\'s own resumable seats and never reads credentials', async () => {
+      await q("delete from matches where host_user_id in ('member-1', 'member-2')"); // rooms of earlier tests
       const { lobby } = await start(memberEnv());
       const { matchID } = await memberSeats(lobby);
       const { matchID: other } = await memberSeats(lobby, 'member-2');
