@@ -6,13 +6,14 @@ import { useParams, useRouter } from 'next/navigation';
 import { Alert, Snackbar } from '@mui/material';
 import GameView from '@/components/GameView';
 import MemberSeatPanel from '@/components/members/MemberSeatPanel';
+import { useSeatMove, verifyLoadedSeat } from '@/components/members/useSeatMove';
 import { SESSION_UNAVAILABLE_COPY, useGameMember } from '@/components/members/GameMemberContext';
 import { Modal, StickerButton } from '@/components/design';
 import LobbyNav from '@/components/lobby/LobbyNav';
 import Note from '@/components/lobby/Note';
 import SeatCard from '@/components/lobby/SeatCard';
 import Field from '@/components/lobby/Field';
-import { clearCredentials, loadCredentials, saveCredentials, type MatchCredentials } from '@/lib/matchCredentials';
+import { clearCredentials, loadCredentials, markSeatMovedAway, saveCredentials, type MatchCredentials } from '@/lib/matchCredentials';
 import { PLAYER_NAME_STORAGE_KEY, isValidPlayerName } from '@/lib/playerName';
 import { usePolling } from '@/lib/usePolling';
 import { useSnackbar } from '@/lib/useSnackbar';
@@ -84,6 +85,10 @@ export default function GameRoomPage() {
   React.useEffect(() => {
     setSeatName(nickname ?? localStorage.getItem(PLAYER_NAME_STORAGE_KEY) ?? '');
   }, [nickname]);
+  const seatMove = useSeatMove({
+    matchID, match, credentials, credentialsReady, signedIn: Boolean(nickname), setCredentials, notify: showSnackbar,
+  });
+  const { showMoved, inspect } = seatMove;
 
   const pollMatch = React.useCallback(async () => {
     try {
@@ -125,16 +130,32 @@ export default function GameRoomPage() {
       }
 
       let nextCredentials: MatchCredentials | null = creds;
+      let movedAway = false;
       try {
         const serverMatch = await getMatch(matchID);
         const promoted = await getPromotedCredentials(serverMatch, creds);
         if (cancelled) return;
         if (promoted) {
-          saveCredentials(promoted);
+          // Another tab may have stored a newer seat while the server answered.
+          const stored = loadCredentials(matchID);
+          if (stored?.playerID === creds.playerID && stored.credential === creds.credential) saveCredentials(promoted);
           nextCredentials = promoted;
         } else {
-          const slot = serverMatch.players.find((player) => player.id === Number(creds.playerID));
-          if (!slot?.name || slot.name !== creds.playerName) {
+          const verdict = await verifyLoadedSeat(serverMatch, creds);
+          if (cancelled) return;
+          const stored = loadCredentials(matchID);
+          const unchanged = !stored || (stored.playerID === creds.playerID && stored.credential === creds.credential);
+          if (verdict.kind === 'keep') {
+            nextCredentials = verdict.credentials;
+            if (verdict.credentials !== creds && unchanged) saveCredentials(verdict.credentials);
+          } else if (!unchanged) {
+            nextCredentials = stored;
+          } else {
+            if (verdict.kind === 'moved') {
+              // Remembered before the credential goes, so a reload never takes the seat back.
+              markSeatMovedAway(matchID);
+              movedAway = true;
+            }
             clearCredentials(matchID);
             nextCredentials = null;
           }
@@ -146,6 +167,7 @@ export default function GameRoomPage() {
       if (!cancelled) {
         setCredentials(nextCredentials);
         setCredentialsReady(true);
+        if (movedAway) showMoved();
       }
     };
 
@@ -154,19 +176,29 @@ export default function GameRoomPage() {
     return () => {
       cancelled = true;
     };
-  }, [matchID]);
+  }, [matchID, showMoved]);
 
   // A rematch host who declined hands the host seat to the earliest joiner (#445).
+  // A seat that moved to another device is found out here too, on every poll.
   React.useEffect(() => {
     if (!match || !credentials) return;
     let cancelled = false;
-    void getPromotedCredentials(match, credentials).then((promoted) => {
-      if (cancelled || !promoted) return;
-      saveCredentials(promoted);
-      setCredentials(promoted);
-    }).catch(() => undefined);
+    void (async () => {
+      const promoted = await getPromotedCredentials(match, credentials).catch(() => null);
+      if (cancelled) return;
+      if (promoted) {
+        // Only while this tab's seat is still the stored one: another tab may have a newer credential.
+        const stored = loadCredentials(matchID);
+        if (stored?.playerID === credentials.playerID && stored.credential === credentials.credential) {
+          saveCredentials(promoted);
+          setCredentials(promoted);
+        }
+        return;
+      }
+      await inspect(match, credentials);
+    })().catch(() => undefined);
     return () => { cancelled = true; };
-  }, [match, credentials]);
+  }, [match, credentials, matchID, inspect]);
 
   const allSeatsFilled = match ? getFilledSeatCount(match) === match.players.length : false;
   const hasStarted = match ? hasHostStarted(match) : false;
@@ -418,7 +450,7 @@ export default function GameRoomPage() {
     return (
       <>
         {/* The host may start the game before a lost seat join is recovered. */}
-        <div className="game-member-panel">{memberPanel}{sessionNotice}{seatRecovery}</div>
+        <div className="game-member-panel">{memberPanel}{sessionNotice}{seatRecovery}{seatMove.returnNote}</div>
         <GameView
           // A seat recovered on the spectator board must mount a new client.
           // boardgame.io's updatePlayerID re-renders the spectator snapshot
@@ -431,6 +463,7 @@ export default function GameRoomPage() {
           credentials={credentials?.credential}
           numPlayers={match.players.length}
         />
+        {seatMove.dialogs}
         {snackbarNotice}
       </>
     );
@@ -526,6 +559,7 @@ export default function GameRoomPage() {
               )}
               {sessionNotice}
               {seatRecovery}
+              {seatMove.returnNote}
               {canPickSeat && (
                 <Field
                   label="玩家名稱 · Player name"
@@ -618,6 +652,7 @@ export default function GameRoomPage() {
         </div>
       </div>
 
+      {seatMove.dialogs}
       {snackbarNotice}
     </main>
   );
