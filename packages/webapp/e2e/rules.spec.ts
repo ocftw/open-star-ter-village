@@ -24,7 +24,7 @@ test('rules remain readable on a narrow screen', async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0);
 });
 
-test('mobile default page has no in-room rules/leave entry yet (#522 known design gap)', async ({ page }) => {
+test('mobile default page has no in-room rules entry (#522, #547)', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/dev?user=player1&mode=offline');
   await dismissRoundStartOverlay(page);

@@ -9,7 +9,8 @@ import { RuleMutator } from '@/game/store/slice/rule';
 import { GameMemberProvider } from '@/components/members/GameMemberContext';
 import type { GameContext } from '@/components/GameContextHelpers';
 
-jest.mock('next/navigation', () => ({ useRouter: () => ({ push: jest.fn() }) }));
+const mockPush = jest.fn();
+jest.mock('next/navigation', () => ({ useRouter: () => ({ push: mockPush }) }));
 
 const ctx = { G: { table: { round: 2, eventSlot: null } }, matchID: 'm1' } as unknown as GameContext;
 
@@ -38,53 +39,26 @@ describe('GameHeader round progress (#553)', () => {
   });
 });
 
-describe('GameHeader rules entry (#519)', () => {
-  it('desktop 規則 invokes onOpenRules without dispatching anything', () => {
-    const onOpenRules = jest.fn();
-    const { getByTestId } = render(<GameHeader gameContext={ctx} onOpenRules={onOpenRules} />);
-    fireEvent.click(getByTestId('header-rules'));
-    expect(onOpenRules).toHaveBeenCalledTimes(1);
+describe('GameHeader controls (#547)', () => {
+  const signedIn = { available: true, nickname: 'Dana', sessionUnavailable: false };
+
+  it.each([false, true])('leave is the only control, also for a signed-in member (compact=%s)', (compact) => {
+    const { getByTestId } = render(
+      <GameMemberProvider value={signedIn}><GameHeader gameContext={ctx} compact={compact} /></GameMemberProvider>,
+    );
+    const header = getByTestId('app-header');
+    expect(Array.from(header.querySelectorAll('a, button, summary, input, [tabindex]'))).toEqual([getByTestId('header-leave')]);
+    expect(header.textContent).toContain('開源星手村');
+    expect(header.textContent).not.toMatch(/RULES|規則|Dana|登入/);
   });
 
-  it('desktop without a callback keeps the /rules link', () => {
-    const { getByRole } = render(<GameHeader gameContext={ctx} />);
-    expect(getByRole('link', { name: /規則/ }).getAttribute('href')).toBe('/rules');
-  });
-
-  it('compact header has no rules control', () => {
-    const { queryByText } = render(<GameHeader gameContext={ctx} compact />);
-    expect(queryByText(/RULES/)).toBeNull();
-  });
-});
-
-describe('GameHeader member entry (#547)', () => {
-  const signOut = jest.fn(async () => {});
-  const renderWith = (value: React.ComponentProps<typeof GameMemberProvider>['value'], compact: boolean) =>
-    render(<GameMemberProvider value={value}><GameHeader gameContext={ctx} compact={compact} /></GameMemberProvider>);
-
-  it.each([false, true])('signed out shows a sign-in link back to the room (compact=%s)', (compact) => {
-    const { getByTestId } = renderWith({ available: true, signInHref: '/sign-in?callbackUrl=%2Fgame%2Fm1' }, compact);
-    expect(getByTestId('header-member').getAttribute('href')).toBe('/sign-in?callbackUrl=%2Fgame%2Fm1');
-    expect(getByTestId('header-member').textContent).toBe(compact ? '登入' : '登入 · Sign in');
-  });
-
-  it.each([false, true])('signed in shows the nickname menu; 帳號 opens a new tab (compact=%s)', (compact) => {
-    const { getByTestId, getByRole, getByText } = renderWith({ available: true, nickname: 'Dana', signOut }, compact);
-    expect(getByTestId('header-member').textContent).toContain('Dana');
-    expect(getByRole('link', { name: /帳號/ }).getAttribute('target')).toBe('_blank');
-    expect(getByRole('link', { name: /帳號/ }).getAttribute('href')).toBe('/account');
-    expect(getByText('登出 · Sign out')).toBeTruthy();
-  });
-
-  it.each([
-    [false, 'unavailable', '會員功能暫停使用 · Member features are temporarily unavailable'],
-    [true, 'unavailable', '會員暫停'],
-    [false, 'coming-soon', '會員登入尚未開放 · Member sign-in is coming soon'],
-    [true, 'coming-soon', '會員即將開放'],
-  ] as const)('unavailable member features show the notice (compact=%s, %s)', (compact, notice, text) => {
-    const { getByText, getByTestId, queryByRole } = renderWith({ available: false, notice }, compact);
-    expect(getByText(text)).toBeTruthy();
-    expect(getByTestId('header-member').tagName).toBe('SMALL');
-    expect(queryByRole('link', { name: /登入|Sign in|帳號/ })).toBeNull();
+  it.each([false, true])('leave asks first, and cancel stays in the game (compact=%s)', (compact) => {
+    const { getByRole, getByTestId, queryByTestId } = render(<GameHeader gameContext={ctx} compact={compact} />);
+    expect(queryByTestId('exit-dialog')).toBeNull();
+    fireEvent.click(getByRole('button', { name: '離開 LEAVE' }));
+    expect(getByRole('dialog', { name: '要離開嗎？' })).toBeTruthy();
+    fireEvent.click(getByTestId('exit-cancel'));
+    expect(queryByTestId('exit-dialog')).toBeNull();
+    expect(mockPush).not.toHaveBeenCalled();
   });
 });

@@ -12,11 +12,15 @@ export default function AppHeader({
   right,
   sticky = false,
   compact = false,
+  homeLink = true,
 }: {
   right?: React.ReactNode;
   sticky?: boolean;
   compact?: boolean;
+  /** False keeps the brand as plain text, for surfaces a stray tap must not leave. */
+  homeLink?: boolean;
 }) {
+  const logo = <Logo size={compact ? 'sm' : 'md'} />;
   return (
     <header
       data-testid="app-header"
@@ -31,20 +35,24 @@ export default function AppHeader({
         ...(sticky && { position: 'sticky' as const, top: 0, zIndex: 10 }),
       }}
     >
-      <Link
-        href="/"
-        aria-label="回首頁 Home"
-        style={{
-          flexShrink: 0,
-          // Compact wordmark is visually ~150×27; keep the sm Logo but
-          // grow the hit target to the 44px minimum.
-          ...(compact
-            ? { display: 'inline-flex', alignItems: 'center', minHeight: 44, minWidth: 44 }
-            : {}),
-        }}
-      >
-        <Logo size={compact ? 'sm' : 'md'} />
-      </Link>
+      {homeLink ? (
+        <Link
+          href="/"
+          aria-label="回首頁 Home"
+          style={{
+            flexShrink: 0,
+            // Compact wordmark is visually ~150×27; keep the sm Logo but
+            // grow the hit target to the 44px minimum.
+            ...(compact
+              ? { display: 'inline-flex', alignItems: 'center', minHeight: 44, minWidth: 44 }
+              : {}),
+          }}
+        >
+          {logo}
+        </Link>
+      ) : (
+        <div data-testid="header-brand" style={{ flexShrink: 0 }}>{logo}</div>
+      )}
       <div
         style={{
           display: 'flex',

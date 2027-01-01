@@ -1,5 +1,5 @@
 /**
- * E2E: the member entry in the Home, Rules and game-room headers (#547, HDR-A1 to HDR-A4).
+ * E2E: the member entry in the Home and Rules headers, and the in-game header whose only control is leave (#547).
  * The signed-out part runs in every config. The signed-in part needs a throwaway PostgreSQL and the test login.
  */
 import { join } from 'node:path';
@@ -12,7 +12,6 @@ const gameServer = `http://localhost:${process.env.PLAYWRIGHT_GAME_SERVER_PORT ?
 const DESKTOP = { width: 1280, height: 900 };
 const PHONES = [390, 360, 320].map((width) => ({ width, height: 844 }));
 
-const entry = (page: Page) => page.getByTestId('header-member');
 const nicknameMenu = (page: Page) => page.locator('.lobby-member');
 
 async function evidence(page: Page, name: string) {
@@ -22,11 +21,14 @@ async function evidence(page: Page, name: string) {
   await page.screenshot({ path: join(directory, `${name}-${page.viewportSize()!.width}.png`), animations: 'disabled' });
 }
 
-/** Logo, round, the header buttons and the member entry sit side by side inside the header. */
-async function expectNoHeaderOverlap(page: Page) {
+/** Leaving is the only control; the brand, round and leave sit side by side inside the header. */
+async function expectOnlyLeave(page: Page) {
   const { width } = page.viewportSize()!;
-  const boxes = await page.getByTestId('app-header').evaluate((header) =>
-    Array.from(header.querySelectorAll('a[aria-label="回首頁 Home"] > div, [data-testid="round-progress"], [data-testid="header-rules"], [data-testid="header-leave"], [data-testid="header-member"]'))
+  const header = page.getByTestId('app-header');
+  await expect(header.locator('a, button, summary, input')).toHaveCount(1);
+  await expect(header.getByRole('button', { name: '離開 LEAVE' })).toBeInViewport({ ratio: 1 });
+  const boxes = await header.evaluate((element) =>
+    Array.from(element.querySelectorAll('[data-testid="header-brand"], [data-testid="round-progress"], [data-testid="header-leave"]'))
       .map((e) => { const { left, right } = e.getBoundingClientRect(); return { left, right }; })
       .filter((b) => b.right > b.left)
       .sort((a, b) => a.left - b.left));
@@ -48,20 +50,37 @@ for (const viewport of [DESKTOP, ...PHONES]) {
       }
     });
 
-    test('the game room shows the entry beside its controls, and a turn can end', async ({ page }) => {
+    test('the game header only leaves, and only after asking', async ({ page }) => {
       await page.goto('/dev?seed=e2e-2');
       await dismissRoundStartOverlay(page);
-      await expect(entry(page)).toBeVisible();
-      await expectNoHeaderOverlap(page);
+      await expectOnlyLeave(page);
+      const url = page.url();
+      await page.getByTestId('header-brand').click();
+      await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
+      await evidence(page, 'game-header');
+
+      await page.getByTestId('header-leave').click();
+      for (const id of ['exit-keep-seat', 'exit-leave-seat', 'exit-cancel']) {
+        await expect(page.getByTestId(id)).toBeInViewport({ ratio: 1 });
+      }
+      await evidence(page, 'game-leave-dialog');
+      await page.getByTestId('exit-cancel').click();
+      await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
+      expect(page.url()).toBe(url);
+
       await openActionPanel(page);
       await endTurnButton(page).click();
       await page.getByTestId('ca-confirm').click();
       await expect(page.getByTestId('context-action')).toHaveCount(0);
+
+      await page.getByTestId('header-leave').click();
+      await page.getByTestId('exit-keep-seat').click();
+      await expect(page).toHaveURL(/\/lobby$/);
     });
   });
 }
 
-test('a member signs in from Home, plays with the menu open and signs out in the room', async ({ page }) => {
+test('a member signs in from Home, and the game room shows only leave until they are back', async ({ page }) => {
   test.setTimeout(100_000);
   if (!databaseUrl) {
     expect(process.env.E2E_REQUIRE_DB, 'TEST_DATABASE_URL is required when E2E_REQUIRE_DB=1').not.toBe('1');
@@ -111,39 +130,22 @@ test('a member signs in from Home, plays with the menu open and signs out in the
     await page.getByRole('button', { name: /start game/i }).click();
     await dismissRoundStartOverlay(page);
 
-    // HDR-A1, HDR-A3: the member's own menu in a real room, at every width.
+    // No account or sign-out control in the match, at every width.
     for (const viewport of [DESKTOP, ...PHONES]) {
       await page.setViewportSize(viewport);
-      await expect(entry(page)).toContainText(nickname);
-      await expectNoHeaderOverlap(page);
-      await entry(page).locator('summary').click();
-      const account = entry(page).getByRole('link', { name: /帳號/ });
-      await expect(account).toBeInViewport({ ratio: 1 });
-      await expect(account).toHaveAttribute('target', '_blank');
-      await expect(entry(page).getByRole('button', { name: /登出/ })).toBeInViewport({ ratio: 1 });
-      await evidence(page, 'member-room-menu');
-      await entry(page).locator('summary').click();
-      await expect(account).toBeHidden();
+      await expectOnlyLeave(page);
+      await expect(page.getByTestId('app-header')).not.toContainText(nickname);
     }
 
-    // HDR-A3: an accepted move while the menu is open.
-    await page.setViewportSize(DESKTOP);
-    await entry(page).locator('summary').click();
-    const row = page.getByTestId(`ranking-row-${nickname}`);
-    await expect(row).toHaveAttribute('data-score', '0');
-    await page.getByTestId('refill-jobs').click();
-    await page.locator('[data-testid^="job-remove-"]').first().click();
-    await page.getByTestId('ca-confirm').click();
-    await expect(row).toHaveAttribute('data-score', '1');
-    await expect(entry(page).getByRole('button', { name: /登出/ })).toBeVisible();
-
-    // HDR-A2: signing out returns to the same room and keeps the seat.
-    await entry(page).getByRole('button', { name: /登出/ }).click();
-    await expect(entry(page)).toHaveAttribute('href', `/sign-in?callbackUrl=${encodeURIComponent(`/game/${matchId}`)}`);
-    expect(new URL(page.url()).pathname).toBe(`/game/${matchId}`);
-    await dismissRoundStartOverlay(page);
-    await expect(row).toHaveAttribute('data-you', 'true');
-    await expect(row).toHaveAttribute('data-score', '1');
+    // HDR-A2: leaving with the seat kept, then signing out on Home returns to Home.
+    await page.getByTestId('header-leave').click();
+    await page.getByTestId('exit-keep-seat').click();
+    await expect(page).toHaveURL(/\/lobby$/);
+    await page.goto('/');
+    await nicknameMenu(page).locator('summary').click();
+    await nicknameMenu(page).getByRole('button', { name: /登出/ }).click();
+    await expect(page.getByTestId('app-header').getByRole('link', { name: /登入/ })).toBeVisible();
+    expect(new URL(page.url()).pathname).toBe('/');
   } finally {
     try {
       await page.close();

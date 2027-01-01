@@ -36,7 +36,6 @@ import { Modal, PLAYER_COLORS, StickerButton, Toast } from '@/components/design'
 import { ScoreBoardSelector } from '@/game/store/slice/scoreBoard';
 import { getPlayerName } from './playerNameMap';
 import GameHeader from './board/GameHeader';
-import TutorialDialog from './board/TutorialDialog';
 import HandPanel from './board/HandPanel';
 import JobMarket from './board/JobMarket';
 import ContextAction from './board/ContextAction';
@@ -211,11 +210,6 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   const hand = playerID !== null && <HandPanel gameContext={gameContext} layout={isMobile ? 'strip' : 'rail'} />;
   const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
   const [dockOpen, setDockOpen] = React.useState(false);
-  const [rulesOpen, setRulesOpen] = React.useState(false);
-  // The desktop-only dialog unmounts on mobile; don't let it reopen on return.
-  React.useEffect(() => {
-    if (isMobile) setRulesOpen(false);
-  }, [isMobile]);
   React.useEffect(() => setDockOpen(false), [gameContext.matchID, ctx.turn, ctx.currentPlayer, playerID]);
   // Choosing a board action hands the screen back to the cards; 行動 reopens the container (#521).
   React.useEffect(() => {
@@ -332,8 +326,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
         backgroundSize: '22px 22px',
       }}
     >
-      <GameHeader gameContext={gameContext} onOpenRules={() => setRulesOpen(true)} />
-      <TutorialDialog open={rulesOpen} onClose={() => setRulesOpen(false)} />
+      <GameHeader gameContext={gameContext} />
 
       <div
         className="board-upper"
