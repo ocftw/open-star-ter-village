@@ -1465,14 +1465,14 @@ div.job-tile,
 }
 .score-gain-popup {
   display: inline-block;
-  font-weight: 800;
-  font-size: 16px;
-  line-height: 1.2;
+  /* Figma 146:793: cream letters with a 3px outside edge; half of the 6px stroke is under the fill. */
+  font-weight: 900;
+  font-size: 20px;
+  line-height: 1.1;
   white-space: nowrap;
-  color: var(--orange);
-  -webkit-text-stroke: 3px #fff;
+  color: #fffdf8;
+  -webkit-text-stroke: 6px #f05a1e;
   paint-order: stroke fill;
-  text-shadow: 0 0 2px #fff;
   pointer-events: none;
   user-select: none;
 }
@@ -1485,7 +1485,17 @@ div.job-tile,
   z-index: 5;
 }
 /* Rises up and to the right, so the first row's gain clears the 影響力排行 heading too. */
-.score-gain-popup--desktop { animation: score-gain-rise 1200ms linear forwards; }
+.score-gain-popup--desktop { position: relative; isolation: isolate; animation: score-gain-rise 1200ms linear forwards; }
+/* The soft white patch behind the letters in the same frame. */
+.score-gain-popup--desktop::before {
+  content: '';
+  position: absolute;
+  inset: 0 -4px;
+  z-index: -1;
+  border-radius: 999px;
+  background: #fff;
+  filter: blur(5px);
+}
 /* Hangs from the header's edge, in the gap above the 等待 banner that shows while others act. */
 .score-gain-toast {
   position: absolute;
@@ -1497,27 +1507,34 @@ div.job-tile,
 /* Solid, because the toast sits over whatever the board has scrolled under the header. */
 .score-gain-popup--mobile {
   display: inline-flex;
-  gap: 4px;
-  padding: 2px 10px;
-  border: 2px solid var(--ink);
+  gap: 8px;
+  padding: 1px 12px;
+  border: 2px solid #f05a1e;
   border-radius: 999px;
   background: #fff;
   animation: score-gain-fade 1200ms linear forwards;
 }
 /* Names run up to 20 characters; the amount always stays readable. */
-.score-gain-popup__name { max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+.score-gain-popup__name {
+  max-width: 8em;
+  /* Keeps the letters' 3px edge inside the clipped box. */
+  padding: 3px;
+  margin: -3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 @keyframes score-gain-rise {
   0% { transform: translate(0, 0); opacity: 1; }
-  18% { transform: translate(28px, -5px); }
-  40%, 83% { transform: translate(28px, -26px); opacity: 1; }
-  100% { transform: translate(28px, -26px); opacity: 0; }
+  18% { transform: translate(38px, -5px); }
+  40%, 83% { transform: translate(38px, -26px); opacity: 1; }
+  100% { transform: translate(38px, -26px); opacity: 0; }
 }
 @keyframes score-gain-fade {
   0%, 83% { transform: translateY(0); opacity: 1; }
   100% { transform: translateY(-8px); opacity: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .score-gain-popup--desktop { animation: none; transform: translate(28px, -26px); }
+  .score-gain-popup--desktop { animation: none; transform: translate(38px, -26px); }
   .score-gain-popup--mobile { animation: none; }
 }
 /* ===== end score gain popup ===== */
