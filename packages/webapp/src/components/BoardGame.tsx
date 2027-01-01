@@ -37,6 +37,7 @@ import { ScoreBoardSelector } from '@/game/store/slice/scoreBoard';
 import { getPlayerName } from './playerNameMap';
 import ExitDialog from './board/ExitDialog';
 import GameHeader from './board/GameHeader';
+import TutorialDialog from './board/TutorialDialog';
 import HandPanel from './board/HandPanel';
 import JobMarket from './board/JobMarket';
 import ContextAction from './board/ContextAction';
@@ -211,18 +212,21 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   const hand = playerID !== null && <HandPanel gameContext={gameContext} layout={isMobile ? 'strip' : 'rail'} />;
   const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
   const [dockOpen, setDockOpen] = React.useState(false);
-  // Held above the layout swap so rotating a device keeps the leave dialog open.
-  const [exitOpen, setExitOpen] = React.useState(false);
-  const openExit = () => setExitOpen(true);
+  // Held above the layout swap so rotating a device keeps the header's dialog open.
+  const [headerDialog, setHeaderDialog] = React.useState<'rules' | 'leave' | null>(null);
+  const headerActions = {
+    onOpenRules: () => setHeaderDialog('rules'),
+    onLeave: () => setHeaderDialog('leave'),
+  };
   // Modal returns focus to the button that opened it; after a swap that button is gone, so use the new one.
   React.useEffect(() => {
-    if (!exitOpen) return;
+    if (!headerDialog) return;
     return () => {
       if (document.activeElement === document.body) {
-        document.querySelector<HTMLElement>('[data-testid="header-leave"]')?.focus();
+        document.querySelector<HTMLElement>(`[data-testid="header-${headerDialog}"]`)?.focus();
       }
     };
-  }, [exitOpen]);
+  }, [headerDialog]);
   React.useEffect(() => setDockOpen(false), [gameContext.matchID, ctx.turn, ctx.currentPlayer, playerID]);
   // Choosing a board action hands the screen back to the cards; 行動 reopens the container (#521).
   React.useEffect(() => {
@@ -299,7 +303,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
       className="m-board"
     >
       <div className="m-top">
-        <GameHeader gameContext={gameContext} compact onLeave={openExit} />
+        <GameHeader gameContext={gameContext} compact {...headerActions} />
         <TurnStrip gameContext={gameContext} projectsRef={projectsRef} horizontal />
       </div>
       <main className="m-scroll" data-testid="mobile-scroll">
@@ -339,7 +343,7 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
         backgroundSize: '22px 22px',
       }}
     >
-      <GameHeader gameContext={gameContext} onLeave={openExit} />
+      <GameHeader gameContext={gameContext} {...headerActions} />
 
       <div
         className="board-upper"
@@ -391,9 +395,10 @@ const Board = ({ gameContext: boardProps, completedProjects }: {
   return (
     <RefillFlowProvider gameContext={gameContext}>
       <StartProjectContext.Provider value={start}>{layout}</StartProjectContext.Provider>
+      <TutorialDialog open={headerDialog === 'rules'} onClose={() => setHeaderDialog(null)} variant={isMobile ? 'mobile' : 'desktop'} />
       {/* Mounted lazily: ExitDialog uses the app router, which only exists
           once the user can actually open it. */}
-      {exitOpen && <ExitDialog open onClose={() => setExitOpen(false)} matchID={gameContext.matchID} />}
+      {headerDialog === 'leave' && <ExitDialog open onClose={() => setHeaderDialog(null)} matchID={gameContext.matchID} />}
     </RefillFlowProvider>
   );
 };

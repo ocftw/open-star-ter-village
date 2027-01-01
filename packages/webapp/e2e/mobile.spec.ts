@@ -166,14 +166,15 @@ test.describe('Mobile layout', () => {
     await expect(page.getByTestId('dock-end-turn')).toBeDisabled();
   });
 
-  test('default page has no ranking, history, menu, RULES, completed area or tutorial entry', async ({ page }) => {
+  test('default page has no ranking, history, menu or completed area', async ({ page }) => {
     await page.goto('/dev?seed=e2e-2');
     await dismissRoundStartOverlay(page);
     await expect(page.getByTestId('mobile-dock')).toBeVisible({ timeout: 20000 });
     const header = page.getByTestId('app-header');
     await expect(header).toContainText('開源星手村');
-    // #547: leaving is the only control in the in-game header.
-    await expect(header.locator('a, button, summary')).toHaveCount(1);
+    // #547: rules and leave are the only controls in the in-game header.
+    await expect(header.locator('a, button, summary')).toHaveCount(2);
+    await expect(header.getByRole('button', { name: '規則 RULES' })).toBeVisible();
     await expect(header.getByRole('button', { name: '離開 LEAVE' })).toBeVisible();
     for (const id of ['influence-ranking', 'game-history', 'header-menu', 'header-round', 'completed-projects-button']) {
       await expect(page.getByTestId(id)).toHaveCount(0);

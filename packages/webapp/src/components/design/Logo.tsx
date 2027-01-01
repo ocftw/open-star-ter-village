@@ -49,7 +49,7 @@ export default function Logo({ size = 'md', iconOnly = false }: LogoProps) {
         </span>
       </div>
       {!iconOnly && (
-        <div style={{ display: 'flex', flexDirection: 'column', lineHeight: 1 }}>
+        <div className="logo-wordmark" style={{ display: 'flex', flexDirection: 'column', lineHeight: 1 }}>
           <div
             style={{
               fontFamily: 'var(--font-zh)',

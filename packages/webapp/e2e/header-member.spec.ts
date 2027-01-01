@@ -1,5 +1,5 @@
 /**
- * E2E: the member entry in the Home and Rules headers, and the in-game header whose only control is leave (#547).
+ * E2E: the member entry in the Home and Rules headers, and the in-game header whose only controls are rules and leave (#547).
  * The signed-out part runs in every config. The signed-in part needs a throwaway PostgreSQL and the test login.
  */
 import { join } from 'node:path';
@@ -21,14 +21,15 @@ async function evidence(page: Page, name: string) {
   await page.screenshot({ path: join(directory, `${name}-${page.viewportSize()!.width}.png`), animations: 'disabled' });
 }
 
-/** Leaving is the only control; the brand, round and leave sit side by side inside the header. */
-async function expectOnlyLeave(page: Page) {
+/** Rules and leave are the only controls; the brand, round and both buttons sit side by side inside the header. */
+async function expectOnlyRulesAndLeave(page: Page) {
   const { width } = page.viewportSize()!;
   const header = page.getByTestId('app-header');
-  await expect(header.locator('a, button, summary, input')).toHaveCount(1);
+  await expect(header.locator('a, button, summary, input')).toHaveCount(2);
+  await expect(header.getByRole('button', { name: '規則 RULES' })).toBeInViewport({ ratio: 1 });
   await expect(header.getByRole('button', { name: '離開 LEAVE' })).toBeInViewport({ ratio: 1 });
   const boxes = await header.evaluate((element) =>
-    Array.from(element.querySelectorAll('[data-testid="header-brand"], [data-testid="round-progress"], [data-testid="header-leave"]'))
+    Array.from(element.querySelectorAll('[data-testid="header-brand"], [data-testid="round-progress"], [data-testid="header-rules"], [data-testid="header-leave"]'))
       .map((e) => { const { left, right } = e.getBoundingClientRect(); return { left, right }; })
       .filter((b) => b.right > b.left)
       .sort((a, b) => a.left - b.left));
@@ -50,14 +51,23 @@ for (const viewport of [DESKTOP, ...PHONES]) {
       }
     });
 
-    test('the game header only leaves, and only after asking', async ({ page }) => {
+    test('the game header opens the rules in place, and leaves only after asking', async ({ page }) => {
       await page.goto('/dev?seed=e2e-2');
       await dismissRoundStartOverlay(page);
-      await expectOnlyLeave(page);
+      await expectOnlyRulesAndLeave(page);
       const url = page.url();
       await page.getByTestId('header-brand').click();
       await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
       await evidence(page, 'game-header');
+
+      await page.getByTestId('header-rules').click();
+      await expect(page.getByTestId('tutorial-body')).toContainText('遊戲目標');
+      await expect(page.getByTestId('tutorial-dialog').locator('a')).toHaveCount(0);
+      await expect(page.getByTestId('tutorial-close')).toBeInViewport({ ratio: 1 });
+      await evidence(page, 'game-rules-dialog');
+      await page.getByTestId('tutorial-close').click();
+      await expect(page.getByTestId('tutorial-dialog')).toHaveCount(0);
+      expect(page.url()).toBe(url);
 
       await page.getByTestId('header-leave').click();
       for (const id of ['exit-keep-seat', 'exit-leave-seat', 'exit-cancel']) {
@@ -85,28 +95,24 @@ for (const viewport of [DESKTOP, ...PHONES]) {
   });
 }
 
-test('the leave dialog stays open when the layout swaps at 900px', async ({ page }) => {
-  await page.setViewportSize({ width: 899, height: 844 });
-  await page.goto('/dev?seed=e2e-2');
-  await dismissRoundStartOverlay(page);
-  await page.getByTestId('header-leave').click();
-  await page.setViewportSize({ width: 900, height: 844 });
-  await expect(page.getByTestId('mobile-dock')).toHaveCount(0);
-  await expect(page.getByTestId('exit-dialog')).toBeVisible();
-  await page.keyboard.press('Escape');
-  await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
-  await expect(page.getByTestId('header-leave')).toBeFocused();
+for (const [button, dialog] of [['header-rules', 'tutorial-dialog'], ['header-leave', 'exit-dialog']]) {
+  test(`${dialog} stays open when the layout swaps at 900px`, async ({ page }) => {
+    await page.setViewportSize({ width: 899, height: 844 });
+    await page.goto('/dev?seed=e2e-2');
+    await dismissRoundStartOverlay(page);
+    for (const [width, docks] of [[900, 0], [899, 1]]) {
+      await page.getByTestId(button).click();
+      await page.setViewportSize({ width, height: 844 });
+      await expect(page.getByTestId('mobile-dock')).toHaveCount(docks);
+      await expect(page.getByTestId(dialog)).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(page.getByTestId(dialog)).toHaveCount(0);
+      await expect(page.getByTestId(button)).toBeFocused();
+    }
+  });
+}
 
-  await page.getByTestId('header-leave').click();
-  await page.setViewportSize({ width: 899, height: 844 });
-  await expect(page.getByTestId('mobile-dock')).toBeVisible();
-  await expect(page.getByTestId('exit-dialog')).toBeVisible();
-  await page.getByTestId('exit-cancel').click();
-  await expect(page.getByTestId('exit-dialog')).toHaveCount(0);
-  await expect(page.getByTestId('header-leave')).toBeFocused();
-});
-
-test('a member signs in from Home, and the game room shows only leave until they are back', async ({ page }) => {
+test('a member signs in from Home, and the game room shows no member entry', async ({ page }) => {
   test.setTimeout(100_000);
   if (!databaseUrl) {
     expect(process.env.E2E_REQUIRE_DB, 'TEST_DATABASE_URL is required when E2E_REQUIRE_DB=1').not.toBe('1');
@@ -159,7 +165,7 @@ test('a member signs in from Home, and the game room shows only leave until they
     // No account or sign-out control in the match, at every width.
     for (const viewport of [DESKTOP, ...PHONES]) {
       await page.setViewportSize(viewport);
-      await expectOnlyLeave(page);
+      await expectOnlyRulesAndLeave(page);
       await expect(page.getByTestId('app-header')).not.toContainText(nickname);
     }
 

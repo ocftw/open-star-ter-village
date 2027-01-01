@@ -33,7 +33,7 @@ const CONTRIBUTE_JOIN_COST     = 1;
 const CREATE_PROJECT_VP        = 2;
 const TALENT_SCOUTING_VP       = 1;
 
-test('desktop AppHeader has leave as its only control, and round progress sits in the left column without player chips', async ({ page }) => {
+test('desktop AppHeader has rules and leave as its only controls, and round progress sits in the left column without player chips', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto('/dev?seed=e2e-2');
   await dismissRoundStartOverlay(page);
@@ -48,7 +48,8 @@ test('desktop AppHeader has leave as its only control, and round progress sits i
   await page.getByTestId('event-button').click();
   await expect(page.getByRole('dialog').getByRole('heading')).toBeVisible();
   await page.getByRole('dialog').getByRole('button', { name: '知道了', exact: true }).click();
-  await expect(header.locator('a, button, summary')).toHaveCount(1);
+  await expect(header.locator('a, button, summary')).toHaveCount(2);
+  await expect(header.getByRole('button', { name: '規則 RULES' })).toBeVisible();
   await expect(header.getByRole('button', { name: '離開 LEAVE' })).toBeVisible();
   await expect(header.locator('[data-testid^="player-status-"]')).toHaveCount(0);
 });

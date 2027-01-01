@@ -1,5 +1,4 @@
 import { expect, test } from '@playwright/test';
-import { dismissRoundStartOverlay } from './devTools';
 
 test('players can open the rules from home and continue to the lobby', async ({ page }) => {
   await page.goto('/');
@@ -22,18 +21,4 @@ test('rules remain readable on a narrow screen', async ({ page }) => {
     () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
   );
   expect(overflow).toBeLessThanOrEqual(0);
-});
-
-test('mobile default page has no in-room rules entry (#522, #547)', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto('/dev?user=player1&mode=offline');
-  await dismissRoundStartOverlay(page);
-  await expect(page.getByTestId('mobile-dock')).toBeVisible();
-  await expect(page.getByTestId('header-menu')).toHaveCount(0);
-  await expect(page.getByRole('link', { name: /RULES|規則/ })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: /RULES|規則/ })).toHaveCount(0);
-  await expect(page.getByTestId('header-rules')).toHaveCount(0);
-  // The standalone rules route stays reachable.
-  await page.goto('/rules');
-  await expect(page.getByRole('heading', { name: '一起玩開源星手村' })).toBeVisible();
 });
