@@ -8,6 +8,8 @@ export interface OngoingSeat {
   /** ISO time the room was created; the database has no record of when play began. */
   createdAt: string;
   playerName: string;
+  /** Nicknames of everyone else at the table, in seat order. */
+  otherPlayers: string[];
   playerID: string;
 }
 
@@ -21,7 +23,10 @@ export const ONGOING_SEATS_LIMIT = 10;
  */
 export const ONGOING_SEATS_SQL = `
 select m.match_id, m.created_at, s.player_id,
-       m.metadata -> 'players' -> s.player_id ->> 'name' as player_name
+       m.metadata -> 'players' -> s.player_id ->> 'name' as player_name,
+       (select coalesce(jsonb_agg(p.value ->> 'name' order by p.key::int), '[]'::jsonb)
+          from jsonb_each(m.metadata -> 'players') p
+         where p.key <> s.player_id and coalesce(trim(p.value ->> 'name'), '') <> '') as other_players
   from match_seats s
   join matches m on m.match_id = s.match_id
  where s.user_id = $1
@@ -46,6 +51,7 @@ interface Row {
   created_at: Date | string;
   player_id: string;
   player_name: string;
+  other_players: string[];
 }
 
 /** The member's own seats in unfinished, resumable matches, newest first. Throws when the database cannot be read. */
@@ -57,6 +63,7 @@ export async function listOngoingSeats(memberId: string): Promise<OngoingSeat[]>
     matchID: row.match_id,
     createdAt: new Date(row.created_at).toISOString(),
     playerName: row.player_name,
+    otherPlayers: row.other_players,
     playerID: row.player_id,
   }));
 }

@@ -57,7 +57,7 @@ describe('your ongoing games on the lobby page', () => {
   });
 
   it('lists the signed-in member\'s seats without their member ID', async () => {
-    jest.mocked(listOngoingSeats).mockResolvedValue([{ matchID: 'm1', createdAt: '2027-01-01T01:02:03.000Z', playerName: 'Dana', playerID: '0' }]);
+    jest.mocked(listOngoingSeats).mockResolvedValue([{ matchID: 'm1', createdAt: '2027-01-01T01:02:03.000Z', playerName: 'Dana', otherPlayers: [], playerID: '0' }]);
     const html = renderToStaticMarkup(await LobbyPage({}));
     expect(listOngoingSeats).toHaveBeenCalledWith('member-secret-id');
     expect(html).toContain('href="/game/m1"');
