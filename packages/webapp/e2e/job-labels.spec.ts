@@ -77,7 +77,9 @@ test('rows that 斜槓青年 can take are named by their job, once (#553)', asyn
   await openActionPanel(page);
   await page.getByTestId('action-createProject').click();
   await page.getByTestId(project.id).click();
-  await market.nth(jobs.findIndex((name) => project.requirements.includes(name))).click();
+  // Picking a project moves the jobs it can use to the front, so the card is found by its name, not its place.
+  const job = jobs.find((name) => project.requirements.includes(name))!;
+  await market.and(page.locator(`[data-job-name="${job}"]`)).first().click();
   await confirmButton(page).click();
   const own = page.getByTestId('projects-yours').locator('[data-testid^="project-slot-"]');
   await expect(own).toHaveCount(1);
@@ -89,8 +91,8 @@ test('rows that 斜槓青年 can take are named by their job, once (#553)', asyn
   const rows = own.locator('[data-testid^="profession-target-"]');
   await expect(rows).toHaveCount(project.requirements.length - 1);
   for (const row of await rows.all()) {
-    const job = (await row.getAttribute('data-testid'))!.replace('profession-target-', '');
-    expect((await row.ariaSnapshot()).split(job)).toHaveLength(2);
-    await expect(row).toHaveAccessibleName(new RegExp(`^${job}`));
+    const name = (await row.getAttribute('data-testid'))!.replace('profession-target-', '');
+    expect((await row.ariaSnapshot()).split(name)).toHaveLength(2);
+    await expect(row).toHaveAccessibleName(new RegExp(`^${name}`));
   }
 });
