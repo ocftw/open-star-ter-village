@@ -490,6 +490,8 @@ button {
 }
 /* Four characters wide for every job, so the progress bars start at one line. */
 .project-card__job-name {
+  position: relative;
+  z-index: 2;
   flex: 0 1 4em;
   min-width: 0;
   overflow: hidden;

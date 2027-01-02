@@ -243,7 +243,13 @@ export default function BoardProjectSlot({
               {jobMeta ? (
                 <>
                   <CharacterAvatar role={jobMeta.role} size="sm" title={jobName} decorative />
-                  <span className="project-card__job-name" data-testid="job-name" title={jobName}>
+                  {/* Above the card-wide button so the tooltip shows; a click still acts on the card (or the row). */}
+                  <span
+                    className="project-card__job-name"
+                    data-testid="job-name"
+                    title={jobName}
+                    onClick={clickable && !pickerEligible ? handleClick : undefined}
+                  >
                     {jobName}
                   </span>
                 </>

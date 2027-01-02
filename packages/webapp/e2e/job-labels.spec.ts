@@ -47,6 +47,12 @@ for (const [width, height] of [[1280, 800], [390, 844]] as const) {
     const long = card(page, 1).getByTestId('job-name').first();
     await expect(long).toHaveAttribute('title', '議題工作者');
     expect(await long.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true);
+    // The card-wide button must not cover it, or the tooltip with the full name never shows.
+    await long.scrollIntoViewIfNeeded();
+    expect(await long.evaluate((element) => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return document.elementFromPoint(x + width / 2, y + height / 2) === element;
+    })).toBe(true);
 
     // Steppers take room from the names first.
     await openActionPanel(page);

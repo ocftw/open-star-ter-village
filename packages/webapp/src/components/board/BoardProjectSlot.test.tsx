@@ -240,6 +240,30 @@ describe('BoardProjectSlot card content', () => {
     expect(container.querySelectorAll('.job-char[title]').length).toBe(0);
   });
 
+  it('keeps a five-character name whole in the title and in what a screen reader gets', () => {
+    const slot = { ...visualSlot, card: { ...visualSlot.card!, requirements: { 議題工作者: 2, 工程師: 1 } }, contributions: [] };
+    const { getAllByText, getByTitle, getByRole } = renderVisualSlot({
+      slot, professionPicker: { eligibleJobNames: ['工程師'], selectedJobName: null, onPick: jest.fn() },
+    });
+    expect(getAllByText('議題工作者')).toEqual([getByTitle('議題工作者')]);
+    expect(getByRole('button', { name: /^工程師\s*0\/1$/ })).toBeTruthy();
+  });
+
+  it('acts on the card when a job name is clicked, once, and on the row while picking a profession', () => {
+    const onIdleTap = jest.fn();
+    const onPick = jest.fn();
+    const plain = renderVisualSlot({ idle: true, onIdleTap });
+    fireEvent.click(plain.getByTitle('視覺設計'));
+    expect(onIdleTap).toHaveBeenCalledTimes(1);
+    plain.unmount();
+    const picking = renderVisualSlot({
+      idle: true, onIdleTap, professionPicker: { eligibleJobNames: ['視覺設計'], selectedJobName: null, onPick },
+    });
+    fireEvent.click(picking.getByTitle('視覺設計'));
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onIdleTap).toHaveBeenCalledTimes(1);
+  });
+
   it('shows a job without a picture as text, once', () => {
     const { getAllByText, queryByTestId } = renderVisualSlot({
       slot: { ...visualSlot, card: { ...visualSlot.card!, requirements: { 測試職業: 2 } }, contributions: [] },
