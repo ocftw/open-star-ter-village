@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import { once } from 'node:events';
+import { createRequire } from 'node:module';
 import { connect as connectTcp } from 'node:net';
 import type { Game } from 'boardgame.io';
 import { Client, LobbyClient } from 'boardgame.io/client';
@@ -15,6 +16,11 @@ import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn(), init: jest.fn(), flush: jest.fn() }));
+
+// socket.io-client is boardgame.io's dependency, not ours.
+const { io } = createRequire(require.resolve('boardgame.io/client'))('socket.io-client') as {
+  io(url: string, opts?: object): { connected: boolean; on(e: string, cb: (...a: unknown[]) => void): void; emit(e: string, ...a: unknown[]): void; close(): void };
+};
 
 // Throwaway secret per run, never written anywhere.
 const SECRET = randomBytes(32).toString('base64url');
@@ -710,6 +716,81 @@ describe('moving a seat drops the old device (#573)', () => {
     expect(old.getState()?.G?.n ?? 0).toBeLessThan(2);
     const fresh = connect(url, openCounter, matchID, '0', playerCredentials);
     await until(() => fresh.getState()?.G?.n === 2);
+  });
+
+  describe('a resync after the seat changed hands in the database', () => {
+    /** A raw socket, so every frame the server sends is seen. */
+    function raw(url: string) {
+      const frames: { type: string; args: unknown[] }[] = [];
+      const socket = io(`${url}/counter`, { transports: ['websocket'], reconnection: false });
+      clients.push({ stop: () => socket.close() });
+      for (const type of ['sync', 'update', 'patch']) socket.on(type, (...args) => frames.push({ type, args }));
+      return { socket, frames };
+    }
+    const bump = (matchID: string, playerID: string, credentials: string, stateID: number) =>
+      [{ type: 'MAKE_MOVE', payload: { type: 'bump', args: [], playerID, credentials } }, stateID, matchID, playerID];
+
+    /** One stored move; then another process is ahead and seat 0 has a new credential there. */
+    async function takenOver() {
+      const match = await seated();
+      const { sql, running, url, matchID, alice, bob } = match;
+      const old = raw(url);
+      const other = raw(url);
+      old.socket.emit('sync', matchID, '0', alice, 2);
+      other.socket.emit('sync', matchID, '1', bob, 2);
+      await until(() => liveCount(running, matchID) === 2, 4_000, 'both seats registered');
+      other.socket.emit('update', ...bump(matchID, '1', bob, 0));
+      await until(() => sql.rows.get(matchID)?.state_id === 1);
+      await until(() => [old, other].every(({ frames }) => frames.some(({ type }) => type === 'update')));
+      old.frames.length = 0;
+      other.frames.length = 0;
+      const takeOver = () => {
+        const row = sql.rows.get(matchID)!;
+        row.state_id = 9;
+        row.state = { ...(row.state as object), _stateID: 9, G: { n: 42 } } as never;
+        (row.metadata as { players: Record<string, { credentials?: string }> }).players[0].credentials = storedCredential('moved-elsewhere');
+        old.frames.length = 0;
+        other.frames.length = 0;
+      };
+      return { ...match, old, other, takeOver };
+    }
+
+    it('disconnects the old device that sent the stale move, without the state or the history', async () => {
+      const { running, matchID, alice, old, other, takeOver } = await takenOver();
+      takeOver();
+      old.socket.emit('update', ...bump(matchID, '0', alice, 1));
+      await until(() => !old.socket.connected, 4_000, 'old device dropped');
+      expect(old.frames).toEqual([]);
+      expect(other.socket.connected).toBe(true);
+      expect(liveCount(running, matchID)).toBe(1);
+    });
+
+    it('disconnects the old device before a late resync reaches the other players', async () => {
+      const { sql, matchID, bob, old, other, takeOver } = await takenOver();
+      let release!: () => void;
+      sql.writeGate = new Promise((resolve) => { release = resolve; });
+      other.socket.emit('update', ...bump(matchID, '1', bob, 1));
+      await until(() => [old, other].every(({ frames }) => frames.some(({ type }) => type === 'update')), 4_000, 'move published before its write');
+      takeOver();
+      sql.writeGate = undefined;
+      release();
+      await until(() => other.frames.length > 0 && !old.socket.connected, 4_000, 'resynced');
+      expect(other.frames).toMatchObject([{ type: 'sync', args: [matchID, { state: { _stateID: 9 }, log: [{ _stateID: 0 }] }] }]);
+      expect(old.frames).toEqual([]);
+    });
+
+    it('answers nothing to a socket that never synced and sends the old credential', async () => {
+      const { url, matchID, alice, takeOver } = await takenOver();
+      const stranger = raw(url);
+      await until(() => stranger.socket.connected);
+      takeOver();
+      const rejected = jest.mocked(console.warn);
+      rejected.mockClear();
+      stranger.socket.emit('update', ...bump(matchID, '0', alice, 1));
+      await until(() => rejected.mock.calls.some(([text]) => String(text).startsWith('Stale match state rejected')));
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(stranger.frames).toEqual([]);
+    });
   });
 
   it('keeps no match queue after moves in rooms nobody is connected to', async () => {
