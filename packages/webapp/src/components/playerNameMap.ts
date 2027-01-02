@@ -24,7 +24,9 @@ export const getPlayerName = (
   // boardgame.io's join route does not check the type of `name`: anything but a string is no name.
   const name = (player as { name?: unknown } | undefined)?.name;
   const savedName = (player as { data?: { displayName?: unknown } } | undefined)?.data?.displayName;
+  // A local session has no lobby data at any seat; only there do the stub names apply.
+  const isLobbyMatch = matchData?.some((seat) => 'name' in seat || 'data' in seat);
   return (typeof name === 'string' ? name.trim() : '') ||
     (typeof savedName === 'string' ? savedName.trim() : '') ||
-    (player ? fallbackNickname(id) : stubPlayerNameMap[id] || fallbackNickname(id));
+    (!isLobbyMatch && stubPlayerNameMap[id]) || fallbackNickname(id);
 };
