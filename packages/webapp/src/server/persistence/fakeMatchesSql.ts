@@ -76,18 +76,8 @@ export class FakeMatchesSql implements MatchesSql {
     this.rows.set(row.match_id, { ...existing, ...clone(row), initial_state: existing.initial_state, abandoned: false, updatedAt: this.now() });
   }
 
-  /** The moment a row's window counts from; mirrors WINDOW_START in matchesSql.ts. */
-  private windowStart(row: MatchRow & { updatedAt: number }): number {
-    const result = row.result as { endedAt?: unknown } | null;
-    const gameover = (row.state as { ctx?: { gameover?: unknown } })?.ctx?.gameover;
-    if (row.is_gameover && typeof result?.endedAt === 'number' && JSON.stringify(row.result) !== JSON.stringify(gameover)) {
-      return result.endedAt;
-    }
-    return row.updatedAt;
-  }
-
   private restorable(row: MatchRow & { abandoned: boolean; updatedAt: number }, hours: number): boolean {
-    return !row.abandoned && this.windowStart(row) > this.now() - hours * 3_600_000;
+    return !row.abandoned && row.updatedAt > this.now() - hours * 3_600_000;
   }
 
   async findResult(matchID: string): Promise<MatchRow | undefined> {

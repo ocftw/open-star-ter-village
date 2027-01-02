@@ -187,6 +187,12 @@ export class MemberPostgresStore extends PostgresStore {
   private readonly entries = new Map<string, Entry>();
   private readonly restoring = new Map<string, Promise<Entry | undefined>>();
   private readonly guestRowRemovals = new Map<string, GuestRowRemoval>();
+  /** Unfinished matches whose row is being marked abandoned: not restorable meanwhile. */
+  private readonly abandoning = new Set<string>();
+  /** Finished matches everyone left, by end time: watchers may still be connected when the grace period ends. */
+  private readonly leftFinished = new Map<string, number>();
+  /** Finished rows found past their grace period. They never come back, so lists skip them without a read. */
+  private readonly expiredRows = new Set<string>();
   private readonly opts: Required<Omit<MemberStoreOptions, 'sql' | 'seats' | 'sequelizeOptions' | 'databaseUrl' | 'summarizeResult'>>;
   private readonly summarize?: SummarizeResult;
   private ready = false;
@@ -420,6 +426,9 @@ export class MemberPostgresStore extends PostgresStore {
     // when the ID increases), an equal ID changes nothing: no state, no log,
     // no write. Metadata at the same ID goes through setMetadata instead.
     if (state._stateID === entry.state._stateID) return;
+    // The first final state stands: a later write must not leave the kept
+    // summary next to a different scoreboard.
+    if (isGameover(entry.state)) return;
     entry.state = state;
     if (deltalog?.length) entry.log = [...entry.log, ...deltalog];
     this.markFinished(entry);
@@ -433,7 +442,8 @@ export class MemberPostgresStore extends PostgresStore {
     delete metadata[REMATCH_HOST_CHANGE];
     entry.metadata = metadata;
     this.markFinished(entry);
-    if (hostChange && hostChange.userId !== entry.hostUserId) {
+    // A finished match keeps its host: a guest taking over would delete its result.
+    if (hostChange && hostChange.userId !== entry.hostUserId && !isGameover(entry.state)) {
       await this.setHost(matchID, hostChange.userId);
     } else {
       await this.boundedWrite(this.persist(matchID));
@@ -528,18 +538,26 @@ export class MemberPostgresStore extends PostgresStore {
     if (entry?.retryTimer) clearTimeout(entry.retryTimer);
     if (entry && !entry.hostUserId) return;
     if (!this.ready) return;
+    // Until the row is marked, a read would load it back with the old credentials.
+    this.abandoning.add(matchID);
     try {
       await entry?.writing?.catch(() => undefined);
       await this.sql.markAbandoned(matchID);
     } catch (error) {
       this.failed('abandon', matchID, error);
+    } finally {
+      this.abandoning.delete(matchID);
     }
   }
 
-  /** The final state and every later change are in PostgreSQL, and nothing is waiting or running. */
+  /**
+   * The final state and every later change are in PostgreSQL, and nothing is
+   * waiting or running. A failed seat transaction does not count: it was rolled
+   * back and never changed this entry.
+   */
   private removable(entry: Entry): boolean {
     return Boolean(entry.hostUserId) && isGameover(entry.state) && Boolean(entry.savedFinal) &&
-      !entry.dirty && !entry.writing && !entry.endGameUnsaved && !entry.seatWriteFailed;
+      !entry.dirty && !entry.writing && !entry.endGameUnsaved;
   }
 
   private drop(matchID: string, entry: Entry): void {
@@ -548,6 +566,7 @@ export class MemberPostgresStore extends PostgresStore {
     entry.retryTimer = undefined;
     this.entries.delete(matchID);
     this.matchWiped(matchID);
+    if (entry.endedAt !== undefined) this.leftFinished.set(matchID, entry.endedAt);
   }
 
   private get graceMs(): number {
@@ -579,7 +598,7 @@ export class MemberPostgresStore extends PostgresStore {
         // A row can age out between the list and its read: load each one here
         // and leave out what cannot be read, or the list route would fail for everyone.
         for (const id of restorable) {
-          if (this.guestRowRemovals.has(id) || ids.has(id)) continue;
+          if (this.guestRowRemovals.has(id) || ids.has(id) || this.expiredRows.has(id)) continue;
           try {
             if (await this.restore(id)) ids.add(id);
           } catch {
@@ -590,7 +609,9 @@ export class MemberPostgresStore extends PostgresStore {
         this.failed('list', undefined, error);
       }
     }
-    return Array.from(ids);
+    // A match can leave memory while the rows were read. The list route reads
+    // each one next and fails for everyone when one is missing.
+    return Array.from(ids).filter((id) => this.entries.has(id));
   }
 
   // ---- host succession (rematch, DB-P4) -----------------------------------
@@ -802,7 +823,7 @@ export class MemberPostgresStore extends PostgresStore {
     entry.retryDelayMs = Math.min(wait * 2, this.opts.backgroundRetryMaxMs);
     entry.retryTimer = setTimeout(() => {
       entry.retryTimer = undefined;
-      if (this.entries.get(matchID) !== entry || !entry.endGameUnsaved) return;
+      if (this.entries.get(matchID) !== entry || !(entry.endGameUnsaved || entry.removeWhenSaved)) return;
       void this.persist(matchID, { endGameRetries: false })
         .then(() => {
           if (entry.endGameUnsaved) this.scheduleEndGameRetry(matchID, entry);
@@ -817,7 +838,7 @@ export class MemberPostgresStore extends PostgresStore {
 
   /** Load a member match from PostgreSQL on first use after a restart. */
   private restore(matchID: string): Promise<Entry | undefined> {
-    if (this.guestRowRemovals.has(matchID)) return Promise.resolve(undefined);
+    if (this.guestRowRemovals.has(matchID) || this.abandoning.has(matchID)) return Promise.resolve(undefined);
     if (!this.ready) return Promise.reject(new MatchUnavailableError());
     const inFlight = this.restoring.get(matchID);
     if (inFlight) return inFlight;
@@ -835,7 +856,7 @@ export class MemberPostgresStore extends PostgresStore {
       this.failed('restore', matchID, error);
       throw new MatchUnavailableError();
     }
-    if (!row) return undefined;
+    if (!row || this.abandoning.has(matchID)) return undefined;
     if (row.game_version !== GAME_VERSION) {
       // Refuse rather than run new rules on an old state shape (#446).
       reportPersistenceFailure('unknown-game-version', { matchID, level: 'warning' });
@@ -867,7 +888,10 @@ export class MemberPostgresStore extends PostgresStore {
       // counts from `updated_at` as read now (it is written with the next write).
       summary = this.summarize ? trustedResult(row.result, state) : undefined;
       endedAt = summary?.endedAt ?? row.updated_at ?? Date.now();
-      if (Date.now() - endedAt >= this.graceMs) return undefined;
+      if (Date.now() - endedAt >= this.graceMs) {
+        this.expiredRows.add(matchID);
+        return undefined;
+      }
       summary ??= this.summarize?.(state, metadata, endedAt);
       // A metadata write from before the game ended (or an older server) can lack it.
       metadata.gameover = state.ctx.gameover;
@@ -931,8 +955,13 @@ export class MemberPostgresStore extends PostgresStore {
     for (const [matchID, entry] of Array.from(this.entries)) {
       if (entry.endedAt !== undefined && Date.now() - entry.endedAt >= this.graceMs && this.removable(entry)) {
         this.drop(matchID, entry);
-        this.matchExpired(matchID);
       }
+    }
+    for (const [matchID, endedAt] of Array.from(this.leftFinished)) {
+      // Back in memory (someone is looking at it): the loop above decides.
+      if (this.entries.has(matchID) || Date.now() - endedAt < this.graceMs) continue;
+      this.leftFinished.delete(matchID);
+      this.matchExpired(matchID);
     }
     if (!this.ready) return;
     try {

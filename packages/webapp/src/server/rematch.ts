@@ -172,7 +172,8 @@ export function createRematchRules(
 
   /** Original host declined: the earliest seated joiner (if any) takes the host seat. */
   async function resolveDecline(matchID: string, metadata: Metadata, rematch: Rematch) {
-    if (rematch.hostResolved || rematch.hostDeclined) return;
+    // A finished match keeps its seats and host (and with the host, its stored result).
+    if (rematch.hostResolved || rematch.hostDeclined || metadata.gameover !== undefined) return;
     rematch.hostDeclined = true;
     const first = rematch.joins.find(({ seat, credential }) => metadata.players[Number(seat)]?.credentials === credential);
     if (first) {
