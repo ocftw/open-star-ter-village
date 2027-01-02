@@ -1,4 +1,11 @@
-import type { State } from 'boardgame.io';
+import type { Ctx, Game, State } from 'boardgame.io';
+import { Client } from 'boardgame.io/client';
+import { OpenStarTerVillage } from '@/game/game';
+import type { ProjectCard } from '@/game/card';
+import { ProjectBoardMutator, ProjectBoardSelector } from '@/game/store/slice/projectBoard';
+import { ProjectSlotMutator } from '@/game/store/slice/projectSlot/projectSlot';
+import type { GameState } from '@/game/store/store';
+import { setup } from './setup';
 import { parseResult, summarizeResult, trustedResult } from './summarizeResult';
 
 const state = (scoreBoard: Record<string, number>, gameover?: unknown) =>
@@ -50,6 +57,55 @@ describe('summarizeResult (END-A1)', () => {
     const before = JSON.stringify(input);
     summarizeResult(input, seats({}), 1);
     expect(JSON.stringify(input)).toBe(before);
+  });
+});
+
+describe('the real final round (END-A1)', () => {
+  const card = (id: string): ProjectCard => ({ id, name: id, difficulty: 1, description: '', requirements: { 工程師: 4 } });
+
+  it('is taken after settling projects, leftover AP and unfinished projects', () => {
+    const lastRound: Game<GameState> = {
+      ...OpenStarTerVillage,
+      seed: 'finished-419',
+      setup: (ctx: Parameters<typeof setup>[0]) => {
+        const G = setup(ctx, {});
+        G.decks.events.drawPile = G.decks.events.drawPile.slice(-1); // only 是芥末日 is left
+        for (const [id, contributions] of [
+          ['done', [['1', 3], ['0', 1]]],
+          ['open', [['1', 2], ['0', 1]]],
+        ] as [string, [string, number][]][]) {
+          const project = card(id);
+          ProjectBoardMutator.add(G.table.projectBoard, project);
+          const slot = ProjectBoardSelector.getSlotByCard(G.table.projectBoard, project);
+          ProjectSlotMutator.assignOwner(slot, '1', 1);
+          contributions.forEach(([player, value]) => ProjectSlotMutator.pushWorker(slot, '工程師', player, value));
+          slot.lastContributor = '0';
+        }
+        return G;
+      },
+    };
+    const client = Client({ game: lastRound, numPlayers: 2 });
+    client.start();
+    const before = client.getState()!;
+    expect(before.G.table.eventSlot?.type).toBe('last_round');
+    const ap = (id: string) => client.getState()!.G.players[id].token.actions;
+    const leftover = { '0': ap('0'), '1': ap('1') };
+    client.updatePlayerID('0');
+    client.moves.endActionTurn();
+    client.updatePlayerID('1');
+    client.moves.endActionTurn();
+    const final = client.getState()!;
+    client.stop();
+    expect((final.ctx as Ctx).gameover).toBeDefined();
+
+    // done: 1 contribution + 2 last contributor for '0', 3 contributions + 2 owner for '1';
+    // leftover AP is 1 point each; open: floor(1 / 2) for '0' and floor(2 / 2) for '1'.
+    const expected = { '0': 1 + 2 + leftover['0'] + 0, '1': 3 + 2 + leftover['1'] + 1 };
+    const result = summarizeResult(final as unknown as State, seats({ 0: 'A', 1: 'B' }), 1);
+    expect(leftover['0']).toBeGreaterThan(0);
+    expect(Object.fromEntries(result.players.map((p) => [p.playerID, p.score]))).toEqual(expected);
+    expect(result.winners).toEqual(['1']);
+    expect(result.players.map((p) => [p.nickname, p.rank])).toEqual([['B', 1], ['A', 2]]);
   });
 });
 
