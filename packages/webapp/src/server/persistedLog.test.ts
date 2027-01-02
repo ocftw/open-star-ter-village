@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Game } from 'boardgame.io';
 import { Client, LobbyClient } from 'boardgame.io/client';
+import { Master } from 'boardgame.io/master';
 import { SocketIO } from 'boardgame.io/multiplayer';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
 import { FakeSeatsSql } from './persistence/fakeSeatsSql';
@@ -176,5 +177,30 @@ describe('game history and hashed credentials survive a restart', () => {
     await until(() => alice.getState()!._stateID === 9 && bob.getState()!._stateID === 9, 2_000, 'resynced');
     expect(alice.log!.length).toBeGreaterThanOrEqual(settled);
     expect(bob.log!.length).toBeGreaterThanOrEqual(settled);
+  });
+});
+
+describe('a move made while another player is joining', () => {
+  it.each(['1', undefined])('reaches the joining client (player %s)', async (playerID) => {
+    const { first, matchID, credA, credB } = await table();
+    const alice = connect(first.url, matchID, '0', credA);
+    await until(() => Boolean(alice.getState()?.isConnected));
+    // Hold the joiner between reading the state and registering for updates.
+    const onSync = Master.prototype.onSync;
+    let held = false;
+    jest.spyOn(Master.prototype, 'onSync').mockImplementation(async function (this: Master, ...args) {
+      const response = await onSync.apply(this, args);
+      if (!held) {
+        held = true;
+        alice.moves.bump();
+        alice.events.endTurn!();
+        await until(() => alice.getState()!.ctx.currentPlayer === '1');
+        await pause(100);
+      }
+      return response;
+    });
+    const joiner = connect(first.url, matchID, playerID, playerID === undefined ? undefined : credB);
+    await until(() => joiner.getState()?.ctx.currentPlayer === '1', 2_000, 'joiner sees the move');
+    expect(joiner.getState()!.G.n).toBe(1);
   });
 });

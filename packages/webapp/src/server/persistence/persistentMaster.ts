@@ -408,7 +408,15 @@ export class PersistentSocketIO extends SafeSocketIO {
         socket.on('sync', async (matchID: string, playerID: string, credentials?: string, numPlayers?: number) => {
           socket.join(matchID);
           internals.removeClient(socket.id);
-          const m = master(matchID, socket);
+          const downstream = transport(matchID, socket);
+          let sentStateID: number | undefined;
+          const m = new PersistentMaster(game, db, {
+            ...downstream,
+            send: (payload) => {
+              if (payload.type === 'sync') sentStateID = payload.args[1].state._stateID;
+              downstream.send(payload);
+            },
+          }, auth);
           const syncResponse = await ignoreUnavailable(m.onSync(matchID, playerID, credentials, numPlayers));
           if (syncResponse) return;
           // Register inside the match queue, behind any seat move, and check
@@ -431,6 +439,12 @@ export class PersistentSocketIO extends SafeSocketIO {
             }
             if (socket.disconnected) return;
             internals.addClient({ socket, matchID, playerID, credentials }, game);
+            // A move that ran after onSync read the state was broadcast before
+            // this socket registered, so it never saw it: send the state again.
+            const latest = await ignoreUnavailable(Promise.resolve(db.fetch(matchID, { state: true })));
+            if (latest && 'state' in latest && latest.state && latest.state._stateID !== sentStateID) {
+              await ignoreUnavailable(m.onSync(matchID, playerID, credentials, numPlayers));
+            }
             const change = await ignoreUnavailable(m.onConnectionChange(matchID, playerID, credentials, true));
             if (change && 'error' in change && change.error === 'unauthorized') {
               internals.removeClient(socket.id);
