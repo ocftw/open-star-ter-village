@@ -234,6 +234,28 @@ describe('leaving a finished match (END-A3, END-A6)', () => {
       expect(users()).toEqual(['member-1', 'member-2']);
     });
 
+    it('drops it too when a seat move after the end is the first write to save the final state', async () => {
+      const { store, sql, users, leave } = await linked();
+      sql.failAll = true;
+      await leave(1);
+      await end(store).catch(() => undefined);
+      sql.failAll = false;
+      const staged = structuredClone((await store.fetch('m1', { metadata: true })).metadata!);
+      staged.players[0] = { ...staged.players[0], credentials: 'secret-moved' };
+      let afterSeatWrite: string[] = [];
+      const commit = sql.transaction.bind(sql);
+      jest.spyOn(sql, 'transaction').mockImplementationOnce(async (run) => {
+        await commit(run);
+        afterSeatWrite = users();
+        sql.failAll = true; // only the seat transaction lands
+      });
+      await store.saveMemberSeat('m1', '0', 'member-1', { metadata: staged });
+      sql.failAll = false;
+      await store.flushAndClose();
+      expect(afterSeatWrite).toEqual(['member-1']);
+      expect(users()).toEqual(['member-1']);
+    });
+
     it('leaves links without a credential hash alone', async () => {
       const { store, seats, users } = await linked();
       seats.rows.set('m1', [link(0, 'member-1'), link(1, 'member-2', null)]);
