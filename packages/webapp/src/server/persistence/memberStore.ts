@@ -62,8 +62,8 @@ export interface MoveWriteScope {
 const moveWriteScope = new AsyncLocalStorage<MoveWriteScope>();
 export const runMoveWrites = <T>(scope: MoveWriteScope, fn: () => Promise<T>): Promise<T> => moveWriteScope.run(scope, fn);
 
-const seatedIds = (metadata: RematchMetadata): Set<string> =>
-  new Set(Object.entries(metadata.players ?? {}).filter(([, p]) => p?.credentials).map(([id]) => id));
+const seatCredentialKeys = (metadata: RematchMetadata): string[] =>
+  Object.values(metadata.players ?? {}).flatMap((player) => (player?.credentials ? [credentialKey(player.credentials)] : []));
 
 export type SummarizeResult = (state: State, metadata: RematchMetadata, endedAt: number) => MatchResult;
 
@@ -115,13 +115,12 @@ interface Entry {
   /** A wipe found the final state unsaved: drop the entry as soon as it is saved. */
   removeWhenSaved?: boolean;
   /**
-   * Seats left before the game ended whose link is not deleted yet. The
-   * sync_match_seats trigger keeps links of finished rows, so a leave whose write
-   * failed and whose next write is the final state deletes them in that write.
+   * Keys of the credentials that held a seat when the game ended. The
+   * sync_match_seats trigger keeps every link of a finished row, so the first
+   * final write deletes the links of anyone else: they left mid-game, and the
+   * write of that leave failed.
    */
-  earlyLeavers?: Set<string>;
-  /** Seats that held credentials when the metadata was last handed out, until the next setMetadata. */
-  seatedAtFetch?: Set<string>;
+  seatedAtEnd?: string[];
   /** Cleared when a seat transaction succeeds, independently of snapshot writes. */
   seatWriteFailed?: boolean;
   writing?: Promise<void>;
@@ -466,7 +465,6 @@ export class MemberPostgresStore extends PostgresStore {
     if (!entry) return;
     const hostChange = metadata[REMATCH_HOST_CHANGE];
     delete metadata[REMATCH_HOST_CHANGE];
-    if (entry.hostUserId && !isGameover(entry.state)) this.noteEarlyLeavers(entry, metadata);
     entry.metadata = metadata;
     this.markFinished(entry);
     // A finished match keeps its host: a guest taking over would delete its result.
@@ -478,14 +476,6 @@ export class MemberPostgresStore extends PostgresStore {
     }
   }
 
-  private noteEarlyLeavers(entry: Entry, next: RematchMetadata): void {
-    const seated = new Set(Array.from(seatedIds(entry.metadata)).concat(Array.from(entry.seatedAtFetch ?? [])));
-    entry.seatedAtFetch = undefined;
-    for (const id of Array.from(seated)) {
-      if (!next.players?.[Number(id)]?.credentials) (entry.earlyLeavers ??= new Set()).add(id);
-    }
-  }
-
   /**
    * First sight of a finished state: fix its end time, make the summary once,
    * and keep `metadata.gameover` equal to the state's (a playAgain that read
@@ -494,6 +484,7 @@ export class MemberPostgresStore extends PostgresStore {
   private markFinished(entry: Entry): void {
     if (!isGameover(entry.state)) return;
     entry.metadata.gameover = entry.state.ctx.gameover;
+    if (entry.endedAt === undefined) entry.seatedAtEnd = seatCredentialKeys(entry.metadata);
     entry.endedAt ??= Date.now();
     if (entry.hostUserId && this.summarize) entry.summary ??= this.summarize(entry.state, entry.metadata, entry.endedAt);
   }
@@ -546,12 +537,7 @@ export class MemberPostgresStore extends PostgresStore {
     const result = {} as Record<string, unknown>;
     if (!entry) return result as StorageAPI.FetchResult<O>;
     if (opts.state) result.state = entry.state;
-    if (opts.metadata) {
-      // boardgame.io edits this very object in place (a leave clears the seat's
-      // credentials) before calling setMetadata, so remember who was seated now.
-      entry.seatedAtFetch ??= seatedIds(entry.metadata);
-      result.metadata = entry.metadata;
-    }
+    if (opts.metadata) result.metadata = entry.metadata;
     if (opts.log) result.log = entry.log;
     if (opts.initialState) result.initialState = entry.initialState;
     return result as StorageAPI.FetchResult<O>;
@@ -761,13 +747,12 @@ export class MemberPostgresStore extends PostgresStore {
       const updatesAtStart = entry.updates;
       const row = this.toRow(matchID, entry);
       const finalState = row.is_gameover;
-      // Only seats still empty in this row: someone may have taken the seat since.
-      const leavers = Array.from(entry.earlyLeavers ?? []).filter((id) => !entry.metadata.players?.[Number(id)]?.credentials);
+      // The current keys too: a member may have moved their seat to another device since the end.
+      const seated = finalState && !entry.savedFinal && entry.seatedAtEnd
+        ? [...entry.seatedAtEnd, ...seatCredentialKeys(entry.metadata)] : undefined;
       entry.writeStartedAt = Date.now();
       try {
-        await this.writeWithRetry(row, finalState && endGameRetries ? this.opts.endGameRetryDelaysMs : [], finalState ? leavers : []);
-        // A non-final write lets the trigger delete the link; a final one deleted it above.
-        for (const id of leavers) entry.earlyLeavers?.delete(id);
+        await this.writeWithRetry(row, finalState && endGameRetries ? this.opts.endGameRetryDelaysMs : [], seated);
         entry.hasSnapshot = true;
         entry.savedFinal = finalState;
         this.lastOperationFailed = false;
@@ -804,10 +789,10 @@ export class MemberPostgresStore extends PostgresStore {
     }
   }
 
-  private async writeWithRetry(row: MatchWrite, retryDelaysMs: number[], leavers: string[] = []): Promise<void> {
+  private async writeWithRetry(row: MatchWrite, retryDelaysMs: number[], seated?: string[]): Promise<void> {
     for (let attempt = 0; ; attempt += 1) {
       try {
-        await this.sql.transaction((tx) => this.writeRow(tx, row, leavers));
+        await this.sql.transaction((tx) => this.writeRow(tx, row, seated));
         return;
       } catch (error) {
         if (error instanceof StaleStateError || attempt >= retryDelaysMs.length) throw error;
@@ -816,15 +801,16 @@ export class MemberPostgresStore extends PostgresStore {
     }
   }
 
-  private async writeRow(tx: Tx, row: MatchWrite, leavers: string[] = []): Promise<void> {
+  private async writeRow(tx: Tx, row: MatchWrite, seatedAtEnd?: string[]): Promise<void> {
     const storedStateID = await this.sql.lockStateId(tx, row.match_id);
     if (storedStateID === undefined) {
       await this.sql.insert(tx, row);
       return;
     }
     this.assertWritable(row.match_id, storedStateID, row.state_id);
+    // Before the update: its trigger may move a promoted player's link onto a seat whose old link must be gone.
+    if (seatedAtEnd) await this.seats.keepOnly(tx, row.match_id, seatedAtEnd);
     await this.sql.update(tx, row);
-    if (row.is_gameover) await this.seats.unlink(tx, row.match_id, leavers);
   }
 
   /**

@@ -5,6 +5,7 @@ import { FakeMatchesSql } from './fakeMatchesSql';
 import { FakeSeatsSql } from './fakeSeatsSql';
 import { hostIdentity } from './hostToken';
 import { MatchUnavailableError, MemberPostgresStore } from './memberStore';
+import { credentialKey } from './seatCredential';
 
 const HOUR = 3_600_000;
 
@@ -26,7 +27,7 @@ const makeMetadata = (): Server.MatchData => ({
 });
 
 let now: number;
-function makeStore(sql = new FakeMatchesSql()) {
+function makeStore(sql = new FakeMatchesSql(), seats = new FakeSeatsSql()) {
   const store = new MemberPostgresStore({
     databaseUrl: 'postgres://unused@127.0.0.1:1/unused',
     resumeWindowHours: 24,
@@ -35,7 +36,7 @@ function makeStore(sql = new FakeMatchesSql()) {
     backgroundRetryMaxMs: 20,
     reconnectMs: 5,
     sql,
-    seats: new FakeSeatsSql(),
+    seats,
     summarizeResult,
   });
   return { store, sql };
@@ -159,23 +160,86 @@ describe('result summary (END-A1, END-A2)', () => {
 });
 
 describe('leaving a finished match (END-A3, END-A6)', () => {
-  it('still unlinks a seat left before the end when that leave failed to save and the next write is final', async () => {
-    const seats = new FakeSeatsSql();
-    const sql = new FakeMatchesSql();
-    const store = new MemberPostgresStore({
-      databaseUrl: 'postgres://unused@127.0.0.1:1/unused', resumeWindowHours: 24, endGameRetryDelaysMs: [1],
-      backgroundRetryMs: 5, backgroundRetryMaxMs: 20, reconnectMs: 5, sql, seats, summarizeResult,
+  describe('seat links kept for the match history (HIST-A3)', () => {
+    const key = (n: number | string) => credentialKey(`secret-${n}`);
+    const link = (seat: number, user: string, hash: string | null = key(seat)) =>
+      ({ player_id: String(seat), user_id: user, join_request_hash: null, credential_hash: hash });
+    async function linked() {
+      const seats = new FakeSeatsSql();
+      const { store, sql } = makeStore(undefined, seats);
+      await store.connect();
+      await asMember(() => store.createMatch('m1', { initialState: makeState(0), metadata: makeMetadata() }));
+      seats.rows.set('m1', [link(0, 'member-1'), link(1, 'member-2')]);
+      const users = () => (seats.rows.get('m1') ?? []).map((row) => row.user_id);
+      const leave = async (seat: number) => store.setMetadata('m1', await clearSeats(store, [seat]));
+      return { store, sql, seats, users, leave };
+    }
+    const end = (store: MemberPostgresStore) => store.setState('m1', makeState(1, { winners: ['0'] }));
+
+    it('drops the link of a seat left before the end when that leave was not saved and the next write is final', async () => {
+      const { store, sql, users, leave } = await linked();
+      sql.failNext(1);
+      await leave(1);
+      await end(store);
+      expect(users()).toEqual(['member-1']);
     });
-    await store.connect();
-    await asMember(() => store.createMatch('m1', { initialState: makeState(0), metadata: makeMetadata() }));
-    seats.rows.set('m1', [{ player_id: '1', user_id: 'member-2', join_request_hash: null, credential_hash: 'h' }]);
-    // The stock leave route edits the fetched metadata in place, then saves it.
-    const metadata = await clearSeats(store, [1]);
-    sql.failNext(1);
-    await store.setMetadata('m1', metadata).catch(() => undefined);
-    await store.setState('m1', makeState(1, { winners: ['0'] }));
-    await wait(50);
-    expect(seats.rows.get('m1') ?? []).toEqual([]);
+
+    it('also drops it when the member joined after the metadata was last read', async () => {
+      const { store, sql, seats, users, leave } = await linked();
+      await leave(1);
+      seats.rows.set('m1', [link(0, 'member-1')]);
+      await store.fetch('m1', { metadata: true });
+      const staged = structuredClone((await store.fetch('m1', { metadata: true })).metadata!);
+      staged.players[1] = { id: 1, name: 'Cara', credentials: 'secret-c' };
+      await store.saveMemberSeat('m1', '1', 'member-3', { metadata: staged });
+      expect(users()).toEqual(['member-1', 'member-3']);
+      sql.failNext(1);
+      await leave(1);
+      await end(store);
+      expect(users()).toEqual(['member-1']);
+    });
+
+    it('keeps the link of a member who took over a left seat and leaves after the end', async () => {
+      const { store, sql, seats, users, leave } = await linked();
+      sql.failNext(1);
+      await leave(1);
+      const staged = structuredClone((await store.fetch('m1', { metadata: true })).metadata!);
+      staged.players[1] = { id: 1, name: 'Cara', credentials: 'secret-c' };
+      seats.rows.set('m1', [link(0, 'member-1')]); // the trigger drops the old link when the new occupant is written
+      await store.saveMemberSeat('m1', '1', 'member-3', { metadata: staged });
+      await end(store);
+      await leave(1);
+      expect(users()).toEqual(['member-1', 'member-3']);
+    });
+
+    it('drops the old link when a guest took the seat before the unsaved leave reached the database', async () => {
+      const { store, sql, users, leave } = await linked();
+      sql.failNext(2);
+      await leave(1);
+      const metadata = (await store.fetch('m1', { metadata: true })).metadata!;
+      metadata.players[1] = { id: 1, name: 'Guest', credentials: 'secret-g' };
+      await store.setMetadata('m1', metadata);
+      await end(store);
+      expect(users()).toEqual(['member-1']);
+    });
+
+    it('keeps every link when the players leave while the final state is still unsaved', async () => {
+      const { store, sql, users, leave } = await linked();
+      sql.failAll = true;
+      await end(store);
+      await leave(1).catch(() => undefined);
+      sql.failAll = false;
+      await wait(50);
+      await store.wipe('m1');
+      expect(users()).toEqual(['member-1', 'member-2']);
+    });
+
+    it('leaves links without a credential hash alone', async () => {
+      const { store, seats, users } = await linked();
+      seats.rows.set('m1', [link(0, 'member-1'), link(1, 'member-2', null)]);
+      await end(store);
+      expect(users()).toEqual(['member-1', 'member-2']);
+    });
   });
 
   it('keeps the row when everyone leaves, writes the cleared seats, and restores without credentials', async () => {
