@@ -1,6 +1,11 @@
 import Link from 'next/link';
-import ResultRanking from '@/components/board/ResultRanking';
 import type { MatchResultView } from '@/app/lobby/actions';
+import ResultRanking from '@/components/board/ResultRanking';
+import LobbyNav from '@/components/lobby/LobbyNav';
+
+const endedAtFormat = new Intl.DateTimeFormat('zh-TW', {
+  year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+});
 
 /**
  * Read-only result of a finished member match, shown at its URL once the
@@ -13,41 +18,32 @@ export default function ArchivedResult({ result }: { result: MatchResultView }) 
     : `${nameOf(result.winners[0])} 獲勝！`;
   return (
     <main>
-      <div
-        className="page-pad"
-        data-testid="archived-result"
-        style={{ display: 'flex', flexDirection: 'column', gap: 16, maxWidth: 480, margin: '0 auto' }}
-      >
-        <section
-          style={{
-            background: 'white',
-            border: '2px solid var(--ink)',
-            borderRadius: 16,
-            boxShadow: '0 4px 0 var(--ink)',
-            padding: 24,
-          }}
-        >
+      <LobbyNav />
+      <div className="page-pad">
+        <section data-testid="archived-result" className="paper-card" style={{ maxWidth: 640, padding: 24 }}>
           <div style={{ textAlign: 'center' }}>
-            <div aria-hidden="true" style={{ fontSize: 40 }}>🏆</div>
-            <h1 style={{ fontWeight: 900, fontSize: 22, color: 'var(--ink)' }}>遊戲結束</h1>
-            <div className="en-cap" style={{ marginTop: 2 }}>Game over</div>
+            <div aria-hidden="true" style={{ fontSize: 40, lineHeight: 1.2 }}>🏆</div>
+            <h1 style={{ fontWeight: 900, fontSize: 22, color: 'var(--ink)' }}>這局已經結束</h1>
+            <div className="en-cap">This game has ended</div>
             <div data-testid="archived-result-title" style={{ marginTop: 8, fontWeight: 700, color: 'var(--ink-soft)', overflowWrap: 'anywhere' }}>
               {result.winners.length > 0 ? title : null}
             </div>
+            <time
+              dateTime={new Date(result.endedAt).toISOString()}
+              style={{ display: 'block', marginTop: 2, fontSize: 12, color: 'var(--ink-mute)' }}
+            >
+              {endedAtFormat.format(result.endedAt)} 結束
+            </time>
           </div>
           <ResultRanking
             showRank
             winners={result.winners}
             rows={result.players.map(({ playerID, nickname, score, rank }) => ({ id: playerID, name: nickname, points: score, rank }))}
           />
-          <p style={{ marginTop: 16, fontSize: 12, color: 'var(--ink-mute)', textAlign: 'center' }}>
-            這局已結束超過 24 小時，只保留結果。
-            <span className="en-cap"> This game ended over 24 hours ago; only its result is kept.</span>
-          </p>
+          <Link href="/lobby" className="btn-sticker" style={{ width: '100%', marginTop: 18 }}>
+            回大廳 <span style={{ fontFamily: 'var(--font-en)', fontWeight: 500 }}>· Back to lobby</span>
+          </Link>
         </section>
-        <Link href="/lobby" className="btn-sticker" style={{ alignSelf: 'flex-start' }}>
-          回大廳 <span style={{ opacity: 0.8, fontFamily: 'var(--font-en)', fontWeight: 500 }}>· Back to lobby</span>
-        </Link>
       </div>
     </main>
   );
