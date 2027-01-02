@@ -159,6 +159,25 @@ describe('result summary (END-A1, END-A2)', () => {
 });
 
 describe('leaving a finished match (END-A3, END-A6)', () => {
+  it('still unlinks a seat left before the end when that leave failed to save and the next write is final', async () => {
+    const seats = new FakeSeatsSql();
+    const sql = new FakeMatchesSql();
+    const store = new MemberPostgresStore({
+      databaseUrl: 'postgres://unused@127.0.0.1:1/unused', resumeWindowHours: 24, endGameRetryDelaysMs: [1],
+      backgroundRetryMs: 5, backgroundRetryMaxMs: 20, reconnectMs: 5, sql, seats, summarizeResult,
+    });
+    await store.connect();
+    await asMember(() => store.createMatch('m1', { initialState: makeState(0), metadata: makeMetadata() }));
+    seats.rows.set('m1', [{ player_id: '1', user_id: 'member-2', join_request_hash: null, credential_hash: 'h' }]);
+    // The stock leave route edits the fetched metadata in place, then saves it.
+    const metadata = await clearSeats(store, [1]);
+    sql.failNext(1);
+    await store.setMetadata('m1', metadata).catch(() => undefined);
+    await store.setState('m1', makeState(1, { winners: ['0'] }));
+    await wait(50);
+    expect(seats.rows.get('m1') ?? []).toEqual([]);
+  });
+
   it('keeps the row when everyone leaves, writes the cleared seats, and restores without credentials', async () => {
     const { store, sql } = makeStore();
     await store.connect();

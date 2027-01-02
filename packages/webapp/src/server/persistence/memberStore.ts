@@ -62,6 +62,9 @@ export interface MoveWriteScope {
 const moveWriteScope = new AsyncLocalStorage<MoveWriteScope>();
 export const runMoveWrites = <T>(scope: MoveWriteScope, fn: () => Promise<T>): Promise<T> => moveWriteScope.run(scope, fn);
 
+const seatedIds = (metadata: RematchMetadata): Set<string> =>
+  new Set(Object.entries(metadata.players ?? {}).filter(([, p]) => p?.credentials).map(([id]) => id));
+
 export type SummarizeResult = (state: State, metadata: RematchMetadata, endedAt: number) => MatchResult;
 
 export interface MemberStoreOptions {
@@ -117,6 +120,8 @@ interface Entry {
    * failed and whose next write is the final state deletes them in that write.
    */
   earlyLeavers?: Set<string>;
+  /** Seats that held credentials when the metadata was last handed out, until the next setMetadata. */
+  seatedAtFetch?: Set<string>;
   /** Cleared when a seat transaction succeeds, independently of snapshot writes. */
   seatWriteFailed?: boolean;
   writing?: Promise<void>;
@@ -474,9 +479,10 @@ export class MemberPostgresStore extends PostgresStore {
   }
 
   private noteEarlyLeavers(entry: Entry, next: RematchMetadata): void {
-    for (const [id, before] of Object.entries(entry.metadata.players ?? {})) {
-      const after = next.players?.[Number(id)];
-      if (before?.credentials && !after?.credentials) (entry.earlyLeavers ??= new Set()).add(id);
+    const seated = new Set(Array.from(seatedIds(entry.metadata)).concat(Array.from(entry.seatedAtFetch ?? [])));
+    entry.seatedAtFetch = undefined;
+    for (const id of Array.from(seated)) {
+      if (!next.players?.[Number(id)]?.credentials) (entry.earlyLeavers ??= new Set()).add(id);
     }
   }
 
@@ -540,7 +546,12 @@ export class MemberPostgresStore extends PostgresStore {
     const result = {} as Record<string, unknown>;
     if (!entry) return result as StorageAPI.FetchResult<O>;
     if (opts.state) result.state = entry.state;
-    if (opts.metadata) result.metadata = entry.metadata;
+    if (opts.metadata) {
+      // boardgame.io edits this very object in place (a leave clears the seat's
+      // credentials) before calling setMetadata, so remember who was seated now.
+      entry.seatedAtFetch ??= seatedIds(entry.metadata);
+      result.metadata = entry.metadata;
+    }
     if (opts.log) result.log = entry.log;
     if (opts.initialState) result.initialState = entry.initialState;
     return result as StorageAPI.FetchResult<O>;
