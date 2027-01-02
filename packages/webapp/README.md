@@ -413,6 +413,36 @@ member-hosted matches (`src/server/persistence/`):
   its retry, `GET /games/:name/:matchID/persistence` returns
   `{ "endGameUnsaved": true }` until a background retry lands; the 遊戲結束
   dialog polls it and shows the warning. It is not part of `G`.
+- Finished matches (#419). When a member match ends, the server stores a result
+  summary once in `matches.result`:
+  `{ version: 1, endedAt, winners, players: [{ playerID, nickname, score, rank }] }`.
+  Scores and winners come from the scoreboard (never from `ctx.gameover`, which a
+  browser can set), ties share a rank and the next rank is skipped. Retries,
+  repeated end events, leaving and renaming never change it.
+  - **Grace period:** for `MATCH_RESUME_WINDOW_HOURS` (24 by default) after
+    `endedAt` the URL shows the final board, whoever is connected or seated. Later
+    writes do not extend it, and a restart counts from the same moment. A row
+    without a summary counts from its `updated_at` as read on first load, which is
+    then stored with the next write. A stored `result` equal to the same row's
+    `state.ctx.gameover` is an old row, not a summary.
+  - **Retention:** a result is never deleted. The hourly sweep only removes
+    finished, saved matches past the grace period from memory (and disconnects
+    their sockets), so it can run up to an hour late.
+  - Everyone leaving a finished match no longer marks it abandoned; the cleared
+    seats are written first (a failed write answers 503 and keeps retrying), and a
+    final state not yet saved stays in memory until it is. A finished room with
+    nobody seated is watch-only.
+  - A finished game accepts no new join (409), members' or guests', and `sync`
+    never opens a match that is not there.
+  - `GET /games/:name/:matchID/result` returns `{ endedAt, winners, players }` for a
+    finished member match, from memory or the row and regardless of age; 404 for an
+    unknown, unfinished or guest-hosted match, 503 when the database cannot be
+    read. Only nicknames, scores and ranks are returned. The room page shows it as
+    a read-only card once the match is gone.
+  - **Rollback note:** an older server rewrites `matches.result` to `{ winners }` on
+    every metadata write. Back up `matches.result` before rolling back; rows
+    written during the rollback only have the old-row result. Assumes one game
+    server writes at a time.
 - `/health` reports `persistence`: `on`, `off`, or `degraded` (database
   unreachable or writes failing while play continues from memory).
 - SIGTERM finishes queued moves and in-flight and pending writes, then exits;

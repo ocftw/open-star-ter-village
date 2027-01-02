@@ -4,6 +4,7 @@ import type { LogEntry, Server, State, StorageAPI } from 'boardgame.io';
 import pg from 'pg';
 import type { Options } from 'sequelize';
 import { GAME_VERSION } from '@/game/gameVersion';
+import { type MatchResult, trustedResult } from '@/game/core/summarizeResult';
 import { REMATCH, REMATCH_DECLINED, REMATCH_HOST_CHANGE, type Rematch, type RematchMetadata } from '../rematch';
 import { currentHostUserId } from './hostToken';
 import { type MatchesSql, type MatchWrite, SequelizeMatchesSql, type Tx } from './matchesSql';
@@ -61,6 +62,8 @@ export interface MoveWriteScope {
 const moveWriteScope = new AsyncLocalStorage<MoveWriteScope>();
 export const runMoveWrites = <T>(scope: MoveWriteScope, fn: () => Promise<T>): Promise<T> => moveWriteScope.run(scope, fn);
 
+export type SummarizeResult = (state: State, metadata: RematchMetadata, endedAt: number) => MatchResult;
+
 export interface MemberStoreOptions {
   databaseUrl: string;
   resumeWindowHours: number;
@@ -79,6 +82,11 @@ export interface MemberStoreOptions {
    */
   moveWriteWaitMs?: number;
   sequelizeOptions?: Options;
+  /**
+   * Summarizes a finished match for `matches.result` (and the result route).
+   * Without it the raw `gameover` is stored, and nothing game-specific is read.
+   */
+  summarizeResult?: SummarizeResult;
   /** Test seam: replace the SQL layer. */
   sql?: MatchesSql;
   /** Seat-link storage override (unit tests); defaults to the match_seats table. */
@@ -95,6 +103,14 @@ interface Entry {
   /** Memory is ahead of PostgreSQL: the latest-state slot still needs writing. */
   dirty: boolean;
   hasSnapshot: boolean;
+  /** The latest write that landed held a finished state (`hasSnapshot` may be an older, unfinished one). */
+  savedFinal?: boolean;
+  /** When the game ended: the first finished state seen, the stored summary's `endedAt`, or `updated_at` of an old row. Never moves. */
+  endedAt?: number;
+  /** Result summary, made once when the final state first arrives. */
+  summary?: MatchResult;
+  /** A wipe found the final state unsaved: drop the entry as soon as it is saved. */
+  removeWhenSaved?: boolean;
   /** Cleared when a seat transaction succeeds, independently of snapshot writes. */
   seatWriteFailed?: boolean;
   writing?: Promise<void>;
@@ -145,6 +161,15 @@ function hashRematchCredentials(rematch: Rematch | undefined): Rematch | undefin
 const isGameover = (state: State) => state.ctx.gameover !== undefined;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+const matchListScope = new AsyncLocalStorage<true>();
+
+/**
+ * Run boardgame.io's list route. It reads each listed match in turn and fails
+ * for everyone when one left memory since the list was made, so inside this
+ * scope such a match reads as unlisted, which the route leaves out.
+ */
+export const runMatchList = <T>(route: () => Promise<T>): Promise<T> => matchListScope.run(true, route);
+
 /**
  * Phase 1 match store: a wrapper around bgio-postgres (`StorageAPI.Async`).
  *
@@ -171,7 +196,19 @@ export class MemberPostgresStore extends PostgresStore {
   private readonly entries = new Map<string, Entry>();
   private readonly restoring = new Map<string, Promise<Entry | undefined>>();
   private readonly guestRowRemovals = new Map<string, GuestRowRemoval>();
-  private readonly opts: Required<Omit<MemberStoreOptions, 'sql' | 'seats' | 'sequelizeOptions' | 'databaseUrl'>>;
+  /** Unfinished matches everyone left whose row is not marked abandoned yet: not restorable until it is. */
+  private readonly abandoning = new Set<string>();
+  /** The part of {@link abandoning} whose mark failed and waits for its retry. */
+  private readonly abandonFailed = new Set<string>();
+  /** Finished matches everyone left, by end time: watchers may still be connected when the grace period ends. */
+  private readonly leftFinished = new Map<string, number>();
+  /**
+   * Finished rows found past their grace period, by the time SQL stops listing
+   * them. They never come back, so lists skip them without a read until then.
+   */
+  private readonly expiredRows = new Map<string, number>();
+  private readonly opts: Required<Omit<MemberStoreOptions, 'sql' | 'seats' | 'sequelizeOptions' | 'databaseUrl' | 'summarizeResult'>>;
+  private readonly summarize?: SummarizeResult;
   private ready = false;
   private lastOperationFailed = false;
   private closed = false;
@@ -190,6 +227,8 @@ export class MemberPostgresStore extends PostgresStore {
   seatMoved: (matchID: string, playerID?: string) => void | Promise<void> = () => undefined;
   /** Set by the socket transport: the match was wiped, so drop its pending resync. */
   matchWiped: (matchID: string) => void = () => undefined;
+  /** Set by the socket transport: a finished match aged out of memory, so disconnect what is left of its sockets. */
+  matchExpired: (matchID: string) => void = () => undefined;
 
   constructor(options: MemberStoreOptions) {
     super(options.databaseUrl, {
@@ -201,6 +240,7 @@ export class MemberPostgresStore extends PostgresStore {
     });
     this.sql = options.sql ?? new SequelizeMatchesSql(this.sequelize);
     this.seats = options.seats ?? new SequelizeSeatsSql(this.sequelize);
+    this.summarize = options.summarizeResult;
     this.opts = {
       resumeWindowHours: options.resumeWindowHours,
       endGameRetryDelaysMs: options.endGameRetryDelaysMs ?? [250, 1_000],
@@ -245,7 +285,7 @@ export class MemberPostgresStore extends PostgresStore {
   }
 
   status(): MemberStoreStatus {
-    if (!this.ready || this.lastOperationFailed || this.guestRowRemovals.size > 0) return 'degraded';
+    if (!this.ready || this.lastOperationFailed || this.guestRowRemovals.size > 0 || this.abandonFailed.size > 0) return 'degraded';
     const overdue = Date.now() - this.opts.moveWriteWaitMs;
     for (const entry of Array.from(this.entries.values())) {
       if (entry.seatWriteFailed || (entry.hostUserId && entry.dirty)) return 'degraded';
@@ -365,8 +405,9 @@ export class MemberPostgresStore extends PostgresStore {
         await removal.deleting?.catch(() => undefined);
         if (this.guestRowRemovals.has(id)) await this.removeGuestRow(id).catch(() => undefined);
       }),
+      ...Array.from(this.abandonFailed, (id) => this.markAbandoned(id)),
     ]);
-    const clean = this.unsavedMatchIDs().length === 0 && this.guestRowRemovals.size === 0;
+    const clean = this.unsavedMatchIDs().length === 0 && this.guestRowRemovals.size === 0 && this.abandonFailed.size === 0;
     await this.sql.close().catch(() => undefined);
     return clean;
   }
@@ -400,8 +441,12 @@ export class MemberPostgresStore extends PostgresStore {
     // when the ID increases), an equal ID changes nothing: no state, no log,
     // no write. Metadata at the same ID goes through setMetadata instead.
     if (state._stateID === entry.state._stateID) return;
+    // The first final state stands: a later write must not leave the kept
+    // summary next to a different scoreboard.
+    if (isGameover(entry.state)) return;
     entry.state = state;
     if (deltalog?.length) entry.log = [...entry.log, ...deltalog];
+    this.markFinished(entry);
     await this.boundedWrite(this.persist(matchID));
   }
 
@@ -411,8 +456,31 @@ export class MemberPostgresStore extends PostgresStore {
     const hostChange = metadata[REMATCH_HOST_CHANGE];
     delete metadata[REMATCH_HOST_CHANGE];
     entry.metadata = metadata;
-    if (hostChange && hostChange.userId !== entry.hostUserId) await this.setHost(matchID, hostChange.userId);
-    else await this.boundedWrite(this.persist(matchID));
+    this.markFinished(entry);
+    // A finished match keeps its host: a guest taking over would delete its result.
+    if (hostChange && hostChange.userId !== entry.hostUserId && !isGameover(entry.state)) {
+      await this.setHost(matchID, hostChange.userId);
+    } else {
+      await this.boundedWrite(this.persist(matchID));
+      if (entry.hostUserId && isGameover(entry.state)) this.requireFinalSaved(entry);
+    }
+  }
+
+  /**
+   * First sight of a finished state: fix its end time, make the summary once,
+   * and keep `metadata.gameover` equal to the state's (a playAgain that read
+   * its metadata before the game ended writes it back without `gameover`).
+   */
+  private markFinished(entry: Entry): void {
+    if (!isGameover(entry.state)) return;
+    entry.metadata.gameover = entry.state.ctx.gameover;
+    entry.endedAt ??= Date.now();
+    if (entry.hostUserId && this.summarize) entry.summary ??= this.summarize(entry.state, entry.metadata, entry.endedAt);
+  }
+
+  /** A seat left a finished match: the leave is only done once it is in PostgreSQL. */
+  private requireFinalSaved(entry: Entry): void {
+    if (!moveWriteScope.getStore() && (entry.dirty || entry.writing)) throw new MatchUnavailableError();
   }
 
   /**
@@ -451,7 +519,10 @@ export class MemberPostgresStore extends PostgresStore {
   }
 
   async fetch<O extends StorageAPI.FetchOpts>(matchID: string, opts: O): Promise<StorageAPI.FetchResult<O>> {
-    const entry = this.entries.get(matchID) ?? (await this.restore(matchID));
+    const listing = matchListScope.getStore() === true;
+    const entry = this.entries.get(matchID) ??
+      (await (listing ? this.restore(matchID).catch(() => undefined) : this.restore(matchID)));
+    if (!entry && listing) return { metadata: { unlisted: true, players: {} } } as unknown as StorageAPI.FetchResult<O>;
     const result = {} as Record<string, unknown>;
     if (!entry) return result as StorageAPI.FetchResult<O>;
     if (opts.state) result.state = entry.state;
@@ -461,34 +532,83 @@ export class MemberPostgresStore extends PostgresStore {
     return result as StorageAPI.FetchResult<O>;
   }
 
-  /** Every player left: drop the match from memory; a member row is kept but marked abandoned. */
+  /**
+   * Every player left. An unfinished member match is dropped from memory and its
+   * row marked abandoned; if that fails the leave still succeeds, and the match
+   * stays unreadable while the mark is retried. A finished one keeps its row (its result stays readable),
+   * and the cleared seats are written first: until that lands the entry stays in
+   * memory and retries, and the leave fails with 503 so the old credentials never
+   * come back after a restart.
+   */
   async wipe(matchID: string): Promise<void> {
     const entry = this.entries.get(matchID);
+    if (entry?.hostUserId && isGameover(entry.state)) {
+      entry.removeWhenSaved = true;
+      await this.persist(matchID);
+      if (this.entries.get(matchID) === entry && !this.removable(entry)) {
+        this.scheduleEndGameRetry(matchID, entry);
+        throw new MatchUnavailableError();
+      }
+      this.drop(matchID, entry);
+      return;
+    }
     this.entries.delete(matchID);
     this.matchWiped(matchID);
     if (entry?.retryTimer) clearTimeout(entry.retryTimer);
     if (entry && !entry.hostUserId) return;
-    if (!this.ready) return;
+    // Until the row is marked, a read would load it back with the old credentials.
+    this.abandoning.add(matchID);
+    await entry?.writing?.catch(() => undefined);
+    await this.markAbandoned(matchID);
+  }
+
+  private async markAbandoned(matchID: string): Promise<void> {
     try {
-      await entry?.writing?.catch(() => undefined);
+      // Not gated on `ready`: writes land as soon as the database is back, before the next connect.
       await this.sql.markAbandoned(matchID);
+      this.lastOperationFailed = false;
+      this.abandonFailed.delete(matchID);
+      this.abandoning.delete(matchID);
     } catch (error) {
-      this.failed('abandon', matchID, error);
+      this.failed('abandon', matchID, error, !this.abandonFailed.has(matchID));
+      this.abandonFailed.add(matchID);
+      this.schedule(() => void this.markAbandoned(matchID), this.opts.reconnectMs);
     }
+  }
+
+  /**
+   * The final state and every later change are in PostgreSQL, and nothing is
+   * waiting or running. A failed seat transaction does not count: it was rolled
+   * back and never changed this entry.
+   */
+  private removable(entry: Entry): boolean {
+    return Boolean(entry.hostUserId) && isGameover(entry.state) && Boolean(entry.savedFinal) &&
+      !entry.dirty && !entry.writing && !entry.endGameUnsaved;
+  }
+
+  private drop(matchID: string, entry: Entry): void {
+    if (this.entries.get(matchID) !== entry) return;
+    if (entry.retryTimer) clearTimeout(entry.retryTimer);
+    entry.retryTimer = undefined;
+    this.entries.delete(matchID);
+    this.matchWiped(matchID);
+    if (entry.endedAt !== undefined) this.leftFinished.set(matchID, entry.endedAt);
+  }
+
+  private get graceMs(): number {
+    return this.opts.resumeWindowHours * 3_600_000;
   }
 
   async listMatches(opts?: StorageAPI.ListMatchesOpts): Promise<string[]> {
     const where = opts?.where ?? {};
     const ids = new Set<string>();
-    for (const [id, { metadata }] of Array.from(this.entries)) {
-      if (opts?.gameName && metadata.gameName !== opts.gameName) continue;
-      const over = metadata.gameover !== undefined && metadata.gameover !== null;
-      if (where.isGameover === true && !over) continue;
-      if (where.isGameover === false && over) continue;
-      if (where.updatedBefore !== undefined && !(metadata.updatedAt < where.updatedBefore)) continue;
-      if (where.updatedAfter !== undefined && !(metadata.updatedAt > where.updatedAfter)) continue;
-      ids.add(id);
-    }
+    const selected = ({ metadata }: Entry) => {
+      if (opts?.gameName && metadata.gameName !== opts.gameName) return false;
+      if (where.updatedBefore !== undefined && !(metadata.updatedAt < where.updatedBefore)) return false;
+      if (where.updatedAfter !== undefined && !(metadata.updatedAt > where.updatedAfter)) return false;
+      return where.isGameover === undefined || where.isGameover === (metadata.gameover !== undefined);
+    };
+    for (const [id, entry] of Array.from(this.entries)) if (selected(entry)) ids.add(id);
     if (this.ready) {
       try {
         const restorable = await this.sql.listRestorable({
@@ -499,14 +619,27 @@ export class MemberPostgresStore extends PostgresStore {
           gameVersion: GAME_VERSION,
           resumeWindowHours: this.opts.resumeWindowHours,
         });
-        restorable.forEach((id) => {
-          if (!this.guestRowRemovals.has(id)) ids.add(id);
-        });
+        // A row can age out between the list and its read: load each one here
+        // and leave out what cannot be read, or the list route would fail for everyone.
+        for (const id of restorable) {
+          if (this.guestRowRemovals.has(id) || ids.has(id) || this.expiredRows.has(id)) continue;
+          // Memory can be ahead of the row (a final write still pending), so it decides.
+          try {
+            const entry = this.entries.get(id) ?? (await this.restore(id));
+            if (entry && selected(entry)) ids.add(id);
+          } catch {
+            // skipped; the next list retries it
+          }
+        }
       } catch (error) {
         this.failed('list', undefined, error);
       }
     }
-    return Array.from(ids);
+    // A match can end or leave memory while the rows were read.
+    return Array.from(ids).filter((id) => {
+      const entry = this.entries.get(id);
+      return entry !== undefined && selected(entry);
+    });
   }
 
   // ---- host succession (rematch, DB-P4) -----------------------------------
@@ -589,6 +722,7 @@ export class MemberPostgresStore extends PostgresStore {
     if (!entry.writing) {
       entry.writing = this.drain(matchID, entry, endGameRetries).finally(() => {
         entry.writing = undefined;
+        if (entry.removeWhenSaved && this.removable(entry)) this.drop(matchID, entry);
       });
     }
     return entry.writing;
@@ -606,6 +740,7 @@ export class MemberPostgresStore extends PostgresStore {
       try {
         await this.writeWithRetry(row, finalState && endGameRetries ? this.opts.endGameRetryDelaysMs : []);
         entry.hasSnapshot = true;
+        entry.savedFinal = finalState;
         this.lastOperationFailed = false;
         entry.failures = 0;
         if (finalState && entry.endGameUnsaved) {
@@ -688,6 +823,7 @@ export class MemberPostgresStore extends PostgresStore {
 
   private toRow(matchID: string, entry: Entry): MatchWrite {
     const { state } = entry;
+    this.markFinished(entry);
     return {
       match_id: matchID,
       game_name: entry.metadata.gameName,
@@ -703,7 +839,7 @@ export class MemberPostgresStore extends PostgresStore {
         osvRematch: hashRematchCredentials(entry.metadata[REMATCH]),
         osvRematchDeclined: entry.metadata[REMATCH_DECLINED],
       },
-      result: state.ctx.gameover ?? null,
+      result: entry.summary ?? state.ctx.gameover ?? null,
       state_id: state._stateID,
       is_gameover: isGameover(state),
     };
@@ -715,7 +851,7 @@ export class MemberPostgresStore extends PostgresStore {
     entry.retryDelayMs = Math.min(wait * 2, this.opts.backgroundRetryMaxMs);
     entry.retryTimer = setTimeout(() => {
       entry.retryTimer = undefined;
-      if (this.entries.get(matchID) !== entry || !entry.endGameUnsaved) return;
+      if (this.entries.get(matchID) !== entry || !(entry.endGameUnsaved || entry.removeWhenSaved)) return;
       void this.persist(matchID, { endGameRetries: false })
         .then(() => {
           if (entry.endGameUnsaved) this.scheduleEndGameRetry(matchID, entry);
@@ -730,7 +866,7 @@ export class MemberPostgresStore extends PostgresStore {
 
   /** Load a member match from PostgreSQL on first use after a restart. */
   private restore(matchID: string): Promise<Entry | undefined> {
-    if (this.guestRowRemovals.has(matchID)) return Promise.resolve(undefined);
+    if (this.guestRowRemovals.has(matchID) || this.abandoning.has(matchID)) return Promise.resolve(undefined);
     if (!this.ready) return Promise.reject(new MatchUnavailableError());
     const inFlight = this.restoring.get(matchID);
     if (inFlight) return inFlight;
@@ -748,7 +884,7 @@ export class MemberPostgresStore extends PostgresStore {
       this.failed('restore', matchID, error);
       throw new MatchUnavailableError();
     }
-    if (!row) return undefined;
+    if (!row || this.abandoning.has(matchID)) return undefined;
     if (row.game_version !== GAME_VERSION) {
       // Refuse rather than run new rules on an old state shape (#446).
       reportPersistenceFailure('unknown-game-version', { matchID, level: 'warning' });
@@ -771,9 +907,29 @@ export class MemberPostgresStore extends PostgresStore {
       const connected = live.some((seat) => seat.playerID === id && (!player.credentials || credentialMatches(seat.credentials, player.credentials)));
       if (connected || player.isConnected !== undefined) player.isConnected = connected;
     }
+    const state = row.state as State;
+    let summary: MatchResult | undefined;
+    let endedAt: number | undefined;
+    if (isGameover(state)) {
+      // A summary is trusted only when it matches this row's scoreboard and is not
+      // the raw `gameover` an older server stored; anything else is an old row and
+      // counts from `updated_at` as read now (it is written with the next write).
+      summary = this.summarize ? trustedResult(row.result, state) : undefined;
+      endedAt = summary?.endedAt ?? row.updated_at ?? Date.now();
+      if (Date.now() - endedAt >= this.graceMs) {
+        this.expiredRows.set(matchID, (row.updated_at ?? Date.now()) + this.graceMs);
+        return undefined;
+      }
+      summary ??= this.summarize?.(state, metadata, endedAt);
+      // A metadata write from before the game ended (or an older server) can lack it.
+      metadata.gameover = state.ctx.gameover;
+    }
     const entry: Entry = {
       hostUserId: row.host_user_id,
-      state: row.state as State,
+      state,
+      savedFinal: isGameover(state),
+      summary,
+      endedAt,
       initialState: row.initial_state as State,
       metadata,
       // Rows from before the log column hold [] and anything unreadable is treated as empty.
@@ -788,9 +944,56 @@ export class MemberPostgresStore extends PostgresStore {
     return entry;
   }
 
+  /**
+   * A finished member match's result, or undefined when there is none (unfinished,
+   * guest-hosted, unknown, another game version). Not limited by the grace period.
+   * Throws {@link MatchUnavailableError} when the database cannot be read.
+   */
+  async readResult(matchID: string): Promise<MatchResult | undefined> {
+    if (!this.summarize) return undefined;
+    const entry = this.entries.get(matchID);
+    if (entry) {
+      if (!entry.hostUserId || !isGameover(entry.state)) return undefined;
+      this.markFinished(entry);
+      return entry.summary;
+    }
+    if (this.guestRowRemovals.has(matchID)) return undefined;
+    if (!this.ready) throw new MatchUnavailableError();
+    let row;
+    try {
+      row = await this.sql.findResult(matchID);
+      this.lastOperationFailed = false;
+    } catch (error) {
+      this.failed('restore', matchID, error);
+      throw new MatchUnavailableError();
+    }
+    if (!row || row.game_version !== GAME_VERSION) return undefined;
+    const state = row.state as State;
+    if (!state?.ctx || !isGameover(state)) return undefined;
+    // An old row has no summary: compute it the same way, without writing it back.
+    return trustedResult(row.result, state) ??
+      this.summarize(state, (row.metadata ?? {}) as RematchMetadata, row.updated_at ?? Date.now());
+  }
+
   // ---- helpers ---------------------------------------------------------------
 
   private async sweepAbandoned(): Promise<void> {
+    // Finished matches past their grace period leave memory, connected or not.
+    // Their row stays; the page switches to the result card.
+    for (const [matchID, entry] of Array.from(this.entries)) {
+      if (entry.endedAt !== undefined && Date.now() - entry.endedAt >= this.graceMs && this.removable(entry)) {
+        this.drop(matchID, entry);
+      }
+    }
+    for (const [matchID, unlistedAt] of Array.from(this.expiredRows)) {
+      if (Date.now() >= unlistedAt) this.expiredRows.delete(matchID);
+    }
+    for (const [matchID, endedAt] of Array.from(this.leftFinished)) {
+      // Back in memory (someone is looking at it): the loop above decides.
+      if (this.entries.has(matchID) || Date.now() - endedAt < this.graceMs) continue;
+      this.leftFinished.delete(matchID);
+      this.matchExpired(matchID);
+    }
     if (!this.ready) return;
     try {
       await this.sql.markStaleAbandoned(this.opts.resumeWindowHours);

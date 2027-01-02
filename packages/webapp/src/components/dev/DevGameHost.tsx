@@ -11,8 +11,22 @@ import {
 } from '@/components/dev/devConfig';
 import game, { type GameState } from '@/game';
 import { setup, type GameSetupData } from '@/game/core/setup';
+import { stubPlayerNameMap } from '@/components/playerNameMap';
+import { GAME_NAME, lobbyClient } from '@/lib/lobbyClient';
 
 const NUM_DEV_PLAYERS = 3;
+
+/** A connected dev match: unlisted, every seat taken by this page so names and perspectives match offline play. */
+async function createOnlineMatch(): Promise<{ matchID: string; credentials: string[] }> {
+  const { matchID } = await lobbyClient.createMatch(GAME_NAME, { numPlayers: NUM_DEV_PLAYERS, unlisted: true });
+  const credentials: string[] = [];
+  for (let seat = 0; seat < NUM_DEV_PLAYERS; seat += 1) {
+    const playerID = String(seat);
+    const joined = await lobbyClient.joinMatch(GAME_NAME, matchID, { playerID, playerName: stubPlayerNameMap[playerID] });
+    credentials.push(joined.playerCredentials);
+  }
+  return { matchID, credentials };
+}
 
 function createMatchID(): string {
   return `dev-${window.crypto.randomUUID()}`;
@@ -59,6 +73,28 @@ export default function DevGameHost({
     };
   }, [demo, seed]);
 
+  // A connected game needs a match on the server: `sync` no longer opens one.
+  // The board is mounted only once it is made.
+  const [online, setOnline] = React.useState<{ matchID: string; credentials: string[] } | null>(null);
+  const [createFailed, setCreateFailed] = React.useState(false);
+  React.useEffect(() => {
+    if (transport === 'offline') return;
+    let cancelled = false;
+    setOnline(null);
+    setCreateFailed(false);
+    createOnlineMatch()
+      .then((created) => {
+        if (!cancelled) setOnline(created);
+      })
+      .catch(() => {
+        if (!cancelled) setCreateFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // A new matchID (switching transport) makes a new match.
+  }, [transport, matchID]);
+
   const handlePerspectiveChange = (nextPerspective: DevPerspective) => {
     setPerspective(nextPerspective);
   };
@@ -72,23 +108,33 @@ export default function DevGameHost({
     setMatchID(createMatchID());
   };
 
+  const playerID = getPlayerID(perspective);
+  const isOffline = transport === 'offline';
   return (
-    <GameView
-      boardKey={`${transport}-${perspective}`}
-      isLocal={transport === 'offline'}
-      matchID={matchID}
-      playerID={getPlayerID(perspective)}
-      numPlayers={NUM_DEV_PLAYERS}
-      gameConfig={transport === 'offline' ? localGameConfig : undefined}
-      widgets={
-        <DevToolsWidget
-          perspective={perspective}
-          transport={transport}
-          onPerspectiveChange={handlePerspectiveChange}
-          onTransportChange={handleTransportChange}
-          hasLocalSetupOverrides={Boolean(seed || demo)}
+    <>
+      {isOffline || online ? (
+        <GameView
+          boardKey={`${transport}-${perspective}`}
+          isLocal={isOffline}
+          matchID={isOffline ? matchID : online!.matchID}
+          playerID={playerID}
+          credentials={isOffline || playerID == null ? undefined : online!.credentials[Number(playerID)]}
+          numPlayers={NUM_DEV_PLAYERS}
+          gameConfig={isOffline ? localGameConfig : undefined}
         />
-      }
-    />
+      ) : (
+        <main role={createFailed ? 'alert' : 'status'} style={{ padding: 24 }}>
+          {createFailed ? 'Could not create a dev match on the game server.' : 'Creating a dev match…'}
+        </main>
+      )}
+      {/* Outside the board, so an open drawer survives a switch of transport. */}
+      <DevToolsWidget
+        perspective={perspective}
+        transport={transport}
+        onPerspectiveChange={handlePerspectiveChange}
+        onTransportChange={handleTransportChange}
+        hasLocalSetupOverrides={Boolean(seed || demo)}
+      />
+    </>
   );
 }

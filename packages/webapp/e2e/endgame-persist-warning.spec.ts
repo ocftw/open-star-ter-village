@@ -120,7 +120,7 @@ test('a guest-hosted table never shows the warning', async ({ browser }) => {
     const page = await context.newPage();
     const status = page.waitForResponse(response => response.url().endsWith(`/${matchID}/persistence`));
     await page.goto(`/game/${matchID}`);
-    await expect(page.getByLabel('遊戲結束').getByText(/Alice 獲勝/)).toBeVisible({ timeout: 15_000 });
+    await expect(page.getByLabel('遊戲結束').getByText('平手：Alice、Bob')).toBeVisible({ timeout: 15_000 });
     expect(await (await status).json()).toEqual({ endGameUnsaved: false });
     await page.waitForTimeout(3_500);
     await expect(page.getByTestId('endgame-persist-warning')).toHaveCount(0);

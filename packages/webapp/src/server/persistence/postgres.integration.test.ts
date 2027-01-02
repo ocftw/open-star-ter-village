@@ -11,6 +11,7 @@ import * as Sentry from '@sentry/node';
 import { PostgresStore } from 'bgio-postgres';
 import { Client as PgClient } from 'pg';
 import { GAME_VERSION } from '@/game/gameVersion';
+import { summarizeResult } from '@/game/core/summarizeResult';
 import { startGameServer, type RunningGameServer } from '../gameServer';
 import { applyMigrations, MIGRATIONS } from './migrations';
 import { storedCredential } from './seatCredential';
@@ -702,6 +703,82 @@ describeDb('PostgreSQL persistence (real database)', () => {
     expect(row).toEqual({ is_gameover: true, result: { winners: ['0'] } });
     expectNoSecrets();
   });
+  describe('a finished match (#419)', () => {
+    const resultStore = (hours = 24) => new MemberPostgresStore({
+      databaseUrl: appUrl, resumeWindowHours: hours, endGameRetryDelaysMs: [10], summarizeResult,
+    });
+    const final = (stateID = 1): State => {
+      const state = initial();
+      return { ...state, G: { table: { scoreBoard: { '0': 3, '1': 8 } } }, ctx: { ...state.ctx, gameover: { winners: ['0'] } }, _stateID: stateID } as State;
+    };
+    const age = (id: string, hours: number) => q(
+      `update matches set result = jsonb_set(result, '{endedAt}', to_jsonb((extract(epoch from now()) * 1000)::bigint - $2::bigint)) where match_id = $1`,
+      [id, hours * 3_600_000]);
+
+    it('keeps its board for the grace period and its result afterwards, with everyone gone and across restarts', async () => {
+      const id = 'finished-419';
+      const store = resultStore();
+      await store.connect();
+      await hostIdentity.run({ userId: 'member-1' }, () => store.createMatch(id, { initialState: initial(), metadata: metadata() }));
+      const seated = (await store.fetch(id, { metadata: true })).metadata!;
+      seated.players[1] = { id: 1, name: 'Bob', credentials: `${SEAT_SENTINEL}-1` };
+      await store.setMetadata(id, seated);
+      await store.setState(id, final());
+      const first = (await store.readResult(id))!;
+      expect(first.players.map((p) => [p.nickname, p.score, p.rank])).toEqual([['Bob', 8, 1], ['Alice', 3, 2]]);
+
+      // Renamed, then both seats cleared the way the leave route does it.
+      const leaving = (await store.fetch(id, { metadata: true })).metadata!;
+      leaving.players[1].name = 'Renamed';
+      await store.setMetadata(id, leaving);
+      for (const seat of [0, 1]) {
+        delete leaving.players[seat].name;
+        delete leaving.players[seat].credentials;
+      }
+      await store.wipe(id);
+      await store.flushAndClose();
+      const [row] = await q<{ abandoned_at: Date | null; result: unknown; metadata: unknown }>('select abandoned_at, result, metadata from matches where match_id = $1', [id]);
+      expect(row.abandoned_at).toBeNull();
+      expect(row.result).toEqual(first);
+      expect(JSON.stringify(row.metadata)).not.toMatch(/credentials|Bob|Alice|Renamed/);
+
+      const within = resultStore();
+      await within.connect();
+      expect((await within.fetch(id, { state: true })).state?.ctx.gameover).toEqual({ winners: ['0'] });
+      expect(await within.listMatches()).toContain(id);
+      expect(await within.readResult(id)).toEqual(first);
+      await within.flushAndClose();
+
+      for (const hours of [25, 24 * 400]) {
+        await age(id, hours); // updated_at stays fresh: only the end of the game counts
+        const later = resultStore();
+        await later.connect();
+        expect((await later.fetch(id, { state: true })).state).toBeUndefined();
+        expect(await later.listMatches()).not.toContain(id);
+        const kept = (await later.readResult(id))!;
+        expect(kept.players).toEqual(first.players);
+        expect(kept.winners).toEqual(['1']);
+        await later.flushAndClose();
+      }
+      expectNoSecrets();
+    });
+
+    it('counts a row with an unusable result from its last update', async () => {
+      const id = 'finished-419-old';
+      const store = resultStore();
+      await store.connect();
+      await hostIdentity.run({ userId: 'member-1' }, () => store.createMatch(id, { initialState: initial(), metadata: metadata() }));
+      await store.setState(id, final());
+      await store.flushAndClose();
+      await q(`update matches set result = '{"version": 2, "endedAt": 1}' where match_id = $1`, [id]);
+      const next = resultStore();
+      await next.connect();
+      expect(await next.listMatches()).toContain(id);
+      expect((await next.fetch(id, { state: true })).state).toBeDefined();
+      await next.flushAndClose();
+    });
+  });
+
   describe('moving a seat (#573)', () => {
     const auth = async (sub: string) => ({
       headers: { Authorization: `Bearer ${await issueTestHostToken(new TextEncoder().encode(SECRET), { sub })}`, 'Content-Type': 'application/json' },

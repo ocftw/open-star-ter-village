@@ -11,6 +11,7 @@ import { SESSION_UNAVAILABLE_COPY, useGameMember } from '@/components/members/Ga
 import { Modal, StickerButton } from '@/components/design';
 import LobbyNav from '@/components/lobby/LobbyNav';
 import Note from '@/components/lobby/Note';
+import ArchivedResult from '@/components/lobby/ArchivedResult';
 import SeatCard from '@/components/lobby/SeatCard';
 import Field from '@/components/lobby/Field';
 import { clearCredentials, loadCredentials, markSeatMovedAway, saveCredentials, type MatchCredentials } from '@/lib/matchCredentials';
@@ -22,6 +23,7 @@ import {
   getPromotedCredentials,
   getLobbyErrorMessage,
   getMatch,
+  getMatchResult,
   hasHostStarted,
   hasPendingJoin,
   hasPlayerName,
@@ -31,9 +33,11 @@ import {
   leaveRoom,
   startRoom,
   type LobbyMatch,
+  type MatchResultView,
 } from '@/app/lobby/actions';
 
 const MATCH_EXPIRED_MESSAGE = '房間不存在或已過期 · Match not found or expired';
+const RESULT_UNAVAILABLE_MESSAGE = '暫時讀不到這局的結果，請稍後重新整理 · Could not load this result. Reload in a few seconds.';
 
 /** Full-screen non-dismissible notice: a player released their seat, ending the match (#420). */
 function MatchTerminatedOverlay() {
@@ -79,6 +83,9 @@ export default function GameRoomPage() {
   const [isRefreshing, setIsRefreshing] = React.useState(false);
   const [errorMessage, setErrorMessage] = React.useState<string | null>(null);
   const [isExpired, setIsExpired] = React.useState(false);
+  const [archived, setArchived] = React.useState<MatchResultView | null>(null);
+  // The match is gone from the server: its kept result is looked up once, and never mounts the board.
+  const [isGone, setIsGone] = React.useState(false);
   const { snackbar, showSnackbar, closeSnackbar } = useSnackbar();
   const [seatName, setSeatName] = React.useState('');
   const [sittingSeatID, setSittingSeatID] = React.useState<string | null>(null);
@@ -94,6 +101,7 @@ export default function GameRoomPage() {
     try {
       const nextMatch = await getMatch(matchID);
       setMatch(nextMatch);
+      setIsGone(false);
       setErrorMessage(null);
       hasLoaded.current = true;
     } catch (error) {
@@ -102,7 +110,16 @@ export default function GameRoomPage() {
       // the server purged a finished room.
       if (isMatchNotFoundError(error)) {
         clearCredentials(matchID);
-        setIsExpired(true);
+        setIsGone(true);
+        try {
+          const result = await getMatchResult(matchID);
+          if (result) setArchived(result);
+          else setIsExpired(true);
+          setErrorMessage(null);
+        } catch {
+          setIsGone(true);
+          setErrorMessage(RESULT_UNAVAILABLE_MESSAGE);
+        }
       } else if (!hasLoaded.current) {
         setErrorMessage(getLobbyErrorMessage(error, 'Unable to load this room.'));
       } else {
@@ -203,18 +220,21 @@ export default function GameRoomPage() {
   const allSeatsFilled = match ? getFilledSeatCount(match) === match.players.length : false;
   const hasStarted = match ? hasHostStarted(match) : false;
   const isAbandoned = match
-    ? match.players.every((player) => !player.name?.trim() || player.isConnected === false)
+    ? match.players.every((player) => !hasPlayerName(player) || player.isConnected === false)
     : false;
   const isHost = credentials?.playerID === '0';
   // A vacated seat in a started match means someone chose 離開座位 — the
   // game is terminated for everyone (#420). Detected from authoritative
   // lobby metadata (the socket does not push metadata changes mid-game).
-  const isFinished = Boolean(match?.gameover);
+  // Any value is an end: `null` and `false` (endGame with no winners) count.
+  const isFinished = match?.gameover !== undefined;
   const isTerminated =
     Boolean(match) && !isFinished && hasStarted && match!.players.some((player) => !hasPlayerName(player));
-  // A completed match can have released seats. Keep mounting its final board
-  // and result instead of treating a post-game departure as early termination.
-  const shouldShowBoard = Boolean(match) && (allSeatsFilled || isFinished) && hasStarted && !isExpired;
+  // A finished match shows its final board whoever still sits and whatever the
+  // host's `started` flag says (the host can edit it): a post-game departure is
+  // not an early termination.
+  const shouldShowBoard = Boolean(match) && !isGone &&
+    (isFinished || (allSeatsFilled && hasStarted));
   const isMutating = isStarting || isLeaving || isRefreshing || sittingSeatID !== null;
   // A seatless visitor — e.g. an observer who followed 繼續觀戰 here (#373) —
   // can sit in a seat left open before the game starts. The host seat stays
@@ -240,7 +260,7 @@ export default function GameRoomPage() {
   // detects leave-termination, and after game over it detects the TTL purge so
   // the page switches to the expired state instead of letting the socket
   // silently re-create fresh match state.
-  usePolling(pollMatch, 3_000, !isExpired);
+  usePolling(pollMatch, 3_000, !isGone || Boolean(errorMessage));
 
   const handleLeaveMatch = async () => {
     if (!credentials) {
@@ -410,6 +430,8 @@ export default function GameRoomPage() {
       </main>
     );
   }
+
+  if (archived) return <ArchivedResult result={archived} />;
 
   if (isExpired || errorMessage) {
     return (

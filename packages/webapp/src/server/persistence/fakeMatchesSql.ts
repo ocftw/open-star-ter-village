@@ -16,6 +16,8 @@ export class FakeMatchesSql implements MatchesSql {
   /** Write transactions attempted, including failed ones. */
   transactionAttempts = 0;
   failAll = false;
+  /** Fail every `markAbandoned`. */
+  failAbandon = false;
   migrateFails = false;
   /** Delay applied to every write transaction (ms). */
   writeDelayMs = 0;
@@ -76,8 +78,19 @@ export class FakeMatchesSql implements MatchesSql {
     this.rows.set(row.match_id, { ...existing, ...clone(row), initial_state: existing.initial_state, abandoned: false, updatedAt: this.now() });
   }
 
-  private restorable(row: { abandoned: boolean; updatedAt: number }, hours: number): boolean {
+  private restorable(row: MatchRow & { abandoned: boolean; updatedAt: number }, hours: number): boolean {
     return !row.abandoned && row.updatedAt > this.now() - hours * 3_600_000;
+  }
+
+  async findResult(matchID: string): Promise<MatchRow | undefined> {
+    if (this.readGate) await this.readGate;
+    this.maybeFailReads();
+    if (this.readFailures > 0) {
+      this.readFailures -= 1;
+      throw Object.assign(new Error('fake read failure'), { code: '08006' });
+    }
+    const row = this.rows.get(matchID);
+    return row?.is_gameover ? { ...clone(row), updated_at: row.updatedAt } : undefined;
   }
 
   async findRestorable(matchID: string, hours: number): Promise<MatchRow | undefined> {
@@ -88,7 +101,7 @@ export class FakeMatchesSql implements MatchesSql {
       throw Object.assign(new Error('fake read failure'), { code: '08006' });
     }
     const row = this.rows.get(matchID);
-    return row && this.restorable(row, hours) ? clone(row) : undefined;
+    return row && this.restorable(row, hours) ? { ...clone(row), updated_at: row.updatedAt } : undefined;
   }
 
   async listRestorable(filter: ListFilter): Promise<string[]> {
@@ -107,6 +120,7 @@ export class FakeMatchesSql implements MatchesSql {
   }
 
   async markAbandoned(matchID: string): Promise<void> {
+    if (this.failAbandon) throw Object.assign(new Error('fake abandon failure'), { code: '08006' });
     const row = this.rows.get(matchID);
     if (row) row.abandoned = true;
   }

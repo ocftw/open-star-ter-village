@@ -15,6 +15,8 @@ export interface MatchRow {
   is_gameover: boolean;
   /** boardgame.io log entries, same version as `state`. */
   log: unknown;
+  /** `updated_at` in epoch milliseconds; read by the restore and result lookups only. */
+  updated_at?: number;
 }
 
 export type MatchWrite = Omit<MatchRow, 'initial_state'> & { initial_state: unknown };
@@ -43,8 +45,14 @@ export interface MatchesSql {
   lockStateId(tx: Tx, matchID: string): Promise<number | undefined>;
   insert(tx: Tx, row: MatchWrite): Promise<void>;
   update(tx: Tx, row: MatchWrite): Promise<void>;
-  /** A restorable row: not abandoned and updated inside the resume window. */
+  /**
+   * A row that may be restorable: not abandoned and updated inside the window.
+   * A finished match counts from its end instead, which is never later than its
+   * last update, so the store checks that after it has validated the summary.
+   */
   findRestorable(matchID: string, resumeWindowHours: number): Promise<MatchRow | undefined>;
+  /** A finished match's row, whatever its age or `abandoned_at`. */
+  findResult(matchID: string): Promise<MatchRow | undefined>;
   listRestorable(filter: ListFilter): Promise<string[]>;
   /** Rows inside the window whose game_version this build cannot resume. */
   listUnknownVersions(gameVersion: string, resumeWindowHours: number): Promise<string[]>;
@@ -54,6 +62,9 @@ export interface MatchesSql {
   deleteRow(tx: Tx, matchID: string, expectedStateID: number): Promise<number>;
   close(): Promise<void>;
 }
+
+const ROW_COLUMNS = `match_id, game_name, game_version, host_user_id, state, initial_state, metadata, result, state_id,
+  is_gameover, log, floor(extract(epoch from updated_at) * 1000)::float8 as updated_at`;
 
 const json = (value: unknown) => (value === undefined ? null : JSON.stringify(value));
 
@@ -119,10 +130,18 @@ export class SequelizeMatchesSql implements MatchesSql {
 
   async findRestorable(matchID: string, resumeWindowHours: number): Promise<MatchRow | undefined> {
     const rows = await this.query<MatchRow>(
-      `select match_id, game_name, game_version, host_user_id, state, initial_state, metadata, result, state_id, is_gameover, log
+      `select ${ROW_COLUMNS}
         from matches
         where match_id = $1 and abandoned_at is null and updated_at > now() - ($2 * interval '1 hour')`,
       [matchID, resumeWindowHours],
+    );
+    return rows[0];
+  }
+
+  async findResult(matchID: string): Promise<MatchRow | undefined> {
+    const rows = await this.query<MatchRow>(
+      `select ${ROW_COLUMNS} from matches where match_id = $1 and is_gameover`,
+      [matchID],
     );
     return rows[0];
   }
