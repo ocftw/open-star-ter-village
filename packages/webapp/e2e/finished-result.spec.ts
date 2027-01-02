@@ -107,6 +107,14 @@ test('a real match: a fresh browser sees the final board after everyone left, an
       await expect(page.locator('[data-game-board]')).toBeVisible({ timeout: 20_000 });
       const dialog = page.getByLabel('遊戲結束');
       await expect(dialog).toBeVisible();
+      // The seats are empty now, so these names come from what was saved with the match.
+      await expect(dialog).toContainText('平手：阿村、小青');
+      await expect(dialog.getByTestId('result-row-0')).toContainText('阿村');
+      await expect(dialog.getByTestId('result-row-1')).toContainText('小青');
+      // The phone layout has no ranking panel.
+      if (viewport.width === 1280) {
+        await expect(page.getByTestId('influence-ranking').locator('.influence-ranking-name')).toHaveText(['阿村', '小青']);
+      }
       await expect(page.getByTestId('archived-result')).toHaveCount(0);
       await expect(page.getByTestId('match-expired-note')).toHaveCount(0);
       await dismissRoundStartOverlay(page);
