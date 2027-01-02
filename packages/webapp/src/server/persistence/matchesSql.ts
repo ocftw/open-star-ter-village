@@ -15,6 +15,8 @@ export interface MatchRow {
   is_gameover: boolean;
   /** boardgame.io log entries, same version as `state`. */
   log: unknown;
+  /** `updated_at` in epoch milliseconds; read by the restore and result lookups only. */
+  updated_at?: number;
 }
 
 export type MatchWrite = Omit<MatchRow, 'initial_state'> & { initial_state: unknown };
@@ -43,8 +45,14 @@ export interface MatchesSql {
   lockStateId(tx: Tx, matchID: string): Promise<number | undefined>;
   insert(tx: Tx, row: MatchWrite): Promise<void>;
   update(tx: Tx, row: MatchWrite): Promise<void>;
-  /** A restorable row: not abandoned and updated inside the resume window. */
+  /**
+   * A restorable row: not abandoned and inside the window. The window counts from
+   * the last update of an unfinished match, and from the end of a finished one
+   * (`result.endedAt`, or `updated_at` for a row without one).
+   */
   findRestorable(matchID: string, resumeWindowHours: number): Promise<MatchRow | undefined>;
+  /** A finished match's row, whatever its age or `abandoned_at`. */
+  findResult(matchID: string): Promise<MatchRow | undefined>;
   listRestorable(filter: ListFilter): Promise<string[]>;
   /** Rows inside the window whose game_version this build cannot resume. */
   listUnknownVersions(gameVersion: string, resumeWindowHours: number): Promise<string[]>;
@@ -54,6 +62,18 @@ export interface MatchesSql {
   deleteRow(tx: Tx, matchID: string, expectedStateID: number): Promise<number>;
   close(): Promise<void>;
 }
+
+const ROW_COLUMNS = `match_id, game_name, game_version, host_user_id, state, initial_state, metadata, result, state_id,
+  is_gameover, log, floor(extract(epoch from updated_at) * 1000)::float8 as updated_at`;
+
+/**
+ * When the window of a row starts. A finished row counts from `result.endedAt`
+ * unless that is missing or is just the raw `gameover` an older server stored.
+ */
+const WINDOW_START = `(case when is_gameover and jsonb_typeof(result->'endedAt') = 'number'
+    and result is distinct from state->'ctx'->'gameover'
+    and (result->>'endedAt')::float8 between 0 and 4e12
+  then to_timestamp((result->>'endedAt')::float8 / 1000.0) else updated_at end)`;
 
 const json = (value: unknown) => (value === undefined ? null : JSON.stringify(value));
 
@@ -119,10 +139,18 @@ export class SequelizeMatchesSql implements MatchesSql {
 
   async findRestorable(matchID: string, resumeWindowHours: number): Promise<MatchRow | undefined> {
     const rows = await this.query<MatchRow>(
-      `select match_id, game_name, game_version, host_user_id, state, initial_state, metadata, result, state_id, is_gameover, log
+      `select ${ROW_COLUMNS}
         from matches
-        where match_id = $1 and abandoned_at is null and updated_at > now() - ($2 * interval '1 hour')`,
+        where match_id = $1 and abandoned_at is null and ${WINDOW_START} > now() - ($2 * interval '1 hour')`,
       [matchID, resumeWindowHours],
+    );
+    return rows[0];
+  }
+
+  async findResult(matchID: string): Promise<MatchRow | undefined> {
+    const rows = await this.query<MatchRow>(
+      `select ${ROW_COLUMNS} from matches where match_id = $1 and is_gameover`,
+      [matchID],
     );
     return rows[0];
   }
@@ -130,7 +158,7 @@ export class SequelizeMatchesSql implements MatchesSql {
   async listRestorable(filter: ListFilter): Promise<string[]> {
     const rows = await this.query<{ match_id: string }>(
       `select match_id from matches
-        where abandoned_at is null and updated_at > now() - ($1 * interval '1 hour') and game_version = $2
+        where abandoned_at is null and ${WINDOW_START} > now() - ($1 * interval '1 hour') and game_version = $2
           and ($3::text is null or game_name = $3)
           and ($4::boolean is null or is_gameover = $4)
           and ($5::bigint is null or updated_at < to_timestamp($5 / 1000.0))

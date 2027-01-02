@@ -291,7 +291,6 @@ type SocketIOInternals = {
 };
 type InitArgs = Parameters<SocketIO['init']>;
 type MatchQueue = { add<T>(task: () => Promise<T>): Promise<T> };
-type TrackedQueue = MatchQueue & { size: number; pending: number; onIdle(): Promise<void> };
 
 const UNSTORABLE = /\u0000|[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/;
 
@@ -329,32 +328,6 @@ function ignoreUnavailable<T>(request: Promise<T>): Promise<T | { error: 'match 
  * queue) is the stock transport. Mirrors boardgame.io 0.50.2's handlers.
  */
 export class PersistentSocketIO extends SafeSocketIO {
-  /**
-   * boardgame.io drops a match's queue when its last socket leaves. Work that
-   * is still running or waiting (a seat move, a connection change) would then
-   * share the match with a fresh queue, and the two would run at once. Keep
-   * the queue until it is idle, and drop it then only if nobody came back.
-   */
-  deleteMatchQueue(matchID: string): void {
-    const internals = this as unknown as { perMatchQueue: Map<string, TrackedQueue>; roomInfo: Map<string, Set<string>> };
-    const queue = internals.perMatchQueue.get(matchID);
-    if (!queue || (queue.size === 0 && queue.pending === 0)) {
-      internals.perMatchQueue.delete(matchID);
-      return;
-    }
-    void queue.onIdle().then(() => {
-      if (internals.perMatchQueue.get(matchID) !== queue || queue.size > 0 || queue.pending > 0) return;
-      if (internals.roomInfo.get(matchID)?.size) return;
-      internals.perMatchQueue.delete(matchID);
-    });
-  }
-
-  /** Drop the match's queue once nobody is in its room and it has gone idle. */
-  releaseQueue(matchID: string): void {
-    const rooms = (this as unknown as { roomInfo: Map<string, Set<string>> }).roomInfo;
-    if (!rooms.get(matchID)?.size) this.deleteMatchQueue(matchID);
-  }
-
   init(app: InitArgs[0], games: InitArgs[1], origins?: InitArgs[2]): void {
     super.init(app, games, origins);
     const io = (app as unknown as { _io: { of(name: string): Namespace } })._io;
@@ -366,6 +339,14 @@ export class PersistentSocketIO extends SafeSocketIO {
         .filter((client) => client.matchID === matchID && client.playerID != null)
         .map(({ playerID, credentials }) => ({ playerID: String(playerID), credentials }));
       db.matchWiped = forgetResync;
+      // A finished match aged out of memory: its open sockets end here, and the page shows its result card.
+      db.matchExpired = (matchID) => {
+        for (const [socketID, client] of Array.from(internals.clientInfo)) {
+          if (client.matchID !== matchID) continue;
+          internals.removeClient(socketID);
+          client.socket.disconnect(true);
+        }
+      };
       // The seat's credential was replaced: sockets still holding the old one
       // must stop receiving the seat's hand, so drop them.
       db.seatMoved = async (matchID, playerID) => {
@@ -406,6 +387,12 @@ export class PersistentSocketIO extends SafeSocketIO {
           await queueUpdate(this.getMatchQueue(matchID), master(matchID, socket), [action, stateID, matchID, playerID]);
         });
         socket.on('sync', async (matchID: string, playerID: string, credentials?: string, numPlayers?: number) => {
+          try {
+            if (!(await this.matchExists(db, matchID))) return;
+          } catch (error) {
+            if (error instanceof MatchUnavailableError) return;
+            throw error;
+          }
           socket.join(matchID);
           internals.removeClient(socket.id);
           const downstream = transport(matchID, socket);

@@ -10,6 +10,7 @@ import { acceptHashedCredentials } from './persistence/seatCredential';
 import { shutdownGracefully } from './persistence/shutdown';
 import { registerLobbyUpdates } from './lobbyUpdates';
 import { createRematchRules, runsBehindFlyProxy } from './rematch';
+import type { SummarizeResult } from './persistence/memberStore';
 
 export interface GameServerOptions {
   games: Game[];
@@ -18,6 +19,8 @@ export interface GameServerOptions {
   env?: Record<string, string | undefined>;
   /** Test seam for store timings and fault injection. */
   storeOverrides?: Partial<MemberStoreOptions>;
+  /** Makes the result kept for a finished member match; see `MemberStoreOptions.summarizeResult`. */
+  summarizeResult?: SummarizeResult;
   rematchHostGraceMs?: number;
   callback?: () => void;
 }
@@ -59,9 +62,28 @@ export async function hideInvalidCredentials(
   }
 }
 
+/**
+ * boardgame.io's default check admits any request for a seat that has no
+ * credentials. Once a match is over and nobody sits at it, it is watch-only:
+ * no player-identity socket or credentialed route is accepted, with or
+ * without credentials. Wrapped on the shared Auth instance, like the
+ * stored-credential wrapper.
+ */
+export function refuseSeatsOfEmptyFinishedRoom(auth: {
+  authenticateCredentials(args: { playerID: unknown; credentials?: unknown; metadata?: unknown }): boolean | Promise<boolean>;
+}): void {
+  const authenticate = auth.authenticateCredentials.bind(auth);
+  auth.authenticateCredentials = (args) => {
+    const metadata = args.metadata as { gameover?: unknown; players?: Record<string, { name?: unknown; credentials?: unknown } | undefined> } | undefined;
+    if (metadata && metadata.gameover !== undefined &&
+        !Object.values(metadata.players ?? {}).some((player) => player?.name || player?.credentials)) return false;
+    return authenticate(args);
+  };
+}
+
 export async function startGameServer(options: GameServerOptions): Promise<RunningGameServer> {
   const env = options.env ?? process.env;
-  const persistence = createPersistence(env, options.storeOverrides);
+  const persistence = createPersistence(env, { summarizeResult: options.summarizeResult, ...options.storeOverrides });
   const gameName = options.games[0]?.name;
 
   const server = Server({
@@ -84,6 +106,8 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   // of matches that have none). What a client sends is always plaintext, so
   // the stored hash itself is not accepted as a credential.
   acceptHashedCredentials(server.auth as Parameters<typeof acceptHashedCredentials>[0]);
+
+  refuseSeatsOfEmptyFinishedRoom(server.auth as Parameters<typeof refuseSeatsOfEmptyFinishedRoom>[0]);
 
   // Member seat joins commit in their own transaction instead of through the
   // setMetadata that the lobby updates wrap, so the rules publish them. Bound
@@ -117,6 +141,27 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
   server.router.get('/games/:name/:id/persistence', (ctx) => {
     const body: MatchPersistenceStatus = { endGameUnsaved: persistence.endGameUnsaved(ctx.params.id) };
     ctx.body = body;
+  });
+
+  /**
+   * A finished member match's result: names, scores and ranks only. Read from
+   * memory or the database, whatever the match's age.
+   */
+  server.router.get('/games/:name/:id/result', async (ctx) => {
+    ctx.set('Cache-Control', 'no-store');
+    if (ctx.params.name !== gameName) return ctx.throw(404, 'Result not found');
+    let result;
+    try {
+      result = await persistence.readResult(ctx.params.id);
+    } catch {
+      return ctx.throw(503, 'Result temporarily unavailable');
+    }
+    if (!result) return ctx.throw(404, 'Result not found');
+    ctx.body = {
+      endedAt: result.endedAt,
+      winners: result.winners.map(String),
+      players: result.players.map(({ playerID, nickname, score, rank }) => ({ playerID, nickname, score, rank })),
+    };
   });
 
   server.router.get('/health', (ctx) => {

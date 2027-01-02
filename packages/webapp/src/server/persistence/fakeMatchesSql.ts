@@ -76,8 +76,29 @@ export class FakeMatchesSql implements MatchesSql {
     this.rows.set(row.match_id, { ...existing, ...clone(row), initial_state: existing.initial_state, abandoned: false, updatedAt: this.now() });
   }
 
-  private restorable(row: { abandoned: boolean; updatedAt: number }, hours: number): boolean {
-    return !row.abandoned && row.updatedAt > this.now() - hours * 3_600_000;
+  /** The moment a row's window counts from; mirrors WINDOW_START in matchesSql.ts. */
+  private windowStart(row: MatchRow & { updatedAt: number }): number {
+    const result = row.result as { endedAt?: unknown } | null;
+    const gameover = (row.state as { ctx?: { gameover?: unknown } })?.ctx?.gameover;
+    if (row.is_gameover && typeof result?.endedAt === 'number' && JSON.stringify(row.result) !== JSON.stringify(gameover)) {
+      return result.endedAt;
+    }
+    return row.updatedAt;
+  }
+
+  private restorable(row: MatchRow & { abandoned: boolean; updatedAt: number }, hours: number): boolean {
+    return !row.abandoned && this.windowStart(row) > this.now() - hours * 3_600_000;
+  }
+
+  async findResult(matchID: string): Promise<MatchRow | undefined> {
+    if (this.readGate) await this.readGate;
+    this.maybeFailReads();
+    if (this.readFailures > 0) {
+      this.readFailures -= 1;
+      throw Object.assign(new Error('fake read failure'), { code: '08006' });
+    }
+    const row = this.rows.get(matchID);
+    return row?.is_gameover ? { ...clone(row), updated_at: row.updatedAt } : undefined;
   }
 
   async findRestorable(matchID: string, hours: number): Promise<MatchRow | undefined> {
@@ -88,7 +109,7 @@ export class FakeMatchesSql implements MatchesSql {
       throw Object.assign(new Error('fake read failure'), { code: '08006' });
     }
     const row = this.rows.get(matchID);
-    return row && this.restorable(row, hours) ? clone(row) : undefined;
+    return row && this.restorable(row, hours) ? { ...clone(row), updated_at: row.updatedAt } : undefined;
   }
 
   async listRestorable(filter: ListFilter): Promise<string[]> {

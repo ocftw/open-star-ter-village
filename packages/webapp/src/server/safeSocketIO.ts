@@ -24,7 +24,9 @@ type Internals = {
   roomInfo: Map<string, Set<string>>;
   clientInfo: Map<string, Client>;
   getMatchQueue(matchID: string): { add<T>(task: () => Promise<T>): Promise<T> };
+  perMatchQueue: Map<string, TrackedQueue>;
 };
+type TrackedQueue = { add<T>(task: () => Promise<T>): Promise<T>; size: number; pending: number; onIdle(): Promise<void> };
 type InitArgs = Parameters<SocketIO['init']>;
 
 /**
@@ -39,6 +41,42 @@ export class SafeSocketIO extends SocketIO {
     super(...args);
     // `subscribePubSubChannel` is private in boardgame.io's typings, so it cannot be overridden as a method.
     (this as unknown as { subscribePubSubChannel: SafeSocketIO['subscribeSafely'] }).subscribePubSubChannel = this.subscribeSafely;
+  }
+
+  /**
+   * boardgame.io drops a match's queue when its last socket leaves. Work that
+   * is still running or waiting (a seat move, a connection change, a join that
+   * waits for the last move) would then share the match with a fresh queue, and
+   * the two would run at once. Keep the queue until it is idle, and drop it
+   * then only if nobody came back. Shared by every transport of this server.
+   */
+  deleteMatchQueue(matchID: string): void {
+    const internals = this as unknown as Internals;
+    const queue = internals.perMatchQueue.get(matchID);
+    if (!queue || (queue.size === 0 && queue.pending === 0)) {
+      internals.perMatchQueue.delete(matchID);
+      return;
+    }
+    void queue.onIdle().then(() => {
+      if (internals.perMatchQueue.get(matchID) !== queue || queue.size > 0 || queue.pending > 0) return;
+      if (internals.roomInfo.get(matchID)?.size) return;
+      internals.perMatchQueue.delete(matchID);
+    });
+  }
+
+  /** Drop the match's queue once nobody is in its room and it has gone idle. */
+  releaseQueue(matchID: string): void {
+    const rooms = (this as unknown as Internals).roomInfo;
+    if (!rooms.get(matchID)?.size) this.deleteMatchQueue(matchID);
+  }
+
+  /**
+   * boardgame.io's `sync` opens a new match when it finds none. Matches are only
+   * made by the create route and play again: a missing one stays missing.
+   */
+  protected async matchExists(db: { fetch(matchID: string, opts: { metadata: true }): unknown }, matchID: string): Promise<boolean> {
+    const { metadata } = (await db.fetch(matchID, { metadata: true })) as { metadata?: unknown };
+    return metadata !== undefined;
   }
 
   private subscribeSafely(this: SafeSocketIO, matchID: string, game: Game): void {
@@ -78,6 +116,7 @@ export class SafeSocketIO extends SocketIO {
         });
         socket.on('sync', async (...args: Parameters<Master['onSync']>) => {
           const [matchID, playerID, credentials] = args;
+          if (!(await this.matchExists(app.context.db, matchID))) return;
           socket.join(matchID);
           internals.removeClient(socket.id);
           const m = master(matchID, socket);

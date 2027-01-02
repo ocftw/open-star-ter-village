@@ -1,5 +1,6 @@
 import * as Sentry from "@sentry/node";
 import game from "./game";
+import { summarizeResult } from "./game/core/summarizeResult";
 import { loadWebappEnv } from "./env";
 import { exitOnSignals, startGameServer } from "./server/gameServer";
 import { PersistenceConfigError } from "./server/persistence/config";
@@ -40,6 +41,7 @@ async function serve() {
 
   const running = await startGameServer({
     games: [game],
+    summarizeResult,
     port: env.port,
     origins: env.gameServerOrigins,
     callback: () => console.log(`Main server running on port ${env.port}...`),
