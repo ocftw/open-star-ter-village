@@ -306,6 +306,18 @@ describe('an unfinished match everyone left while the database fails', () => {
     expect(await store.fetch('m1', { metadata: true })).toEqual({});
   });
 
+  it('is marked when the database is back before the store has reconnected', async () => {
+    const { store, sql } = makeStore();
+    (store as unknown as { opts: { reconnectMs: number } }).opts.reconnectMs = 60_000;
+    sql.migrateFails = true;
+    await store.connect();
+    await asMember(() => store.createMatch('m1', { initialState: makeState(0), metadata: makeMetadata() }));
+    expect(sql.rows.has('m1')).toBe(true);
+    await store.wipe('m1');
+    expect(sql.rows.get('m1')!.abandoned).toBe(true);
+    await store.flushAndClose();
+  });
+
   it('is marked on shutdown, and shutdown reports it when that fails', async () => {
     const saved = await left();
     saved.sql.failAbandon = false;
@@ -327,6 +339,18 @@ describe('grace period (END-A3, END-A4)', () => {
     expect(await store.listMatches({ where: { isGameover: false } })).toEqual([]);
     expect(await store.listMatches({ where: { isGameover: true } })).toEqual(['m1']);
     await store.flushAndClose();
+  });
+
+  it('answers a time filter the same way before and after the match is loaded', async () => {
+    const { store, sql } = makeStore();
+    await store.connect();
+    await asMember(() => store.createMatch('m1', { initialState: makeState(0), metadata: makeMetadata() }));
+    const { store: next } = makeStore(sql);
+    await next.connect();
+    const where = { updatedAfter: 5 }; // the row was written now, the match itself last changed at 1
+    expect(await next.listMatches({ where })).toEqual([]);
+    expect(await next.listMatches({ where })).toEqual([]);
+    expect(await next.listMatches()).toEqual(['m1']);
   });
 
   it('leaves out a match that ends while an unfinished list waits for the rows', async () => {

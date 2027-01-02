@@ -564,18 +564,16 @@ export class MemberPostgresStore extends PostgresStore {
 
   private async markAbandoned(matchID: string): Promise<void> {
     try {
-      if (this.ready) {
-        await this.sql.markAbandoned(matchID);
-        this.lastOperationFailed = false;
-        this.abandonFailed.delete(matchID);
-        this.abandoning.delete(matchID);
-        return;
-      }
+      // Not gated on `ready`: writes land as soon as the database is back, before the next connect.
+      await this.sql.markAbandoned(matchID);
+      this.lastOperationFailed = false;
+      this.abandonFailed.delete(matchID);
+      this.abandoning.delete(matchID);
     } catch (error) {
-      this.failed('abandon', matchID, error);
+      this.failed('abandon', matchID, error, !this.abandonFailed.has(matchID));
+      this.abandonFailed.add(matchID);
+      this.schedule(() => void this.markAbandoned(matchID), this.opts.reconnectMs);
     }
-    this.abandonFailed.add(matchID);
-    this.schedule(() => void this.markAbandoned(matchID), this.opts.reconnectMs);
   }
 
   /**
@@ -604,14 +602,11 @@ export class MemberPostgresStore extends PostgresStore {
   async listMatches(opts?: StorageAPI.ListMatchesOpts): Promise<string[]> {
     const where = opts?.where ?? {};
     const ids = new Set<string>();
-    const rightPhase = ({ metadata }: Entry) =>
-      where.isGameover === undefined || where.isGameover === (metadata.gameover !== undefined);
-    const selected = (entry: Entry) => {
-      const { metadata } = entry;
+    const selected = ({ metadata }: Entry) => {
       if (opts?.gameName && metadata.gameName !== opts.gameName) return false;
       if (where.updatedBefore !== undefined && !(metadata.updatedAt < where.updatedBefore)) return false;
       if (where.updatedAfter !== undefined && !(metadata.updatedAt > where.updatedAfter)) return false;
-      return rightPhase(entry);
+      return where.isGameover === undefined || where.isGameover === (metadata.gameover !== undefined);
     };
     for (const [id, entry] of Array.from(this.entries)) if (selected(entry)) ids.add(id);
     if (this.ready) {
@@ -629,13 +624,9 @@ export class MemberPostgresStore extends PostgresStore {
         for (const id of restorable) {
           if (this.guestRowRemovals.has(id) || ids.has(id) || this.expiredRows.has(id)) continue;
           // Memory can be ahead of the row (a final write still pending), so it decides.
-          const known = this.entries.get(id);
-          if (known) {
-            if (selected(known)) ids.add(id);
-            continue;
-          }
           try {
-            if (await this.restore(id)) ids.add(id);
+            const entry = this.entries.get(id) ?? (await this.restore(id));
+            if (entry && selected(entry)) ids.add(id);
           } catch {
             // skipped; the next list retries it
           }
@@ -647,7 +638,7 @@ export class MemberPostgresStore extends PostgresStore {
     // A match can end or leave memory while the rows were read.
     return Array.from(ids).filter((id) => {
       const entry = this.entries.get(id);
-      return entry !== undefined && rightPhase(entry);
+      return entry !== undefined && selected(entry);
     });
   }
 
