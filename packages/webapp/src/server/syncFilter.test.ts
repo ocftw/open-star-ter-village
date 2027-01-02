@@ -152,15 +152,19 @@ describe.each([['member'], ['off']])('raw frames with MATCH_PERSISTENCE=%s (SYNC
     await Promise.all(servers.splice(0).map((s) => s.stop(1_000)));
   });
 
-  async function setup(deltaState = false) {
-    const sql = new FakeMatchesSql();
+  async function boot(sql: FakeMatchesSql, deltaState = false) {
     const running = await startGameServer({
       games: [{ ...game, seed: 'sync-filter-538', deltaState }], port: 0, origins: [],
       env: mode === 'member' ? MEMBER_ENV : { ...MEMBER_ENV, MATCH_PERSISTENCE: 'off' },
       storeOverrides: mode === 'member' ? { sql, endGameRetryDelaysMs: [1], backgroundRetryMs: 30, backgroundRetryMaxMs: 60 } : {},
     });
     servers.push(running);
-    const url = `http://localhost:${running.port}`;
+    return { running, url: `http://localhost:${running.port}` };
+  }
+
+  async function setup(deltaState = false) {
+    const sql = new FakeMatchesSql();
+    const { running, url } = await boot(sql, deltaState);
     const lobby = new LobbyClient({ server: url });
     const headers = mode === 'member' ? { Authorization: `Bearer ${await issueTestHostToken(new TextEncoder().encode(SECRET), { sub: 'member-1' })}` } : undefined;
     const { matchID } = await lobby.createMatch(game.name!, {
@@ -292,31 +296,85 @@ describe.each([['member'], ['off']])('raw frames with MATCH_PERSISTENCE=%s (SYNC
 
   if (mode !== 'member') return;
 
-  it.each(['immediate', 'late'])('filters the %s stale-write resync (SYNC-A3)', async (timing) => {
-    const { running, url, matchID, sql, creds } = await setup();
-    const initial = structuredClone((await running.server.db.fetch(matchID, { initialState: true })).initialState!);
+  /** Seat 0 creates a project with its 斜槓青年, and the move is stored. */
+  async function playWild() {
+    const match = await setup();
+    const { running, url, matchID, sql, creds } = match;
+    const initial = structuredClone((await running.server.db.fetch(matchID, { initialState: true })).initialState!) as State<GameState>;
     const clients = [listen(url, matchID, '0', creds[0]), listen(url, matchID, '1', creds[1]), listen(url, matchID, null)];
     await waitFor(() => clients.every((c) => c.frames[0]?.type === 'sync'));
+    const project = initial.G.players['0'].hand.projects[0];
+    const wild = initial.G.table.jobSlots.find(isSlashWildJobCard)!;
+    const args = [project.id, wild.id, Object.keys(project.requirements)[0]];
+    const play = async (playerID: '0' | '1', type: string, moveArgs: unknown[] = []) => {
+      const { _stateID } = (await running.server.db.fetch(matchID, { state: true })).state!;
+      clients[Number(playerID)].socket.emit('update', {
+        type: 'MAKE_MOVE', payload: { type, args: moveArgs, playerID, credentials: creds[Number(playerID)] },
+      }, _stateID, matchID, playerID);
+      return _stateID + 1;
+    };
+    const stored = await play('0', 'createProject', args);
+    await waitFor(() => sql.rows.get(matchID)?.state_id === stored);
+    expect(JSON.stringify(sql.rows.get(matchID)!.log)).toContain(wild.id);
+    return { ...match, initial, clients, args, wild, play };
+  }
+
+  /** The history holds the wild move, and only the seat that played it sees the card. */
+  function checkWildHistory(frame: Frame, viewer: string | null, args: unknown[], wildID: string) {
+    expect(frame.type).toBe('sync');
+    const entry = frameLog(frame).find((e) => e.action.payload.type === 'createProject');
+    expect(entry).toBeDefined();
+    expect(entry!.action.payload.args).toEqual(viewer === '0' ? args : null);
+    if (viewer !== '0') expect(JSON.stringify(frameLog(frame))).not.toContain(wildID);
+  }
+
+  it('hides a 斜槓青年 in the history restored after a restart (LOG-A1, SYNC-A3)', async () => {
+    const { running, matchID, sql, creds, args, wild } = await playWild();
+    sockets.splice(0).forEach((s) => s.close());
+    await running.stop(1_000);
+
+    const second = await boot(sql);
+    const { state, initialState } = await second.running.server.db.fetch(matchID, { state: true, initialState: true });
+    const clients = [
+      listen(second.url, matchID, '0', creds[0]), listen(second.url, matchID, '1', creds[1]), listen(second.url, matchID, null),
+    ];
+    await waitFor(() => clients.every((c) => c.frames[0]?.type === 'sync'));
+    for (const client of clients) {
+      checkWildHistory(client.frames[0], client.playerID, args, wild.id);
+      checkFrame(client.frames[0], client.playerID, state as State<GameState>, initialState as State<GameState>);
+    }
+  });
+
+  // An immediate resync answers only the mover, so both seats take that role.
+  it.each([
+    ['immediate', '0'], ['immediate', '1'], ['late', '1'],
+  ] as const)('filters the history of the %s stale-write resync caused by seat %s (SYNC-A3)', async (timing, mover) => {
+    const { matchID, sql, initial, clients, args, wild, play } = await playWild();
+    if (mover === '1') {
+      const stored = await play('0', 'endActionTurn');
+      await waitFor(() => sql.rows.get(matchID)?.state_id === stored);
+    }
+    await waitFor(() => clients.every((c) => c.frames.filter((f) => f.type === 'update').length === (mover === '1' ? 2 : 1)));
+    const seen = clients.map((c) => c.frames.length);
     const row = sql.rows.get(matchID)!;
     row.state_id = 50;
     Object.assign(row.state as object, { _stateID: 50 });
     let release!: () => void;
     if (timing === 'late') sql.writeGate = new Promise((resolve) => { release = resolve; });
-    clients[0].socket.emit('update', {
-      type: 'MAKE_MOVE', payload: { type: 'endActionTurn', args: [], playerID: '0', credentials: creds[0] },
-    }, 0, matchID, '0');
+    await play(mover, 'endActionTurn');
     if (timing === 'late') {
       try {
-        await waitFor(() => clients.every((c) => c.frames[1]?.type === 'update'));
+        await waitFor(() => clients.every((c, i) => c.frames[seen[i]]?.type === 'update'));
       } finally {
         release();
       }
     }
-    const recipients = timing === 'late' ? clients : [clients[0]];
+    const recipients = timing === 'late' ? clients : [clients[Number(mover)]];
     await waitFor(() => recipients.every((c) => c.frames.slice(1).some((f) => f.type === 'sync')));
     for (const client of recipients) {
       const frame = client.frames.at(-1)!;
-      expect(frame).toMatchObject({ type: 'sync', args: [matchID, { state: { _stateID: 50 }, log: [] }] });
+      expect(frame).toMatchObject({ type: 'sync', args: [matchID, { state: { _stateID: 50 } }] });
+      checkWildHistory(frame, client.playerID, args, wild.id);
       checkFrame(frame, client.playerID, row.state as State<GameState>, initial);
     }
   });
