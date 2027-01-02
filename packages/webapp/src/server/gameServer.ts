@@ -5,12 +5,11 @@ import { Origins, Server } from 'boardgame.io/server';
 import packageJson from '../../package.json';
 import { hostIdentityMiddleware } from './persistence/hostToken';
 import { createPersistence, type Persistence } from './persistence';
-import type { MemberStoreOptions } from './persistence/memberStore';
+import { type MemberStoreOptions, runMatchList, type SummarizeResult } from './persistence/memberStore';
 import { acceptHashedCredentials } from './persistence/seatCredential';
 import { shutdownGracefully } from './persistence/shutdown';
 import { registerLobbyUpdates } from './lobbyUpdates';
 import { createRematchRules, runsBehindFlyProxy } from './rematch';
-import type { SummarizeResult } from './persistence/memberStore';
 
 export interface GameServerOptions {
   games: Game[];
@@ -137,6 +136,8 @@ export async function startGameServer(options: GameServerOptions): Promise<Runni
     .register(server.router as unknown as Parameters<ReturnType<typeof createRematchRules>['register']>[0]);
   const lobbyUpdates = registerLobbyUpdates(server);
   notifyLobby = lobbyUpdates.notify;
+
+  server.router.get('/games/:name', (_ctx, next) => runMatchList(next));
 
   server.router.get('/games/:name/:id/persistence', (ctx) => {
     const body: MatchPersistenceStatus = { endGameUnsaved: persistence.endGameUnsaved(ctx.params.id) };

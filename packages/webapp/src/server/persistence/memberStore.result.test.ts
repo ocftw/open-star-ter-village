@@ -282,7 +282,83 @@ describe('leaving a finished match (END-A3, END-A6)', () => {
   });
 });
 
+describe('an unfinished match everyone left while the database fails', () => {
+  const left = async () => {
+    const made = makeStore();
+    await made.store.connect();
+    await asMember(() => made.store.createMatch('m1', { initialState: makeState(0), metadata: makeMetadata() }));
+    made.sql.failAbandon = true;
+    await clearSeats(made.store);
+    await made.store.wipe('m1');
+    return made;
+  };
+
+  it('never comes back with its old credentials, and is marked once the database recovers', async () => {
+    const { store, sql } = await left();
+    expect(store.status()).toBe('degraded');
+    await wait(15); // a retry failed too
+    expect(await store.fetch('m1', { metadata: true })).toEqual({});
+    expect(await store.listMatches()).toEqual([]);
+    sql.failAbandon = false;
+    await wait(15);
+    expect(sql.rows.get('m1')!.abandoned).toBe(true);
+    expect(store.status()).toBe('on');
+    expect(await store.fetch('m1', { metadata: true })).toEqual({});
+  });
+
+  it('is marked on shutdown, and shutdown reports it when that fails', async () => {
+    const saved = await left();
+    saved.sql.failAbandon = false;
+    expect(await saved.store.flushAndClose()).toBe(true);
+    expect(saved.sql.rows.get('m1')!.abandoned).toBe(true);
+    const lost = await left();
+    expect(await lost.store.flushAndClose()).toBe(false);
+  });
+});
+
 describe('grace period (END-A3, END-A4)', () => {
+  it('does not list a finished match as unfinished while its final write is failing', async () => {
+    const { store, sql } = makeStore();
+    await store.connect();
+    await asMember(() => store.createMatch('m1', { initialState: makeState(0), metadata: makeMetadata() }));
+    sql.failNext(1_000); // writes only: the list can still read the unfinished row
+    await store.setState('m1', makeState(1, { winners: ['0'] }));
+    expect(sql.rows.get('m1')!.is_gameover).toBe(false);
+    expect(await store.listMatches({ where: { isGameover: false } })).toEqual([]);
+    expect(await store.listMatches({ where: { isGameover: true } })).toEqual(['m1']);
+    await store.flushAndClose();
+  });
+
+  it('leaves out a match that ends while an unfinished list waits for the rows', async () => {
+    const { store, sql } = makeStore();
+    await store.connect();
+    await asMember(() => store.createMatch('m1', { initialState: makeState(0), metadata: makeMetadata() }));
+    let release!: (ids: string[]) => void;
+    jest.spyOn(sql, 'listRestorable').mockReturnValueOnce(new Promise((resolve) => { release = resolve; }));
+    const listing = store.listMatches({ where: { isGameover: false } });
+    await store.setState('m1', makeState(1, { winners: ['0'] }));
+    release(['m1']);
+    expect(await listing).toEqual([]);
+  });
+
+  it('forgets an expired row once the database stops listing it', async () => {
+    const { store, sql } = makeStore();
+    await store.connect();
+    await finished(store);
+    now += 25 * HOUR;
+    sql.rows.get('m1')!.updatedAt = now;
+    const { store: next } = makeStore(sql);
+    await next.connect();
+    await next.listMatches();
+    const { expiredRows } = next as unknown as { expiredRows: Map<string, number> };
+    await sweep(next);
+    expect(expiredRows.size).toBe(1);
+    now += 24 * HOUR;
+    await sweep(next);
+    expect(expiredRows.size).toBe(0);
+    expect(await next.listMatches()).toEqual([]);
+  });
+
   it('counts from the end of the game: later writes and restarts do not extend it', async () => {
     const { store, sql } = makeStore();
     await store.connect();

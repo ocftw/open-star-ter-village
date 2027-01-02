@@ -16,6 +16,8 @@ export class FakeMatchesSql implements MatchesSql {
   /** Write transactions attempted, including failed ones. */
   transactionAttempts = 0;
   failAll = false;
+  /** Fail every `markAbandoned`. */
+  failAbandon = false;
   migrateFails = false;
   /** Delay applied to every write transaction (ms). */
   writeDelayMs = 0;
@@ -118,6 +120,7 @@ export class FakeMatchesSql implements MatchesSql {
   }
 
   async markAbandoned(matchID: string): Promise<void> {
+    if (this.failAbandon) throw Object.assign(new Error('fake abandon failure'), { code: '08006' });
     const row = this.rows.get(matchID);
     if (row) row.abandoned = true;
   }

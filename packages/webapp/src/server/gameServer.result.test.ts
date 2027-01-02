@@ -269,6 +269,30 @@ describe('a match that is not there is not created by a sync', () => {
   });
 });
 
+describe('the match list', () => {
+  it.each([['gone', false], ['gone while the database cannot be read', true]])(
+    'still answers with the other rooms when a listed match is %s before the route reads it', async (_n, readsFail) => {
+      const sql = new FakeMatchesSql();
+      const { running, url, lobby, matchID } = await finishedMatch(MEMBER_ENV, sql, true);
+      const { matchID: open } = await lobby.createMatch('finishing', { numPlayers: 2 }, await memberInit());
+      const store = running.persistence.store as MemberPostgresStore;
+      const list = store.listMatches.bind(store);
+      const real = Date.now.bind(Date);
+      let listed: string[] = [];
+      store.listMatches = async (opts) => {
+        listed = await list(opts);
+        jest.spyOn(Date, 'now').mockImplementation(() => real() + 25 * 3_600_000);
+        await (store as unknown as { sweepAbandoned(): Promise<void> }).sweepAbandoned();
+        if (readsFail) sql.failReadsNext(1);
+        return listed;
+      };
+      const response = await fetch(`${url}/games/finishing`);
+      expect(listed).toEqual(expect.arrayContaining([matchID, open]));
+      expect(response.status).toBe(200);
+      expect((await response.json()).matches.map((match: { matchID: string }) => match.matchID)).toEqual([open]);
+    });
+});
+
 describe('a finished match keeps its gameover and its host', () => {
   it('reports gameover when the last move lands while Play again is creating the next room, and somebody then leaves', async () => {
     const { running, url, lobby, matchID, alice, creds } = await ongoingMatch(MEMBER_ENV, new FakeMatchesSql());
