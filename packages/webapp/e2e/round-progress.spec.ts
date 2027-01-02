@@ -1,43 +1,7 @@
 import { expect, test, type Page } from '@playwright/test';
-import { confirmButton, endTurnButton, dismissRoundStartOverlay, selectDevPerspective, type DevPerspective, openActionPanel } from './devTools';
+import { startThreeProjects } from './devTools';
 
-// Round 1 of /dev?seed=e2e-2: three players start a project each (as contribute-flow.spec.ts does),
-// which rolls the table into round 2 of 6 (three players → 5 events + the end-game round).
-const setups = [
-  ['player1', '37hg6q', '6tgd3p'],
-  ['player2', 'edfu208', 'qm86c4o'],
-  ['player3', 'i2n71f', '1ts8gf8'],
-] as const satisfies readonly (readonly [DevPerspective, string, string])[];
-
-const panel = (page: Page) => page.getByTestId('context-action');
 const progress = (page: Page) => page.getByTestId('round-progress');
-
-async function startThreeProjects(page: Page) {
-  await page.goto('/dev?seed=e2e-2');
-  await dismissRoundStartOverlay(page);
-  await expect(progress(page)).toHaveAccessibleName('第 1 輪，共 6 輪 · Round 1 of 6');
-  for (let index = 0; index < setups.length; index++) {
-    const [perspective, handId, jobId] = setups[index];
-    await dismissRoundStartOverlay(page);
-    await selectDevPerspective(page, perspective);
-    await dismissRoundStartOverlay(page);
-    await expect(panel(page)).toHaveAttribute('data-mode', 'idle');
-    await openActionPanel(page);
-    await page.getByTestId('action-createProject').click();
-    await page.getByTestId(`hand-card-${handId}`).click();
-    await page.getByTestId(`job-card-${jobId}`).click();
-    await confirmButton(page).click();
-    await expect(page.getByTestId(`project-slot-${index}`)).toBeVisible();
-    await openActionPanel(page);
-    await endTurnButton(page).click();
-    await confirmButton(page).click();
-    await expect(panel(page)).toHaveCount(0);
-  }
-  await dismissRoundStartOverlay(page);
-  await selectDevPerspective(page, 'player1');
-  await dismissRoundStartOverlay(page);
-  await expect(panel(page)).toHaveAttribute('data-mode', 'idle');
-}
 
 test('round progress reads 回合 2 / 6 on desktop and mobile after three projects (#553)', async ({ page }) => {
   await page.setViewportSize({ width: 1280, height: 800 });

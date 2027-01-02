@@ -70,3 +70,38 @@ export async function openActionPanel(page: Page): Promise<void> {
 
 /** 結束我的回合: the dock button on mobile (#521, exactly one), the panel footer button on desktop. */
 export const endTurnButton = (page: Page) => page.locator('[data-testid="dock-end-turn"], [data-testid="end-turn"]');
+
+// Round 1 of /dev?seed=e2e-2: three players start a project each (as contribute-flow.spec.ts does),
+// which rolls the table into round 2 of 6 (three players → 5 events + the end-game round).
+const setups = [
+  ['player1', '37hg6q', '6tgd3p'],
+  ['player2', 'edfu208', 'qm86c4o'],
+  ['player3', 'i2n71f', '1ts8gf8'],
+] as const satisfies readonly (readonly [DevPerspective, string, string])[];
+
+export async function startThreeProjects(page: Page) {
+  await page.goto('/dev?seed=e2e-2');
+  await dismissRoundStartOverlay(page);
+  await expect(page.getByTestId('round-progress')).toHaveAccessibleName('第 1 輪，共 6 輪 · Round 1 of 6');
+  for (let index = 0; index < setups.length; index++) {
+    const [perspective, handId, jobId] = setups[index];
+    await dismissRoundStartOverlay(page);
+    await selectDevPerspective(page, perspective);
+    await dismissRoundStartOverlay(page);
+    await expect(page.getByTestId('context-action')).toHaveAttribute('data-mode', 'idle');
+    await openActionPanel(page);
+    await page.getByTestId('action-createProject').click();
+    await page.getByTestId(`hand-card-${handId}`).click();
+    await page.getByTestId(`job-card-${jobId}`).click();
+    await confirmButton(page).click();
+    await expect(page.getByTestId(`project-slot-${index}`)).toBeVisible();
+    await openActionPanel(page);
+    await endTurnButton(page).click();
+    await confirmButton(page).click();
+    await expect(page.getByTestId('context-action')).toHaveCount(0);
+  }
+  await dismissRoundStartOverlay(page);
+  await selectDevPerspective(page, 'player1');
+  await dismissRoundStartOverlay(page);
+  await expect(page.getByTestId('context-action')).toHaveAttribute('data-mode', 'idle');
+}

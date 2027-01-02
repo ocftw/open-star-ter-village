@@ -484,6 +484,20 @@ button {
   min-width: 0;
   border-radius: var(--radius-sm);
 }
+/* The steppers take most of a narrow card: tighter gaps leave room for the name. */
+.project-card__jobs--stepping .project-card__progress-row {
+  gap: 4px;
+}
+/* Four characters wide for every job, so the progress bars start at one line. */
+.project-card__job-name {
+  flex: 0 1 4em;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 11px;
+  font-weight: 700;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 /* Figma JobHint: dashed orange rounded rect with peach fill. */
 .project-card__progress-row--hinted {
   margin: -3px -5px;

@@ -240,6 +240,14 @@ describe('BoardProjectSlot card content', () => {
     expect(container.querySelectorAll('.job-char[title]').length).toBe(0);
   });
 
+  it('shows a job without a picture as text, once', () => {
+    const { getAllByText, queryByTestId } = renderVisualSlot({
+      slot: { ...visualSlot, card: { ...visualSlot.card!, requirements: { 測試職業: 2 } }, contributions: [] },
+    });
+    expect(getAllByText('測試職業')).toHaveLength(1);
+    expect(queryByTestId('job-name')).toBeNull();
+  });
+
   it('only marks the current player’s own project', () => {
     const { queryByText } = renderVisualSlot({ playerID: '1' });
     expect(queryByText('YOUR PROJECT')).toBeNull();
@@ -267,7 +275,8 @@ describe.each([1280, 390])('BoardProjectSlot visual states at %ipx', (width) => 
       );
       expect(stateClasses).toEqual([`project-card--${visualState}`]);
       expect(container.querySelector('[data-testid^="project-slot-"]')).toBe(card);
-      expect(within(card).getAllByTestId('contribution-controls')).toHaveLength(3);
+      // No steppers, so no row gives up room for them.
+      expect(within(card).queryAllByTestId('contribution-controls')).toHaveLength(0);
       // JSDOM has no layout: exercise the responsive hook; shots.mjs checks real overflow.
       expect(card.classList.contains('project-card--compact')).toBe(true);
       expect(card.parentElement!.style.width).toBe(`${width}px`);
@@ -396,6 +405,7 @@ describe('BoardProjectSlot interactions', () => {
     const hintedRow = getByTestId('profession-target-視覺設計');
     expect(hintedRow.classList.contains('project-card__progress-row--hinted')).toBe(false);
     expect(hintedRow.getAttribute('aria-pressed')).toBe('false');
+    expect(within(hintedRow).getAllByText('視覺設計')).toHaveLength(1);
     expect(hintedRow.closest('button')).toBeNull();
     expect(getByTestId('profession-target-社群行銷').getAttribute('aria-pressed')).toBe('true');
     expect(queryByTestId('profession-target-工程師')).toBeNull();
