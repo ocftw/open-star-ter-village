@@ -37,6 +37,12 @@ export interface SeatsSql {
    * deletes the link when the credential changes, so it must be carried over.
    */
   joinRequestOf(tx: Tx, matchID: string, playerID: string, userID: string): Promise<string | null>;
+  /**
+   * Delete the match's links made for any credential but these, before the
+   * matches row changes: a link older than the hash column goes by the
+   * credential its seat still has there.
+   */
+  keepOnly(tx: Tx, matchID: string, credentialHashes: string[]): Promise<void>;
   link(
     tx: Tx, matchID: string, playerID: string, userID: string,
     claim?: { joinRequest?: string; credentialHash?: string; keepJoinRequest?: boolean; carriedJoinRequest?: string | null },
@@ -59,6 +65,16 @@ export class SequelizeSeatsSql implements SeatsSql {
       { bind: [matchID, playerID, userID], type: QueryTypes.SELECT, transaction: tx as Transaction },
     );
     return rows[0]?.join_request_hash ?? null;
+  }
+
+  async keepOnly(tx: Tx, matchID: string, credentialHashes: string[]): Promise<void> {
+    await this.sequelize.query(
+      `delete from match_seats s using matches m
+        where s.match_id = $1 and m.match_id = s.match_id
+          and coalesce(s.credential_hash, osv_seat_credential_key(m.metadata->'players'->s.player_id->>'credentials'))
+            <> all($2::text[])`,
+      { bind: [matchID, credentialHashes], transaction: tx as Transaction },
+    );
   }
 
   async link(

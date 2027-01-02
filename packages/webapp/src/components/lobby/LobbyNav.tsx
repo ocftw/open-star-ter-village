@@ -53,6 +53,7 @@ export default function LobbyNav({
               <details className="lobby-member">
                 <summary className="lobby-nickname">{member.nickname}</summary>
                 <form className="lobby-member-menu" action={member.signOut}>
+                  <Link href="/me/matches">對戰紀錄 · My matches</Link>
                   <Link href="/account">帳號 · Account</Link>
                   <StickerButton type="submit" variant="ghost" size="sm">登出 · Sign out</StickerButton>
                 </form>

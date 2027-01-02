@@ -2,6 +2,7 @@ import type { Server, State } from 'boardgame.io';
 import * as Sentry from '@sentry/node';
 import { GAME_VERSION } from '@/game/gameVersion';
 import { FakeMatchesSql } from './fakeMatchesSql';
+import { FakeSeatsSql } from './fakeSeatsSql';
 import { hostIdentity } from './hostToken';
 import { storedCredential } from './seatCredential';
 import { REMATCH } from '../rematch';
@@ -43,6 +44,7 @@ function makeStore(sql = new FakeMatchesSql(), overrides: Partial<ConstructorPar
     backgroundRetryMaxMs: 20,
     reconnectMs: 5,
     sql,
+    seats: new FakeSeatsSql(),
     ...overrides,
   });
   return { store, sql };

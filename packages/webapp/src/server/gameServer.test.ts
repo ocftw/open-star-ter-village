@@ -38,13 +38,13 @@ const counter: Game<{ n: number }> = {
 const servers: RunningGameServer[] = [];
 const clients: { stop(): void }[] = [];
 
-async function start(games: Game[], env: Record<string, string | undefined>, sql?: FakeMatchesSql, seats?: FakeSeatsSql) {
+async function start(games: Game[], env: Record<string, string | undefined>, sql?: FakeMatchesSql, seats = new FakeSeatsSql()) {
   const running = await startGameServer({
     games,
     port: 0,
     origins: [],
     env,
-    storeOverrides: sql ? { sql, ...(seats ? { seats } : {}), endGameRetryDelaysMs: [1], backgroundRetryMs: 30, backgroundRetryMaxMs: 60 } : {},
+    storeOverrides: sql ? { sql, seats, endGameRetryDelaysMs: [1], backgroundRetryMs: 30, backgroundRetryMaxMs: 60 } : {},
   });
   servers.push(running);
   const url = `http://localhost:${running.port}`;

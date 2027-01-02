@@ -48,7 +48,7 @@ test('shows the member nickname, account menu and saved contact choice', async (
   expect(markup).toContain('value="村民"');
   expect(markup).toContain('Opt out');
   expect(markup).toContain('Sign out');
-  expect(markup).not.toContain('My matches');
+  expect(markup).toContain('對戰紀錄 · My matches');
 });
 
 test('shows the unavailable notice without looking up a session or touching SQL in off mode', async () => {

@@ -19,7 +19,7 @@ import { seatCredentialHash } from './seatsSql';
 import { hostIdentity } from './hostToken';
 import { MemberPostgresStore, StaleStateError } from './memberStore';
 import { issueTestHostToken } from './testHostToken';
-import { ONGOING_SEATS_SQL } from '../members/memberMatches';
+import { MATCH_HISTORY_SQL, ONGOING_SEATS_SQL } from '../members/memberMatches';
 import { startSlowConnectProxy } from './slowConnectProxy';
 
 jest.mock('@sentry/node', () => ({ captureException: jest.fn(), init: jest.fn(), flush: jest.fn() }));
@@ -189,7 +189,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     await second.flushAndClose();
     expect(await q('select id from osv_schema_migrations order by id')).toEqual([
       { id: '0001_matches' }, { id: '0002_member_accounts' }, { id: '0003_match_seats' },
-      { id: '0004_match_seat_credential_hash' }, { id: '0005_match_log_and_hashed_credentials' },
+      { id: '0004_match_seat_credential_hash' }, { id: '0005_match_log_and_hashed_credentials' }, { id: '0006_keep_finished_match_seats' },
     ]);
 
     const columns = await q<{ column_name: string; data_type: string; is_nullable: string }>(
@@ -603,7 +603,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
       const before = JSON.stringify(await cq('select * from matches order by match_id'));
       await run();
       expect(JSON.stringify(await cq('select * from matches order by match_id'))).toBe(before);
-      expect(await cq('select count(*)::int as n from osv_schema_migrations')).toEqual([{ n: 5 }]);
+      expect(await cq('select count(*)::int as n from osv_schema_migrations')).toEqual([{ n: MIGRATIONS.length }]);
     });
 
     const setPlayers = (id: string, players: object) =>
@@ -875,6 +875,201 @@ describeDb('PostgreSQL persistence (real database)', () => {
     });
   });
 
+  describe('match history (#574)', () => {
+    const historyStore = () => new MemberPostgresStore({
+      databaseUrl: appUrl, resumeWindowHours: 24, endGameRetryDelaysMs: [10], backgroundRetryMs: 50, backgroundRetryMaxMs: 50, reconnectMs: 50, summarizeResult,
+    });
+    const final = (): State => {
+      const state = initial();
+      return { ...state, G: { table: { scoreBoard: { '0': 3, '1': 8 } } }, ctx: { ...state.ctx, gameover: { winners: ['1'] } }, _stateID: 1 } as State;
+    };
+    const revoke = () => q(`revoke update on matches from ${APP_ROLE}`);
+    const grant = () => q(`grant update on matches to ${APP_ROLE}`);
+    afterEach(grant);
+
+    /** A stored match with member-1 in seat 0 and member-2 in seat 1, both linked. */
+    async function seated(id: string) {
+      const store = historyStore();
+      await store.connect();
+      await hostIdentity.run({ userId: 'member-1' }, () => store.createMatch(id, { initialState: initial(), metadata: metadata() }));
+      for (const [seat, user] of [[0, 'member-1'], [1, 'member-2']] as const) {
+        const staged = structuredClone((await store.fetch(id, { metadata: true })).metadata!);
+        staged.players[seat] = { id: seat, name: `P${seat}`, credentials: `${SEAT_SENTINEL}-${id}-${seat}` };
+        await store.saveMemberSeat(id, String(seat), user, { metadata: staged });
+        // A change made in the same tick as the end of a seat write waits for the next write; requests never are.
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      /** What the stock leave route does: clear the seat in place, then save or wipe. */
+      const leave = async (seat: number) => {
+        const current = (await store.fetch(id, { metadata: true })).metadata!;
+        delete current.players[seat].name;
+        delete current.players[seat].credentials;
+        if (Object.values(current.players).some(({ name }) => name)) await store.setMetadata(id, current);
+        else await store.wipe(id);
+      };
+      return { store, leave };
+    }
+    const users = async (id: string) =>
+      (await q<{ user_id: string }>('select user_id from match_seats where match_id = $1 order by user_id', [id])).map((row) => row.user_id);
+    const abandoned = async (id: string) =>
+      (await q<{ done: boolean }>('select abandoned_at is not null as done from matches where match_id = $1', [id]))[0].done;
+    const history = async (user: string, limit = 21, offset = 0) => admin.query(MATCH_HISTORY_SQL, [user, 24, GAME_VERSION, limit, offset]);
+
+    it('drops the link of a mid-game leave, and keeps those of players who leave after the end, the last one too', async () => {
+      const mid = await seated('hist-mid');
+      await mid.leave(1);
+      expect(await users('hist-mid')).toEqual(['member-1']);
+      await mid.store.setState('hist-mid', final());
+      expect(await users('hist-mid')).toEqual(['member-1']);
+
+      const end = await seated('hist-end');
+      await end.store.setState('hist-end', final());
+      await end.leave(0);
+      await end.leave(1);
+      expect(await users('hist-end')).toEqual(['member-1', 'member-2']);
+      expect(await abandoned('hist-end')).toBe(false);
+      await Promise.all([mid.store.flushAndClose(), end.store.flushAndClose()]);
+    });
+
+    it('drops the link of a mid-game leave that was not saved when the next write is the final state', async () => {
+      const { store, leave } = await seated('hist-lost-leave');
+      await revoke();
+      await leave(1);
+      expect(await users('hist-lost-leave')).toEqual(['member-1', 'member-2']);
+      await store.setState('hist-lost-leave', final());
+      await grant();
+      await until(async () => (await users('hist-lost-leave')).length === 1);
+      expect(await users('hist-lost-leave')).toEqual(['member-1']);
+      await store.flushAndClose();
+    });
+
+    it('drops every link with the abandoned mark when the last player leaves an unfinished match, also after a failure', async () => {
+      const { store, leave } = await seated('hist-wipe');
+      await leave(1);
+      await revoke();
+      await leave(0);
+      expect(await users('hist-wipe')).toEqual(['member-1']);
+      expect(await abandoned('hist-wipe')).toBe(false);
+      await grant();
+      await until(() => abandoned('hist-wipe'));
+      expect(await users('hist-wipe')).toEqual([]);
+      await store.flushAndClose();
+    });
+
+    it.each([
+      ['', ''],
+      [', with links older than the credential hash', "update match_seats set credential_hash = null where match_id = 'hist-promote'"],
+    ])('moves the link of a promoted player when the old host\'s leave was not saved before the final state%s', async (_name, age) => {
+      await q("delete from matches where match_id = 'hist-promote'");
+      const { store } = await seated('hist-promote');
+      if (age) await q(age);
+      await revoke();
+      const current = (await store.fetch('hist-promote', { metadata: true })).metadata!;
+      current.players[0] = { ...current.players[1], id: 0, data: { promotedFromSeat: '1' } };
+      current.players[1] = { id: 1 };
+      await store.setMetadata('hist-promote', current);
+      await store.setState('hist-promote', final());
+      await grant();
+      await until(() => !store.endGameUnsaved('hist-promote'));
+      expect(await q("select player_id, user_id from match_seats where match_id = 'hist-promote'")).toEqual([{ player_id: '0', user_id: 'member-2' }]);
+      await store.flushAndClose();
+    });
+
+    it('keeps the link of a member who moved the seat to another device after the end', async () => {
+      const { store, leave } = await seated('hist-move');
+      await revoke();
+      await store.setState('hist-move', final());
+      await grant();
+      const staged = structuredClone((await store.fetch('hist-move', { metadata: true })).metadata!);
+      staged.players[0].credentials = `${SEAT_SENTINEL}-moved`;
+      await store.saveMemberSeat('hist-move', '0', 'member-1', { metadata: staged });
+      await until(() => !store.endGameUnsaved('hist-move'));
+      await leave(0);
+      expect(await users('hist-move')).toEqual(['member-1', 'member-2']);
+      await store.flushAndClose();
+    });
+
+    it('lists only the member\'s own matches, newest first, with no credentials or member IDs (HIST-A2, HIST-A5)', async () => {
+      await q('delete from matches');
+      const a = await seated('hist-a');
+      const b = await seated('hist-b');
+      await b.store.setState('hist-b', final());
+      await b.store.flushAndClose();
+      await a.leave(1);
+      await a.store.flushAndClose();
+      await q("update matches set created_at = now() - interval '1 hour' where match_id = 'hist-a'");
+
+      const mine = await history('member-1');
+      expect(mine.rows.map((row) => [row.match_id, row.is_gameover, row.player_id])).toEqual([['hist-b', true, '0'], ['hist-a', false, '0']]);
+      expect((await history('member-2')).rows.map((row) => row.match_id)).toEqual(['hist-b']);
+      expect((await history('member-3')).rows).toEqual([]);
+      expect((await history('member-1', 1, 1)).rows.map((row) => row.match_id)).toEqual(['hist-a']);
+      expect(JSON.stringify(mine.rows)).not.toMatch(new RegExp(`credentials|member-\\d|${SEAT_SENTINEL}|sha256`));
+    });
+
+    it('calls a match ongoing only while the link is for the seat\'s current credential (HIST-A4)', async () => {
+      await q('delete from matches');
+      const { store } = await seated('hist-live');
+      await store.flushAndClose();
+      const both = async () => [
+        (await history('member-1')).rows.map((row) => row.resumable),
+        (await admin.query(ONGOING_SEATS_SQL, ['member-1', 24, GAME_VERSION])).rows.length,
+      ];
+      expect(await both()).toEqual([[true], 1]);
+      for (const hash of ["'other'", 'null']) {
+        await q(`update match_seats set credential_hash = ${hash} where match_id = 'hist-live' and user_id = 'member-1'`);
+        expect(await both()).toEqual([[false], 0]);
+      }
+    });
+
+    it('does not list a room a guest opened (HIST-A6)', async () => {
+      await q('delete from matches');
+      const { lobby } = await start(memberEnv());
+      const { matchID } = await lobby.createMatch('counter', { numPlayers: 2 });
+      const token = await issueTestHostToken(new TextEncoder().encode(SECRET), { sub: 'member-1' });
+      await lobby.joinMatch('counter', matchID, { playerID: '0', playerName: 'Alice' }, { headers: { Authorization: `Bearer ${token}` } });
+      expect((await history('member-1')).rows).toEqual([]);
+    });
+
+    it('upgrades a database that has the 0005 trigger, and leaves the links of older abandoned matches', async () => {
+      const name = `${DB_NAME}_hist`;
+      await admin.query(`create database ${name}`);
+      const old = new PgClient({ connectionString: withDatabase(BASE_URL!, name) });
+      await old.connect();
+      try {
+        const before = MIGRATIONS.findIndex(({ id }) => id === '0006_keep_finished_match_seats');
+        await old.query('create table osv_schema_migrations (id text primary key, applied_at timestamptz not null default now())');
+        for (const migration of MIGRATIONS.slice(0, before)) {
+          await old.query(migration.sql);
+          await old.query('insert into osv_schema_migrations (id) values ($1)', [migration.id]);
+        }
+        await old.query("insert into users (id) values ('member-1')");
+        const add = async (id: string, gameover: boolean) => {
+          await old.query(`insert into matches (match_id, game_name, game_version, host_user_id, state, initial_state, metadata, state_id, is_gameover)
+            values ($1, 'counter', $2, 'member-1', '{}', '{}', $3, 0, $4)`,
+          [id, GAME_VERSION, JSON.stringify({ players: { 0: { id: 0, name: 'A', credentials: storedCredential(id) } } }), gameover]);
+          await old.query("insert into match_seats (match_id, player_id, user_id, credential_hash) values ($1, '0', 'member-1', $2)", [id, seatCredentialHash(id)]);
+        };
+        const clear = (id: string) => old.query(`update matches set metadata = '{"players": {"0": {"id": 0}}}' where match_id = $1`, [id]);
+        const linked = async () => (await old.query('select match_id from match_seats order by match_id')).rows.map((row) => row.match_id);
+        await add('before', true);
+        await add('after', true);
+        await add('unfinished', false);
+        await add('abandoned', false);
+        await old.query("update matches set abandoned_at = now() where match_id = 'abandoned'");
+        await clear('before');
+        expect(await linked()).toEqual(['abandoned', 'after', 'unfinished']);
+
+        await applyMigrations((sql, bind) => old.query(sql, bind), async (sql) => (await old.query(sql)).rows);
+        await clear('after');
+        await clear('unfinished');
+        expect(await linked()).toEqual(['abandoned', 'after']);
+      } finally {
+        await old.end();
+        await admin.query(`drop database if exists ${name} with (force)`);
+      }
+    });
+  });
 });
 
 function initial(): State {

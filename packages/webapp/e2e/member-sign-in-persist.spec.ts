@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { Pool } from 'pg';
 import { verifyHostToken, readHostTokenSecret } from '../src/server/persistence/hostToken';
-import { dismissRoundStartOverlay } from './devTools';
+import { choosePlayerCount, dismissRoundStartOverlay } from './devTools';
 
 const gameName = 'OpenStarTerVillage';
 const sharedGameOrigin = `http://localhost:${process.env.PLAYWRIGHT_GAME_SERVER_PORT ?? '3001'}`;
@@ -62,7 +62,7 @@ async function evidence(page: Page, file: string) {
 }
 
 async function createMatch(page: Page) {
-  await page.getByRole('group', { name: /players/i }).getByRole('button', { name: '2', exact: true }).click();
+  await choosePlayerCount(page, '2');
   await page.getByRole('button', { name: /建立房間/ }).click();
   await expect(page).toHaveURL(/\/game\/[^/]+$/);
   return new URL(page.url()).pathname.split('/').at(-1)!;
@@ -295,7 +295,7 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
     await expect(page.getByLabel(/player name/i)).toHaveValue('預備村長');
 
     await page.locator('.lobby-nickname').click();
-    await expect(page.getByRole('link', { name: /my matches/i })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /my matches/i })).toHaveAttribute('href', '/me/matches');
     await page.getByRole('link', { name: /account/i }).click();
     const edit = page.getByRole('textbox', { name: /nickname/i });
     await expect(edit).toHaveValue(nickname);
