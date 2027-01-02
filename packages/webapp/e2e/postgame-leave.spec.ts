@@ -37,6 +37,7 @@ test('leaving after game over preserves named results for the remaining player',
   try {
     clients.forEach((client) => client.start());
     await expect.poll(() => clients.every((client) => client.getState()?.isConnected)).toBe(true);
+    // The dialog names the winners from the scoreboard (0 to 0 to 0 here), not from this payload.
     clients[0].events.endGame!({ winners: ['0'] });
     await expect.poll(() => clients.every((client) => Boolean(client.getState()?.ctx.gameover))).toBe(true);
 
@@ -47,7 +48,7 @@ test('leaving after game over preserves named results for the remaining player',
       return context.newPage();
     }));
     await Promise.all(pages.map((page) => page.goto(`/game/${matchID}`)));
-    await expect(pages[0].getByText(/Alice 獲勝/)).toBeVisible();
+    await expect(pages[0].getByText('平手：Alice、Bob、Carol')).toBeVisible();
     await Promise.all(pages.map(dismissRoundStartOverlay));
     await pages[0].getByText(/關閉，查看最終盤面/).click();
     await pages[0].getByTestId('header-leave').click();
@@ -55,7 +56,7 @@ test('leaving after game over preserves named results for the remaining player',
     await expect(pages[0]).toHaveURL(/\/lobby$/);
 
     await pages[1].reload();
-    await expect(pages[1].getByText(/Alice 獲勝/)).toBeVisible();
+    await expect(pages[1].getByText('平手：Alice、Bob、Carol')).toBeVisible();
     await expect(pages[1].getByTestId('round-start-overlay')).toHaveCount(0);
     await dismissRoundStartOverlay(pages[1]);
     await expect(pages[1].getByLabel('遊戲結束').getByText('Alice', { exact: true })).toBeVisible();

@@ -11,7 +11,7 @@ const lobby = new LobbyClient({ server });
 /** Close the results dialog, then reopen it from the game-over note (#478). */
 async function reopenResultsFromNote(page: Page, shot: string) {
   const results = page.getByLabel('遊戲結束');
-  await expect(results.getByText(/Alice 獲勝/)).toBeVisible();
+  await expect(results.getByText('平手：Alice、Bob、Carol')).toBeVisible();
   await expect(page.getByTestId('round-start-overlay')).toHaveCount(0);
   await dismissRoundStartOverlay(page);
   await page.getByText(/關閉，查看最終盤面/).click();
@@ -24,7 +24,7 @@ async function reopenResultsFromNote(page: Page, shot: string) {
   await page.screenshot({ path: `test-results/${shot}`, fullPage: true });
 
   await note.getByTestId('show-game-results').click();
-  await expect(results.getByText(/Alice 獲勝/)).toBeVisible();
+  await expect(results.getByText('平手：Alice、Bob、Carol')).toBeVisible();
 }
 
 test('after game over, players and observers see 遊戲結束 and can reopen the results', async ({ browser }) => {
@@ -51,6 +51,7 @@ test('after game over, players and observers see 遊戲結束 and can reopen the
   try {
     clients.forEach(client => client.start());
     await expect.poll(() => clients.every(client => client.getState()?.isConnected)).toBe(true);
+    // The dialog names the winners from the scoreboard (0 to 0 to 0 here), not from this payload.
     clients[0].events.endGame!({ winners: ['0'] });
     await expect.poll(() => clients.every(client => Boolean(client.getState()?.ctx.gameover))).toBe(true);
 
