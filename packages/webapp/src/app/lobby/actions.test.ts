@@ -37,6 +37,14 @@ describe('getLobbyStatus / toVisibleMatch (#420 abandoned-match lobby filter)', 
     expect(toVisibleMatch(match)).toBeNull();
   });
 
+  it('does not throw for a seat whose name is not a string, and still lists the other rooms', () => {
+    const broken = makeMatch([startedHost, { name: { nested: true } as never }, { name: 7 as never }]);
+    const fine = makeMatch([startedHost, { name: 'Bob' }, { name: 'Carol' }]);
+    expect(() => getLobbyStatus(broken)).not.toThrow();
+    expect([broken, fine].map(toVisibleMatch).filter(Boolean)).toHaveLength(1);
+    expect(toVisibleMatch(fine)?.status).toBe('In Progress');
+  });
+
   it('hides finished matches', () => {
     const match = makeMatch([startedHost, { name: 'Bob' }, { name: 'Carol' }], {
       gameover: { winners: ['0'] },

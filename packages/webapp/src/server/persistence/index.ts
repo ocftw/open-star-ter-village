@@ -4,6 +4,7 @@ import { readHostTokenSecret } from './hostToken';
 import { MemberPostgresStore, type MemberStoreOptions } from './memberStore';
 import { SafeSocketIO } from '../safeSocketIO';
 import { PersistentSocketIO } from './persistentMaster';
+import type { MatchResult } from '@/game/core/summarizeResult';
 
 export type PersistenceStatus = 'on' | 'off' | 'degraded';
 
@@ -17,6 +18,8 @@ export interface Persistence {
   transport: SocketIO;
   status(): PersistenceStatus;
   endGameUnsaved(matchID: string): boolean;
+  /** A finished member match's result; undefined when there is none. Throws when the database cannot be read. */
+  readResult(matchID: string): Promise<MatchResult | undefined>;
   /** Finish in-flight and pending latest-state writes, then close. True when nothing is left unsaved. */
   close(): Promise<boolean>;
 }
@@ -40,6 +43,7 @@ export function createPersistence(
       transport: new SafeSocketIO(),
       status: () => 'off',
       endGameUnsaved: () => false,
+      readResult: async () => undefined,
       close: async () => true,
     };
   }
@@ -58,6 +62,7 @@ export function createPersistence(
     transport: new PersistentSocketIO(),
     status: () => store.status(),
     endGameUnsaved: (matchID) => store.endGameUnsaved(matchID),
+    readResult: (matchID) => store.readResult(matchID),
     close: () => store.flushAndClose(),
   };
 }

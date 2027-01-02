@@ -120,6 +120,8 @@ export const clientIp = (ctx: { ip: string; get(field: string): string }, trustF
 /** Fly sets `FLY_APP_NAME` in every Machine's environment; read once at startup. */
 export const runsBehindFlyProxy = (env: Record<string, string | undefined>) => Boolean(env.FLY_APP_NAME);
 
+export const GAME_ENDED_MESSAGE = '這局已經結束 · This game has ended.';
+
 const isSeated = (player: PlayerMetadata | undefined) => Boolean(player?.name);
 
 export function createRematchRules(
@@ -170,7 +172,8 @@ export function createRematchRules(
 
   /** Original host declined: the earliest seated joiner (if any) takes the host seat. */
   async function resolveDecline(matchID: string, metadata: Metadata, rematch: Rematch) {
-    if (rematch.hostResolved || rematch.hostDeclined) return;
+    // A finished match keeps its seats and host (and with the host, its stored result).
+    if (rematch.hostResolved || rematch.hostDeclined || metadata.gameover !== undefined) return;
     rematch.hostDeclined = true;
     const first = rematch.joins.find(({ seat, credential }) => metadata.players[Number(seat)]?.credentials === credential);
     if (first) {
@@ -358,15 +361,22 @@ export function createRematchRules(
     const hostChange = metadata[REMATCH_HOST_CHANGE];
     if (store && member && (hostChange ? hostChange.userId : db.hostUserId?.(matchID))) {
       try {
-        await store.saveMemberSeat(matchID, seat, member, { metadata, joinRequest });
+        await inMatchQueue(matchID, async () => {
+          await refuseFinished(ctx, matchID);
+          await store.saveMemberSeat(matchID, seat!, member, { metadata, joinRequest });
+        });
       } catch (error) {
+        if ((error as { status?: number }).status === 409 && (error as { message?: string }).message === GAME_ENDED_MESSAGE) throw error;
         seatError(ctx, error);
       }
       // Only after the transaction committed: a refused or rolled-back join
       // changed nothing a lobby client could see.
       onSeatsChanged();
     } else {
-      await db.setMetadata(matchID, metadata);
+      await inMatchQueue(matchID, async () => {
+        await refuseFinished(ctx, matchID);
+        await db.setMetadata(matchID, metadata);
+      });
     }
     ctx.body = { playerID: seat, playerCredentials };
   }
@@ -465,6 +475,17 @@ export function createRematchRules(
         link.credential_hash !== credentialKey(player.credentials)) return undefined;
     return { metadata, playerID: link.player_id, player };
   }
+
+  /**
+   * Refuse a join once the game is over. The metadata's `gameover` decides the
+   * first time; inside the match queue (where the moves run) the state decides
+   * again, so a join that waited for the last move cannot seat anyone. Any
+   * value counts, `null` and `false` too.
+   */
+  const refuseFinished = async (ctx: Ctx, matchID: string) => {
+    const { state } = await db.fetch(matchID, { state: true });
+    if (state && state.ctx.gameover !== undefined) ctx.throw(409, GAME_ENDED_MESSAGE);
+  };
 
   const inMatchQueue = <T>(matchID: string, run: () => Promise<T>) =>
     matchQueue ? matchQueue(matchID).add(run) : run();
@@ -672,6 +693,7 @@ export function createRematchRules(
         const metadata = await fetchMetadata(ctx.params.id);
         if (!metadata) return next();
         if (metadata.gameName !== ctx.params.name) return ctx.throw(404, 'Match not found');
+        if (metadata.gameover !== undefined) return ctx.throw(409, GAME_ENDED_MESSAGE);
         const rematch = metadata[REMATCH];
         if (rematch) await expireGrace(ctx.params.id, metadata, rematch);
         const member = currentHostUserId();
@@ -681,7 +703,10 @@ export function createRematchRules(
           return ctx.throw(401, '無法驗證會員身分，請再試一次 · Could not verify member sign-in. Try again.');
         }
         if (rematch || (memberHosted && member)) return join(ctx, ctx.params.id, metadata, rematch);
-        return next();
+        return inMatchQueue(ctx.params.id, async () => {
+          await refuseFinished(ctx, ctx.params.id);
+          return next();
+        });
       }));
       router.post('/games/:name/:id/leave', (_ctx, next) => serialize(next));
       // These read and write the same seat metadata as a seat move.

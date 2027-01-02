@@ -38,10 +38,12 @@ jest.mock('@/lib/matchPersistence', () => ({
 
 const CREDS_KEY = 'open-star-ter-village.match-credentials.room-1';
 
-const makeContext = (overrides?: { isMultiplayer?: boolean; gameover?: unknown; playerID?: string | null }) =>
+const makeContext = (overrides?: {
+  isMultiplayer?: boolean; gameover?: unknown; playerID?: string | null; scoreBoard?: Record<string, number>;
+}) =>
   ({
-    G: { table: { scoreBoard: { '0': 12, '1': 9, '2': 12 } } },
-    ctx: { gameover: overrides?.gameover ?? { winners: ['0', '2'] } },
+    G: { table: { scoreBoard: overrides?.scoreBoard ?? { '0': 12, '1': 9, '2': 12 } } },
+    ctx: { gameover: overrides && 'gameover' in overrides ? overrides.gameover : { winners: ['0', '2'] } },
     playerID: overrides?.playerID === undefined ? '0' : overrides.playerID,
     matchID: 'room-1',
     isMultiplayer: overrides?.isMultiplayer ?? true,
@@ -72,7 +74,7 @@ describe('GameOverDialog (#419 end-game modal)', () => {
   });
 
   it('uses the saved public name when a finished player has left', () => {
-    const context = makeContext({ gameover: { winners: ['1'] } });
+    const context = makeContext({ gameover: { winners: ['1'] }, scoreBoard: { '0': 3, '1': 9, '2': 5 } });
     context.matchData = [
       { id: 0, name: 'Alice' },
       { id: 1, data: { displayName: 'Bob' } },
@@ -81,6 +83,27 @@ describe('GameOverDialog (#419 end-game modal)', () => {
     const { getByText } = render(<GameOverDialog gameContext={context} open onClose={jest.fn()} />);
 
     expect(getByText(/Bob 獲勝/)).toBeTruthy();
+  });
+
+  it.each([[null], [false], [{ winners: 'nobody' }], [{}]])(
+    'names the winners from the scoreboard when gameover is %p',
+    (gameover) => {
+      const { getByText } = render(
+        <GameOverDialog gameContext={makeContext({ gameover })} open onClose={jest.fn()} />,
+      );
+      expect(getByText(/平手：Alice、Carol/)).toBeTruthy();
+    },
+  );
+
+  it('shows a seat whose name is not a string as the fallback name', () => {
+    const context = makeContext();
+    context.matchData = [
+      { id: 0, name: { nested: true } },
+      { id: 1, name: 'Bob' },
+      { id: 2, name: 'Carol' },
+    ] as never;
+    const { getByText } = render(<GameOverDialog gameContext={context} open onClose={jest.fn()} />);
+    expect(getByText(/平手：玩家 0、Carol/)).toBeTruthy();
   });
 
   it('offers 再玩一次 only when this browser holds seat credentials', () => {

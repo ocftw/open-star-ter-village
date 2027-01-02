@@ -1,18 +1,14 @@
 'use client';
 
-import type { ComponentProps, Key, ReactNode } from 'react';
+import type { ComponentProps, Key } from 'react';
 import Boardgame from '@/components/BoardGame';
 
 export type GameViewProps = ComponentProps<typeof Boardgame> & {
   boardKey?: Key;
-  widgets?: ReactNode;
 };
 
-/**
- * Shared in-game shell. Production game rooms render it without widgets,
- * while development tools can be composed into the overlay slot.
- */
-export default function GameView({ boardKey, widgets, ...boardProps }: GameViewProps) {
+/** In-game shell shared by the game rooms and the developer page. */
+export default function GameView({ boardKey, ...boardProps }: GameViewProps) {
   const isObserver = boardProps.playerID == null;
 
   return (
@@ -38,7 +34,6 @@ export default function GameView({ boardKey, widgets, ...boardProps }: GameViewP
         </div>
       )}
       <Boardgame key={boardKey} {...boardProps} />
-      {widgets}
     </main>
   );
 }
