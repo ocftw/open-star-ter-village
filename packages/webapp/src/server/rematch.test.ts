@@ -425,6 +425,31 @@ describe('moving a seat to another device (#573)', () => {
     expect((await player(matchID, 0)).seatVersion).toBe(1);
   });
 
+  it('moves a seat after a restart, when only its hash is stored, and ends the old join request', async () => {
+    await boot();
+    const { matchID } = await lobby.createMatch(GAME, { numPlayers: 3 }, await bearer('member-1'));
+    const join = { playerID: '0', playerName: 'Alice', joinRequestID: '00000000-0000-4000-8000-0000000000d1' };
+    const { playerCredentials: old } = await lobby.joinMatch(GAME, matchID, join, await bearer('member-1'));
+    await running.stop(1_000);
+    running = await startGameServer({ games: [counter], port: 0, origins: [], env: ENV, storeOverrides: { sql, seats: seatSql }, rematchHostGraceMs: 60_000 });
+    url = `http://localhost:${running.port}`;
+    lobby = new LobbyClient({ server: url });
+    const restored = (await running.persistence.store!.fetch(matchID, { metadata: true })).metadata.players[0].credentials;
+    expect(restored).toBe(storedCredential(old));
+    await expect(check(matchID, '0', old)).resolves.toMatchObject({ body: { current: true, seatVersion: 0 } });
+
+    await expect(mine(matchID, 'member-1')).resolves.toMatchObject({ status: 200, body: { playerID: '0', seatVersion: 0 } });
+    const moved = await move(matchID, '0', 'member-1', { confirm: false, expectedSeatVersion: 0 });
+    expect(moved).toMatchObject({ status: 200, body: { playerID: '0', playerName: 'Alice', seatVersion: 1 } });
+    await expect(check(matchID, '0', old)).resolves.toMatchObject({ body: { current: false, seatVersion: 1 } });
+    await expect(check(matchID, '0', moved.body.playerCredentials)).resolves.toMatchObject({ body: { current: true, seatVersion: 1 } });
+
+    // The join request proved the old device's seat: it must not win the seat back.
+    await expect(lobby.joinMatch(GAME, matchID, join, await bearer('member-1'))).rejects.toThrow(/409/);
+    await expect(api('POST', `${matchID}/recoverSeat`, 'member-1', join)).resolves.toMatchObject({ status: 409, body: { code: 'MEMBER_SEATED' } });
+    await expect(check(matchID, '0', moved.body.playerCredentials)).resolves.toMatchObject({ body: { current: true, seatVersion: 1 } });
+  });
+
   it('answers 401, 404 and 503 as specified', async () => {
     await boot();
     const { matchID, alice } = await room();
