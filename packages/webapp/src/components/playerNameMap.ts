@@ -1,4 +1,5 @@
 import { FilteredMetadata, PlayerID } from "boardgame.io";
+import { fallbackNickname } from "@/game/core/summarizeResult";
 
 /** Stub display names for seats without lobby metadata (local development sessions). */
 export const stubPlayerNameMap: Record<PlayerID, string> = {
@@ -20,6 +21,10 @@ export const getPlayerName = (
   id: PlayerID,
 ): string => {
   const player = matchData?.[Number(id)];
+  // boardgame.io's join route does not check the type of `name`: anything but a string is no name.
+  const name = (player as { name?: unknown } | undefined)?.name;
   const savedName = (player as { data?: { displayName?: unknown } } | undefined)?.data?.displayName;
-  return player?.name?.trim() || (typeof savedName === 'string' ? savedName.trim() : '') || stubPlayerNameMap[id] || `玩家 ${id}`;
+  return (typeof name === 'string' ? name.trim() : '') ||
+    (typeof savedName === 'string' ? savedName.trim() : '') ||
+    (player ? fallbackNickname(id) : stubPlayerNameMap[id] || fallbackNickname(id));
 };

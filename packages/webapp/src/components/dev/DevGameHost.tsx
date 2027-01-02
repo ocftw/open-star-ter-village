@@ -11,6 +11,7 @@ import {
 } from '@/components/dev/devConfig';
 import game, { type GameState } from '@/game';
 import { setup, type GameSetupData } from '@/game/core/setup';
+import { GAME_NAME, lobbyClient } from '@/lib/lobbyClient';
 
 const NUM_DEV_PLAYERS = 3;
 
@@ -59,6 +60,29 @@ export default function DevGameHost({
     };
   }, [demo, seed]);
 
+  // A connected game needs a match on the server: `sync` no longer opens one.
+  // It is made unlisted, for three guests, and only then is the board mounted.
+  const [createdMatchID, setCreatedMatchID] = React.useState<string | null>(null);
+  const [createFailed, setCreateFailed] = React.useState(false);
+  React.useEffect(() => {
+    if (transport === 'offline') return;
+    let cancelled = false;
+    setCreatedMatchID(null);
+    setCreateFailed(false);
+    lobbyClient
+      .createMatch(GAME_NAME, { numPlayers: NUM_DEV_PLAYERS, unlisted: true })
+      .then(({ matchID: id }) => {
+        if (!cancelled) setCreatedMatchID(id);
+      })
+      .catch(() => {
+        if (!cancelled) setCreateFailed(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+    // A new matchID (switching transport) makes a new match.
+  }, [transport, matchID]);
+
   const handlePerspectiveChange = (nextPerspective: DevPerspective) => {
     setPerspective(nextPerspective);
   };
@@ -72,11 +96,19 @@ export default function DevGameHost({
     setMatchID(createMatchID());
   };
 
+  if (transport !== 'offline' && !createdMatchID) {
+    return (
+      <main role={createFailed ? 'alert' : 'status'} style={{ padding: 24 }}>
+        {createFailed ? 'Could not create a dev match on the game server.' : 'Creating a dev match…'}
+      </main>
+    );
+  }
+
   return (
     <GameView
       boardKey={`${transport}-${perspective}`}
       isLocal={transport === 'offline'}
-      matchID={matchID}
+      matchID={transport === 'offline' ? matchID : createdMatchID!}
       playerID={getPlayerID(perspective)}
       numPlayers={NUM_DEV_PLAYERS}
       gameConfig={transport === 'offline' ? localGameConfig : undefined}

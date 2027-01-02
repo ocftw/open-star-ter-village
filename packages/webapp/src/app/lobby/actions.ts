@@ -88,7 +88,8 @@ export function hasHostStarted(match: Pick<LobbyMatch, 'players'>): boolean {
 
 function isAbandonedMatch(players: LobbyMatch['players']): boolean {
   // A match is abandoned if every player either has no name or is disconnected.
-  return players.length > 0 && players.every((player) => !player.name?.trim() || player.isConnected === false);
+  // A seat's name is not type-checked by the join route: one bad room must not hide the whole list.
+  return players.length > 0 && players.every((player) => !hasPlayerName(player) || player.isConnected === false);
 }
 
 export function getLobbyStatus(match: LobbyMatch): LobbyStatus {
@@ -148,6 +149,39 @@ export async function listPublicMatches(): Promise<VisibleMatch[]> {
 
 export async function getMatch(matchID: string): Promise<LobbyMatch> {
   return lobbyClient.getMatch(GAME_NAME, matchID);
+}
+
+/** A finished member match's result as the game server sends it. */
+export interface MatchResultView {
+  endedAt: number;
+  winners: string[];
+  players: { playerID: string; nickname: string; score: number; rank: number }[];
+}
+
+/**
+ * The kept result of a finished match, or null when the server has none (it is
+ * unknown, unfinished or guest-hosted). Throws when the answer cannot be had.
+ */
+export async function getMatchResult(matchID: string): Promise<MatchResultView | null> {
+  const response = await fetch(`${GAME_SERVER_URL}/games/${GAME_NAME}/${encodeURIComponent(matchID)}/result`, {
+    cache: 'no-store',
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('Unable to load the result.');
+  const body = (await response.json()) as Partial<MatchResultView> | null;
+  if (!body || !Array.isArray(body.players) || !Array.isArray(body.winners) || typeof body.endedAt !== 'number') {
+    throw new Error('Unable to load the result.');
+  }
+  return {
+    endedAt: body.endedAt,
+    winners: body.winners.map(String),
+    players: body.players.map((player) => ({
+      playerID: String(player.playerID),
+      nickname: typeof player.nickname === 'string' ? player.nickname : `玩家 ${player.playerID}`,
+      score: Number(player.score),
+      rank: Number(player.rank),
+    })),
+  };
 }
 
 export class CreatedRoomJoinError extends Error {

@@ -35,6 +35,7 @@ import { ProfessionPicker, getEligibleTargetJobNames } from './board/professionP
 import { Modal, PLAYER_COLORS, StickerButton, Toast } from '@/components/design';
 import { ScoreBoardSelector } from '@/game/store/slice/scoreBoard';
 import { getPlayerName } from './playerNameMap';
+import ResultRanking from './board/ResultRanking';
 import ExitDialog from './board/ExitDialog';
 import GameHeader from './board/GameHeader';
 import TutorialDialog from './board/TutorialDialog';
@@ -112,8 +113,9 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
   const { G, playerID, ctx, matchData } = gameContext;
   const dispatch = useAppDispatch();
   const currentAction = useAppSelector(getCurrentAction);
-  const gameover = ctx.gameover as { winners: string[] } | undefined;
-  const roundStart = useRoundStartOverlay(gameContext.matchID, G.table.round, !!gameover, G.table.eventSlot !== null);
+  // Any value ends the game, `null` and `false` included: never test it for truthiness.
+  const hasEnded = ctx.gameover !== undefined;
+  const roundStart = useRoundStartOverlay(gameContext.matchID, G.table.round, hasEnded, G.table.eventSlot !== null);
   const roundStartOverlay = (
     <RoundStartOverlay event={G.table.eventSlot} round={G.table.round} open={roundStart.open} onClose={roundStart.close} />
   );
@@ -125,14 +127,13 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
   const discardPending = isFourFreedomsDiscardPending(G, ctx);
   const actionAreaView = getActionAreaView(playerID, ctx.currentPlayer, {
     discardPending,
-    gameOver: !!gameover,
+    gameOver: hasEnded,
   });
   const showDiscardPanel = actionAreaView === 'discard';
 
-  const idle = actionAreaView === 'context' && currentAction === null && !gameover;
+  const idle = actionAreaView === 'context' && currentAction === null && !hasEnded;
   // The game-over note replaces ContextAction and its 取消 button, so drop any
   // half-built action rather than leave its cards selectable.
-  const hasEnded = gameover !== undefined;
   React.useEffect(() => {
     if (hasEnded) dispatch(resetAction());
   }, [hasEnded, dispatch]);
@@ -140,7 +141,7 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
   // A round's settlement arrives together with the next round's event dialog, or the game-over one.
   const roundStartUndecided = !roundStart.ready && G.table.round > 0 && G.table.eventSlot !== null;
   const modalOpen = useModalOpen();
-  const boardCovered = modalOpen || roundStart.open || roundStartUndecided || (!!gameover && showGameOver);
+  const boardCovered = modalOpen || roundStart.open || roundStartUndecided || (hasEnded && showGameOver);
   // Every player's accepted gains, for seated viewers only.
   const scoreGain = useScoreGain({
     resetKey: `${gameContext.matchID}:${playerID ?? 'observer'}:${gameContext.isConnected === false ? 'offline' : 'online'}`,
@@ -361,7 +362,7 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
       />
 
       <MovePendingIndicator visible={movePending} />
-      <GameOverDialog gameContext={gameContext} open={!!gameover && showGameOver} onClose={() => setShowGameOver(false)} />
+      <GameOverDialog gameContext={gameContext} open={hasEnded && showGameOver} onClose={() => setShowGameOver(false)} />
       {roundStartOverlay}
     </div>
   ) : (
@@ -425,7 +426,7 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
       </div>
 
       <MovePendingIndicator visible={movePending} />
-      <GameOverDialog gameContext={gameContext} open={!!gameover && showGameOver} onClose={() => setShowGameOver(false)} />
+      <GameOverDialog gameContext={gameContext} open={hasEnded && showGameOver} onClose={() => setShowGameOver(false)} />
     </div>
   );
   return (
@@ -452,7 +453,7 @@ async function isNextRoomOpen(matchID: string): Promise<boolean> {
   try {
     const match = await getMatch(matchID);
     const hostSeated = match.players.some(player => player.id === 0 && hasPlayerName(player));
-    const terminated = !match.gameover && hasHostStarted(match) && match.players.some(player => !hasPlayerName(player));
+    const terminated = match.gameover === undefined && hasHostStarted(match) && match.players.some(player => !hasPlayerName(player));
     return hostSeated && !terminated;
   } catch {
     return false;
@@ -469,7 +470,6 @@ export function GameOverDialog({
   onClose: () => void;
 }) {
   const { G, ctx, matchData, matchID, isMultiplayer, playerID } = gameContext;
-  const gameover = ctx.gameover as { winners: string[] } | undefined;
   const router = useRouter();
 
   // 再玩一次 (#419): playAgain keeps everyone who clicks in the same next
@@ -480,7 +480,9 @@ export function GameOverDialog({
   const [rematchError, setRematchError] = React.useState<string | null>(null);
   const [nextMatchID, setNextMatchID] = React.useState<string | null>(null);
   const [dismissedInvitation, setDismissedInvitation] = React.useState<string | null>(null);
-  const hasFinished = gameover !== undefined;
+  const hasFinished = ctx.gameover !== undefined;
+  // From the scoreboard, not `ctx.gameover`: a browser can end the game with any payload.
+  const winners = ScoreBoardSelector.getWinner(G.table.scoreBoard);
   // Observers (#373) cannot playAgain without a seat. 繼續觀戰 arms a move
   // into the next room as a spectator as soon as a player opens it; once it
   // is open the button becomes 加入觀戰. Seats are picked in that room.
@@ -597,7 +599,7 @@ export function GameOverDialog({
 
   return (
     <Modal open={open || invitationVisible} onClose={handleClose} ariaLabel="遊戲結束" width="min(440px, 100%)">
-      {gameover && (
+      {hasFinished && (
         <div>
           {endGameUnsaved && (
             <div
@@ -639,53 +641,17 @@ export function GameOverDialog({
                 Game over
               </div>
               <div style={{ marginTop: 8, fontWeight: 700, color: 'var(--ink-soft)' }}>
-                {gameover.winners.length > 1
-                  ? `平手：${gameover.winners.map((id) => getPlayerName(matchData, id)).join('、')}`
-                  : `${getPlayerName(matchData, gameover.winners[0])} 獲勝！`}
+                {winners.length > 1
+                  ? `平手：${winners.map((id) => getPlayerName(matchData, id)).join('、')}`
+                  : `${getPlayerName(matchData, winners[0])} 獲勝！`}
               </div>
             </div>
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 18 }}>
-              {Object.entries(ScoreBoardSelector.getAllPlayerPoints(G.table.scoreBoard))
+            <ResultRanking
+              winners={winners}
+              rows={Object.entries(ScoreBoardSelector.getAllPlayerPoints(G.table.scoreBoard))
                 .sort(([, a], [, b]) => b - a)
-                .map(([id, points]) => {
-                  const winner = gameover.winners.includes(id);
-                  return (
-                    <div
-                      key={id}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 10,
-                        padding: '8px 12px',
-                        background: winner ? 'var(--orange-soft)' : 'white',
-                        border: winner ? '2px solid var(--orange)' : '1.5px solid var(--ink)',
-                        borderRadius: 12,
-                        boxShadow: '0 2px 0 var(--ink)',
-                      }}
-                    >
-                      <span
-                        style={{
-                          width: 26,
-                          height: 26,
-                          borderRadius: 999,
-                          background: PLAYER_COLORS[Number(id) % PLAYER_COLORS.length],
-                          color: 'white',
-                          border: '1.5px solid var(--ink)',
-                          display: 'grid',
-                          placeItems: 'center',
-                          fontFamily: 'var(--font-en)',
-                          fontWeight: 800,
-                          fontSize: 12,
-                        }}
-                      >
-                        {getPlayerName(matchData, id)[0]}
-                      </span>
-                      <span style={{ fontWeight: 700, flex: 1 }}>{getPlayerName(matchData, id)}</span>
-                      <strong style={{ fontFamily: 'var(--font-en)' }}>{points} VP</strong>
-                    </div>
-                  );
-                })}
-            </div>
+                .map(([id, points]) => ({ id, name: getPlayerName(matchData, id), points }))}
+            />
             {rematchError && (
               <div
                 role="alert"
