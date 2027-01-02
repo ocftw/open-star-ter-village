@@ -22,6 +22,15 @@ export async function dismissRoundStartOverlay(page: Page): Promise<void> {
   }
 }
 
+/** Choose the lobby's player count. A click before hydration is dropped, so click until it is chosen. */
+export async function choosePlayerCount(page: Page, count: string): Promise<void> {
+  const button = page.getByRole('group', { name: /players/i }).getByRole('button', { name: count, exact: true });
+  await expect(async () => {
+    await button.click({ timeout: 1000 });
+    await expect(button).toHaveAttribute('aria-pressed', 'true', { timeout: 500 });
+  }).toPass({ timeout: 20_000 });
+}
+
 export async function openDevTools(page: Page): Promise<void> {
   const drawer = page.getByTestId('dev-tools-drawer');
   await page.getByTestId('dev-tools-open').click();

@@ -5,7 +5,7 @@
 import { join } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
 import { Pool } from 'pg';
-import { dismissRoundStartOverlay, endTurnButton, openActionPanel } from './devTools';
+import { choosePlayerCount, dismissRoundStartOverlay, endTurnButton, openActionPanel } from './devTools';
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 const gameServer = `http://localhost:${process.env.PLAYWRIGHT_GAME_SERVER_PORT ?? '3001'}`;
@@ -164,7 +164,7 @@ test('a member signs in from Home, and the game room shows no member entry', asy
 
     await page.setViewportSize(DESKTOP);
     await page.goto('/lobby');
-    await page.getByRole('group', { name: /players/i }).getByRole('button', { name: '2', exact: true }).click();
+    await choosePlayerCount(page, '2');
     await page.getByRole('button', { name: /建立房間/ }).click();
     await expect(page).toHaveURL(/\/game\/[^/]+$/, { timeout: 20_000 });
     const matchId = new URL(page.url()).pathname.split('/').at(-1)!;

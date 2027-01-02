@@ -4,7 +4,7 @@ import { SocketIO } from 'boardgame.io/multiplayer';
 import { join } from 'node:path';
 import { Pool } from 'pg';
 import { OpenStarTerVillage } from '../src/game/game';
-import { dismissRoundStartOverlay } from './devTools';
+import { choosePlayerCount, dismissRoundStartOverlay } from './devTools';
 
 /** #574: a member's own saved matches. Needs a throwaway PostgreSQL and the test login. */
 const gameName = 'OpenStarTerVillage';
@@ -99,7 +99,7 @@ test('a member finds their games, opens a result and returns to the seat', async
 
     // The ongoing game is played in this browser, so its seat can really be resumed.
     await page.goto('/lobby');
-    await page.getByRole('group', { name: /players/i }).getByRole('button', { name: '2', exact: true }).click();
+    await choosePlayerCount(page, '2');
     await page.getByRole('button', { name: /建立房間/ }).click();
     await expect(page).toHaveURL(/\/game\/[^/]+$/, { timeout: 20_000 });
     const ongoing = new URL(page.url()).pathname.split('/').at(-1)!;
