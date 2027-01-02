@@ -79,11 +79,12 @@ export default function BoardProjectSlot({
   // In contribute mode, only this player's worker rows on the right slots are adjustable.
   const contributionEditable =
     contributionMax !== null && playerID !== null && ((ownedInteractive && isOwn) || (joinedInteractive && !isOwn));
+  const hasSteppers = contributionEditable && slot.contributions.some(({ worker, jobName }) =>
+    worker === playerID && Object.hasOwn(card.requirements, jobName),
+  );
   const contributionFaded = contributionMax !== null && (
     (ownedInteractive && !isOwn) ||
-    (joinedInteractive && (!contributionEditable || !slot.contributions.some(({ worker, jobName }) =>
-      worker === playerID && Object.hasOwn(card.requirements, jobName),
-    )))
+    (joinedInteractive && !hasSteppers)
   );
 
   const faded = contributionFaded || !!unavailable;
@@ -182,7 +183,7 @@ export default function BoardProjectSlot({
         </div>
       </div>
 
-      <div className="project-card__jobs">
+      <div className={`project-card__jobs${hasSteppers ? ' project-card__jobs--stepping' : ''}`}>
         {requiredJobs.map((jobName) => {
           const need = card.requirements[jobName];
           const jobMeta = getJobMetaByName(jobName);
@@ -240,14 +241,26 @@ export default function BoardProjectSlot({
               }}
             >
               {jobMeta ? (
-                <CharacterAvatar role={jobMeta.role} size="sm" title={jobName} />
+                <>
+                  <CharacterAvatar role={jobMeta.role} size="sm" title={jobName} decorative />
+                  {/* Above the card-wide button so the tooltip shows; a click still acts on the card (or the row). */}
+                  <span
+                    className="project-card__job-name"
+                    data-testid="job-name"
+                    title={jobName}
+                    onClick={clickable && !pickerEligible ? handleClick : undefined}
+                  >
+                    {jobName}
+                  </span>
+                </>
               ) : (
                 <span style={{ fontSize: 11 }}>{jobName}</span>
               )}
               <div
+                data-testid="job-progress"
                 style={{
                   flex: 1,
-                  minWidth: 0,
+                  minWidth: MIN_PROGRESS_WIDTH,
                   height: 11,
                   borderRadius: 6,
                   background: '#FFFDF8',
@@ -278,8 +291,8 @@ export default function BoardProjectSlot({
                   />
                 )}
               </div>
-              {/* Fixed-width control column keeps every row's progress bar aligned */}
-              <span
+              {/* While a card has steppers, every row keeps their column so the progress bars stay aligned. */}
+              {hasSteppers && <span
                 className={showStepper ? 'project-card__contribution-controls' : undefined}
                 data-testid="contribution-controls"
                 aria-hidden={showStepper ? undefined : true}
@@ -309,7 +322,7 @@ export default function BoardProjectSlot({
                     </IconButton>
                   </>
                 )}
-              </span>
+              </span>}
               <span
                 key={gain ? `gain-${contributionFeedback?.stateId}` : 'count'}
                 className="contribution-row-count"
@@ -377,3 +390,5 @@ export default function BoardProjectSlot({
 
 // Two 22px stepper buttons plus their 2px gap; reserved in every row so bars align.
 const STEPPER_COLUMN_WIDTH = 46;
+/** The job name gives way first when a row runs out of room. */
+const MIN_PROGRESS_WIDTH = 18;

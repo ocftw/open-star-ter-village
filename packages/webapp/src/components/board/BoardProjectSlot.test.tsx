@@ -231,6 +231,47 @@ describe('BoardProjectSlot card content', () => {
     expect(getByLabelText('Eva 貢獻 3').textContent).toBe('E3');
   });
 
+  it('shows each job name once beside a decorative avatar, with the full name in the title', () => {
+    const { getAllByTestId, container } = renderVisualSlot();
+    const names = getAllByTestId('job-name');
+    expect(names.length).toBe(3);
+    names.forEach((n) => expect(n.getAttribute('title')).toBe(n.textContent));
+    expect(container.querySelectorAll('.job-char img[alt=""]').length).toBe(3);
+    expect(container.querySelectorAll('.job-char[title]').length).toBe(0);
+  });
+
+  it('keeps a five-character name whole in the title and in what a screen reader gets', () => {
+    const slot = { ...visualSlot, card: { ...visualSlot.card!, requirements: { 議題工作者: 2, 工程師: 1 } }, contributions: [] };
+    const { getAllByText, getByTitle, getByRole } = renderVisualSlot({
+      slot, professionPicker: { eligibleJobNames: ['工程師'], selectedJobName: null, onPick: jest.fn() },
+    });
+    expect(getAllByText('議題工作者')).toEqual([getByTitle('議題工作者')]);
+    expect(getByRole('button', { name: /^工程師\s*0\/1$/ })).toBeTruthy();
+  });
+
+  it('acts on the card when a job name is clicked, once, and on the row while picking a profession', () => {
+    const onIdleTap = jest.fn();
+    const onPick = jest.fn();
+    const plain = renderVisualSlot({ idle: true, onIdleTap });
+    fireEvent.click(plain.getByTitle('視覺設計'));
+    expect(onIdleTap).toHaveBeenCalledTimes(1);
+    plain.unmount();
+    const picking = renderVisualSlot({
+      idle: true, onIdleTap, professionPicker: { eligibleJobNames: ['視覺設計'], selectedJobName: null, onPick },
+    });
+    fireEvent.click(picking.getByTitle('視覺設計'));
+    expect(onPick).toHaveBeenCalledTimes(1);
+    expect(onIdleTap).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a job without a picture as text, once', () => {
+    const { getAllByText, queryByTestId } = renderVisualSlot({
+      slot: { ...visualSlot, card: { ...visualSlot.card!, requirements: { 測試職業: 2 } }, contributions: [] },
+    });
+    expect(getAllByText('測試職業')).toHaveLength(1);
+    expect(queryByTestId('job-name')).toBeNull();
+  });
+
   it('only marks the current player’s own project', () => {
     const { queryByText } = renderVisualSlot({ playerID: '1' });
     expect(queryByText('YOUR PROJECT')).toBeNull();
@@ -258,7 +299,8 @@ describe.each([1280, 390])('BoardProjectSlot visual states at %ipx', (width) => 
       );
       expect(stateClasses).toEqual([`project-card--${visualState}`]);
       expect(container.querySelector('[data-testid^="project-slot-"]')).toBe(card);
-      expect(within(card).getAllByTestId('contribution-controls')).toHaveLength(3);
+      // No steppers, so no row gives up room for them.
+      expect(within(card).queryAllByTestId('contribution-controls')).toHaveLength(0);
       // JSDOM has no layout: exercise the responsive hook; shots.mjs checks real overflow.
       expect(card.classList.contains('project-card--compact')).toBe(true);
       expect(card.parentElement!.style.width).toBe(`${width}px`);
@@ -268,7 +310,7 @@ describe.each([1280, 390])('BoardProjectSlot visual states at %ipx', (width) => 
       const hintedRows = card.querySelectorAll('.project-card__progress-row--hinted');
       // Row hints depend only on hintJobNames, not on the visual state.
       expect(hintedRows).toHaveLength(1);
-      expect(within(hintedRows[0] as HTMLElement).getByAltText('視覺設計')).toBeTruthy();
+      expect(within(hintedRows[0] as HTMLElement).getByText('視覺設計')).toBeTruthy();
       expect(hintedRows[0].getAttribute('data-job-hint')).toBe('true');
     },
   );
@@ -387,6 +429,7 @@ describe('BoardProjectSlot interactions', () => {
     const hintedRow = getByTestId('profession-target-視覺設計');
     expect(hintedRow.classList.contains('project-card__progress-row--hinted')).toBe(false);
     expect(hintedRow.getAttribute('aria-pressed')).toBe('false');
+    expect(within(hintedRow).getAllByText('視覺設計')).toHaveLength(1);
     expect(hintedRow.closest('button')).toBeNull();
     expect(getByTestId('profession-target-社群行銷').getAttribute('aria-pressed')).toBe('true');
     expect(queryByTestId('profession-target-工程師')).toBeNull();
