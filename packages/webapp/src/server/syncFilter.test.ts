@@ -7,6 +7,7 @@ import { Server, type SocketIO } from 'boardgame.io/server';
 import game, { type GameState } from '@/game';
 import { isSlashWildJobCard, SLASH_EVENT_FUNCTION_NAME } from '@/game/core/slashWildJob';
 import { FakeMatchesSql } from './persistence/fakeMatchesSql';
+import { FakeSeatsSql } from './persistence/fakeSeatsSql';
 import { PersistentSocketIO } from './persistence/persistentMaster';
 import { issueTestHostToken } from './persistence/testHostToken';
 import { startGameServer, type RunningGameServer } from './gameServer';
@@ -156,7 +157,7 @@ describe.each([['member'], ['off']])('raw frames with MATCH_PERSISTENCE=%s (SYNC
     const running = await startGameServer({
       games: [{ ...game, seed: 'sync-filter-538', deltaState }], port: 0, origins: [],
       env: mode === 'member' ? MEMBER_ENV : { ...MEMBER_ENV, MATCH_PERSISTENCE: 'off' },
-      storeOverrides: mode === 'member' ? { sql, endGameRetryDelaysMs: [1], backgroundRetryMs: 30, backgroundRetryMaxMs: 60 } : {},
+      storeOverrides: mode === 'member' ? { sql, seats: new FakeSeatsSql(), endGameRetryDelaysMs: [1], backgroundRetryMs: 30, backgroundRetryMaxMs: 60 } : {},
     });
     servers.push(running);
     return { running, url: `http://localhost:${running.port}` };
