@@ -1,3 +1,4 @@
+import { getJoinTargets } from './joinTargets';
 import React, { useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { Alert, Snackbar } from '@mui/material';
@@ -472,7 +473,9 @@ export default function ContextAction({
       case UserActionMoves.Recruit:
         return {
           title: '加入專案',
-          hint: `選擇一張人力卡與要加入的專案。${selectionProgress('recruit')}`,
+          hint: `${selectionState.selectedJobSlots.length === 1 && selectionState.selectedProjectSlots.length === 0 &&
+            Object.values(getJoinTargets(G, playerID, selectionState.selectedJobSlots[0])).some((rows) => rows.length > 0)
+            ? '點選亮起的專案。' : '選擇一張人力卡與要加入的專案。'}${selectionProgress('recruit')}`,
           cta: '確認加入',
         };
       case UserActionMoves.ContributeOwnedProjects:

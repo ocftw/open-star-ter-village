@@ -33,7 +33,10 @@ type BoardProjectSlotProps = {
   /** Presentational override; otherwise the existing selection resolves to Focused. */
   visualState?: ProjectCardVisualState;
   placed?: boolean;
-  hintJobName?: string;
+  /** Requirement rows to light up (join hints). */
+  hintJobNames?: string[];
+  /** Join target that cannot accept the selected card: faded and not selectable. */
+  unavailable?: boolean;
   contributionMax?: number | null;
   onContributionCap?: () => void;
   contributionFeedback?: ContributionFeedback | null;
@@ -50,7 +53,8 @@ export default function BoardProjectSlot({
   idle,
   professionPicker,
   visualState,
-  hintJobName,
+  hintJobNames,
+  unavailable,
   placed,
   contributionMax,
   onContributionCap,
@@ -75,12 +79,14 @@ export default function BoardProjectSlot({
   // In contribute mode, only this player's worker rows on the right slots are adjustable.
   const contributionEditable =
     contributionMax !== null && playerID !== null && ((ownedInteractive && isOwn) || (joinedInteractive && !isOwn));
-  const faded = contributionMax !== null && (
+  const contributionFaded = contributionMax !== null && (
     (ownedInteractive && !isOwn) ||
     (joinedInteractive && (!contributionEditable || !slot.contributions.some(({ worker, jobName }) =>
       worker === playerID && Object.hasOwn(card.requirements, jobName),
     )))
   );
+
+  const faded = contributionFaded || !!unavailable;
 
   const handleClick = () => {
     if (slotsInteractive) {
@@ -108,7 +114,7 @@ export default function BoardProjectSlot({
   };
 
   const requiredJobs = Object.keys(card.requirements);
-  const clickable = slotsInteractive || (idle && !!onIdleTap);
+  const clickable = !unavailable && (slotsInteractive || (idle && !!onIdleTap));
 
   // contributor legend totals (committed only). Entries whose jobName is not a
   // requirement (orphans from the pre-fix bug) are ignored defensively.
@@ -124,6 +130,7 @@ export default function BoardProjectSlot({
       data-testid={slot.id}
       data-start-placed={placed || undefined}
       data-contribution-faded={faded || undefined}
+      data-join-unavailable={unavailable || undefined}
       data-visual-state={resolvedState}
       className={`project-card project-card--in-play project-card--compact project-card--${resolvedState}`}
       data-requirements={requiredJobs.join(',')}
@@ -194,7 +201,8 @@ export default function BoardProjectSlot({
           const pickerActive = !!professionPicker;
           const pickerEligible = pickerActive && professionPicker!.eligibleJobNames.includes(jobName);
           const pickerSelected = pickerEligible && professionPicker!.selectedJobName === jobName;
-          const jobHinted = resolvedState === 'jobHint' && hintJobName === jobName;
+          // The profession picker takes over the rows, so no second dashed layer.
+          const jobHinted = !pickerActive && !!hintJobNames?.includes(jobName);
           return (
             <div
               key={jobName}

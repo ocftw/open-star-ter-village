@@ -247,7 +247,7 @@ describe.each([1280, 390])('BoardProjectSlot visual states at %ipx', (width) => 
     'renders %s with its own visual treatment and preserves slot/row selectors',
     (visualState) => {
       const { getByTestId, container } = renderVisualSlot(
-        { visualState, hintJobName: '視覺設計' },
+        { visualState, hintJobNames: ['視覺設計'] },
         makeStore(),
         width,
       );
@@ -266,11 +266,10 @@ describe.each([1280, 390])('BoardProjectSlot visual states at %ipx', (width) => 
       expect(within(card).getByText('3/4')).toBeTruthy();
       expect(within(card).getByLabelText('Eva 貢獻 3')).toBeTruthy();
       const hintedRows = card.querySelectorAll('.project-card__progress-row--hinted');
-      expect(hintedRows).toHaveLength(visualState === 'jobHint' ? 1 : 0);
-      if (visualState === 'jobHint') {
-        expect(within(hintedRows[0] as HTMLElement).getByAltText('視覺設計')).toBeTruthy();
-        expect(hintedRows[0].getAttribute('data-job-hint')).toBe('true');
-      }
+      // Row hints depend only on hintJobNames, not on the visual state.
+      expect(hintedRows).toHaveLength(1);
+      expect(within(hintedRows[0] as HTMLElement).getByAltText('視覺設計')).toBeTruthy();
+      expect(hintedRows[0].getAttribute('data-job-hint')).toBe('true');
     },
   );
 });
@@ -372,14 +371,13 @@ describe('BoardProjectSlot interactions', () => {
     expect(increment.classList.contains('project-card__stepper')).toBe(true);
   });
 
-  it('keeps profession targets independent of the named JobHint row', () => {
+  it('lets the profession picker replace the hinted rows', () => {
     const onPick = jest.fn();
     const onIdleTap = jest.fn();
     const { getByTestId, queryByTestId } = renderVisualSlot({
       idle: true,
       onIdleTap,
-      visualState: 'jobHint',
-      hintJobName: '視覺設計',
+      hintJobNames: ['視覺設計'],
       professionPicker: {
         eligibleJobNames: ['視覺設計', '社群行銷'],
         selectedJobName: '社群行銷',
@@ -387,7 +385,7 @@ describe('BoardProjectSlot interactions', () => {
       },
     });
     const hintedRow = getByTestId('profession-target-視覺設計');
-    expect(hintedRow.classList.contains('project-card__progress-row--hinted')).toBe(true);
+    expect(hintedRow.classList.contains('project-card__progress-row--hinted')).toBe(false);
     expect(hintedRow.getAttribute('aria-pressed')).toBe('false');
     expect(hintedRow.closest('button')).toBeNull();
     expect(getByTestId('profession-target-社群行銷').getAttribute('aria-pressed')).toBe('true');
@@ -395,5 +393,25 @@ describe('BoardProjectSlot interactions', () => {
     fireEvent.click(hintedRow);
     expect(onPick).toHaveBeenCalledWith('視覺設計');
     expect(onIdleTap).not.toHaveBeenCalled();
+  });
+});
+
+describe('BoardProjectSlot join availability', () => {
+  it('fades an unavailable card and removes its select button', () => {
+    const store = makeStore();
+    store.dispatch(setProjectSlotsInteractive());
+    const { getByTestId, queryByRole } = renderVisualSlot({ unavailable: true }, store);
+    const card = getByTestId(visualSlot.id);
+    expect(card.hasAttribute('data-contribution-faded')).toBe(true);
+    expect(card.getAttribute('data-join-unavailable')).toBe('true');
+    expect(queryByRole('button', { name: /選擇專案/ })).toBeNull();
+  });
+
+  it('keeps the select button on an available card', () => {
+    const store = makeStore();
+    store.dispatch(setProjectSlotsInteractive());
+    const { getByTestId, getByRole } = renderVisualSlot({ hintJobNames: ['視覺設計'] }, store);
+    expect(getByTestId(visualSlot.id).hasAttribute('data-join-unavailable')).toBe(false);
+    expect(getByRole('button', { name: /選擇專案/ })).toBeTruthy();
   });
 });

@@ -48,7 +48,8 @@ import WaitingForPlayerAlert from './board/WaitingForPlayerAlert';
 import GameOverNote from './board/GameOverNote';
 import { isFourFreedomsDiscardPending } from './board/fourFreedomsDiscard';
 import { getActionAreaView } from './board/actionAreaView';
-import ProjectArea from './board/ProjectArea';
+import ProjectArea, { JoinHint } from './board/ProjectArea';
+import { getJoinTargets } from './board/joinTargets';
 import MobileActionDock from './board/MobileActionDock';
 import { ScorePanel } from './board/SidePanels';
 import { useScoreGain } from './useScoreGain';
@@ -226,6 +227,22 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
     };
   };
 
+  // Join hints: only while this player is recruiting on their own turn.
+  const joinTargets = currentAction === UserActionMoves.Recruit && playerID !== null && playerID === ctx.currentPlayer
+    ? getJoinTargets(G, playerID, selectedJobId ?? null)
+    : null;
+  const joinHintFor = (slot: ProjectSlotState): JoinHint | undefined => {
+    if (!joinTargets) return undefined;
+    const rows = joinTargets[slot.id] ?? [];
+    const projectSelected = !!projectSelectionMap[slot.id];
+    if (!selectedJobId) {
+      const anySelected = Object.values(projectSelectionMap).some(Boolean);
+      return !anySelected && rows.length > 0 ? { visualState: 'generalHint' } : undefined;
+    }
+    if (rows.length === 0) return projectSelected ? undefined : { unavailable: true };
+    return { hintJobNames: rows };
+  };
+
   const hand = playerID !== null && <HandPanel gameContext={gameContext} layout={isMobile ? 'strip' : 'rail'} />;
   const jobMarket = <JobMarket gameContext={gameContext} idle={idle} discardActive={showDiscardPanel} mobile={isMobile} />;
   const [dockOpen, setDockOpen] = React.useState(false);
@@ -294,6 +311,7 @@ const Board = ({ gameContext: boardProps, completedProjects, scoreFeed }: {
         gameContext={gameContext}
         projectsRef={projectsRef}
         professionPickerFor={professionPickerFor}
+        joinHintFor={joinHintFor}
         veiled={startActive}
         contributionMax={contributionMax}
         onContributionCap={() => setCapNotice(++capSequence.current)}

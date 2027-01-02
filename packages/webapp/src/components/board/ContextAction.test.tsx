@@ -893,3 +893,24 @@ describe('換人力 refill flow (#496)', () => {
     expect(jest.getTimerCount()).toBe(0);
   });
 });
+
+it('points at lit projects only when the selected card can join one', () => {
+  const { slots } = setup((G) => {
+    G.table.projectBoard.find((slot) => slot.owner === '1')!.contributions = [];
+  });
+  fireEvent.click(actionButton(UserActionMoves.Recruit));
+  expect(screen.getByTestId('context-action').textContent).not.toContain('點選亮起的專案。');
+  fireEvent.click(screen.getByTestId('job-card-engineer'));
+  expect(screen.getByTestId('context-action').textContent).toContain('點選亮起的專案。');
+  fireEvent.click(projectSelect(slots[1].id));
+  expect(screen.getByTestId('context-action').textContent).not.toContain('點選亮起的專案。');
+});
+
+it('keeps the original join hint when no project can take the selected card', () => {
+  setup((G) => {
+    JobSlotsMutator.addJobCards(G.table.jobSlots, [{ id: 'lawyer', name: '法務合規' }]);
+  });
+  fireEvent.click(actionButton(UserActionMoves.Recruit));
+  fireEvent.click(screen.getByTestId('job-card-lawyer'));
+  expect(screen.getByTestId('context-action').textContent).not.toContain('點選亮起的專案。');
+});

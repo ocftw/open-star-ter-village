@@ -6,7 +6,9 @@ import ProjectArea from './ProjectArea';
 
 jest.mock('./BoardProjectSlot', () => ({
   __esModule: true,
-  default: ({ slot }: { slot: { id: string } }) => <div data-testid={slot.id} />,
+  default: ({ slot, unavailable, hintJobNames }: { slot: { id: string }; unavailable?: boolean; hintJobNames?: string[] }) => (
+    <div data-testid={slot.id} data-unavailable={unavailable ? 'true' : undefined} data-hints={hintJobNames?.join(',')} />
+  ),
 }));
 jest.mock('@/game/store/slice/rule', () => ({
   RuleSelector: { getTableMaxProjectSlots: () => 8 },
@@ -90,4 +92,18 @@ it('does not add a keyboard scroll target on desktop project grids', () => {
   const grids = screen.getAllByTestId('project-area-grid');
   expect(grids[0].hasAttribute('tabindex')).toBe(false);
   expect(grids[0].hasAttribute('aria-label')).toBe(false);
+});
+
+it('passes each slot its join hint from joinHintFor (#508)', () => {
+  const ctx = { G: { rules: {}, table: { projectBoard: pad([slot('p0', '0'), slot('p1', '1')]) } }, playerID: '0' } as unknown as GameContext;
+  render(
+    <ProjectArea
+      gameContext={ctx}
+      projectsRef={React.createRef<HTMLDivElement>()}
+      professionPickerFor={() => undefined}
+      joinHintFor={(s) => (s.id === 'p0' ? { hintJobNames: ['工程師'] } : { unavailable: true })}
+    />,
+  );
+  expect(screen.getByTestId('p0').getAttribute('data-hints')).toBe('工程師');
+  expect(screen.getByTestId('p1').getAttribute('data-unavailable')).toBe('true');
 });

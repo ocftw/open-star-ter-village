@@ -715,9 +715,7 @@ div.job-tile,
 }
 .job-tile[data-visual-state='focused'] {
   border-color: var(--orange);
-  outline: 2px solid var(--orange);
-  outline-offset: 2px;
-  transform: translateY(-3px);
+  box-shadow: 0 0 0 2px var(--orange);
 }
 /* GeneralHint: steady teal ring + breathing halo, solid ink border kept. */
 .job-tile[data-visual-state='generalHint'] {
@@ -1926,6 +1924,9 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 @media (min-width: 900px) {
   /* Bounded by the upper track (see issue 492 board-col--center), not the viewport. */
   .project-area { overflow-y: auto; }
+  /* overflow-y:auto also clips x: give the 7px generalHint halo and focus ring inline room
+     without moving anything (equal padding and negative margin). */
+  .project-area { padding-inline: 8px; margin-inline: -8px; }
 }
 @media (max-width: 899px) {
   .project-area-grid { grid-template-columns: 1fr; }
@@ -2351,7 +2352,8 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
     flex: 0 1 auto;
   }
   .contribution-stage > .project-area {
-    padding-bottom: var(--contribution-bar-space, 0);
+    /* Without the bar, 8px keep the halo of the last row unclipped at the end of the scroll. */
+    padding-bottom: max(8px, var(--contribution-bar-space, 0px));
     scroll-padding-bottom: var(--contribution-bar-space, 0);
   }
   .contribution-mount {
