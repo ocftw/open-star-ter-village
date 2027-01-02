@@ -12,7 +12,6 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const DESTINATION = '/me/matches';
-const GUEST_NOTE = '訪客開的房間不列入。 · Rooms opened by guests are not listed.';
 
 /** A positive integer, else the first page. */
 function pageNumber(value: unknown): number {
@@ -21,6 +20,12 @@ function pageNumber(value: unknown): number {
 }
 
 const pageHref = (page: number) => (page <= 1 ? DESTINATION : `${DESTINATION}?page=${page}`);
+
+/** No page in that direction: the same button, greyed out and not a link. */
+function PageLink({ page, children }: { page?: number; children: string }) {
+  if (page === undefined) return <span className="btn-sticker ghost sm" aria-disabled="true">{children}</span>;
+  return <Link className="btn-sticker ghost sm" href={pageHref(page)}>{children}</Link>;
+}
 
 export default async function MyMatchesPage({ searchParams }: { searchParams?: { page?: string | string[] } }) {
   const { header, userId } = await resolveHeaderMemberWithId(DESTINATION);
@@ -56,9 +61,12 @@ export default async function MyMatchesPage({ searchParams }: { searchParams?: {
   return (
     <main>
       {nav}
-      <PaperCard className="member-card" padding={28}>
+      <div className="page-pad match-history">
         <h1>對戰紀錄 <span className="en-cap">My matches</span></h1>
-        <p style={{ fontSize: 13, color: 'var(--ink-soft)' }}>{GUEST_NOTE}</p>
+        <p className="match-history-note">
+          只列出會員開的房間。訪客開的房間不會保存。
+          <span className="en-cap">Only member-hosted games are saved.</span>
+        </p>
         {history.entries.length === 0 ? (
           <div data-testid="match-history-empty">
             <p>
@@ -68,18 +76,17 @@ export default async function MyMatchesPage({ searchParams }: { searchParams?: {
             {page === 1 && <Link className="btn-sticker sm" href="/lobby">開始遊戲 · Play</Link>}
           </div>
         ) : (
-          <ul style={{ listStyle: 'none', margin: '12px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 10 }}>
+          <ul className="match-history-list">
             {history.entries.map((entry) => <MatchHistoryRow key={entry.matchID} entry={entry} />)}
           </ul>
         )}
         {(page > 1 || history.hasNext) && (
-          <nav aria-label="分頁" style={{ display: 'flex', gap: 16, marginTop: 16 }}>
-            {page > 1 && <Link href={pageHref(page - 1)}>較新 · Newer</Link>}
-            {history.hasNext && <Link href={pageHref(page + 1)}>較舊 · Older</Link>}
+          <nav className="match-history-pages" aria-label="分頁 Pages">
+            <PageLink page={page > 1 ? page - 1 : undefined}>較新 · Newer</PageLink>
+            <PageLink page={history.hasNext ? page + 1 : undefined}>較舊 · Older</PageLink>
           </nav>
         )}
-        <Link href="/lobby">返回大廳 · Back to lobby</Link>
-      </PaperCard>
+      </div>
     </main>
   );
 }

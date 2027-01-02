@@ -33,8 +33,8 @@ test('lists finished games with rank, scores, a bold own name and the guest note
   expect(html).toContain('第 1 名 · 30 分');
   expect(html).toContain('查看結果 · Result');
   expect(html).toContain('href="/game/m1"');
-  expect(html).toContain('font-weight:800');
-  expect(html).toContain('訪客開的房間不列入');
+  expect(html).toContain('<strong>Dana 30</strong>、Kai 20');
+  expect(html).toContain('訪客開的房間不會保存');
   expect(html).not.toContain(SECRET_ID);
   expect(listMemberMatches).toHaveBeenCalledWith(SECRET_ID, 1);
 });
@@ -58,7 +58,7 @@ test('an old finished game without a result has no score, rank or Result button'
   const html = await render();
   expect(html).toContain('已結束 · Finished');
   expect(html).not.toContain('查看結果');
-  expect(html).not.toContain('分');
+  expect(html).not.toMatch(/第 \d+ 名|\d 分/);
   expect(html).not.toContain('href="/game/m1"');
 });
 
@@ -68,7 +68,7 @@ test('an empty list offers Play and repeats the guest note', async () => {
   expect(html).toContain('還沒有對戰紀錄。登入後開房或加入會員開的房間，就會出現在這裡。');
   expect(html).toContain('No saved games yet.');
   expect(html).toContain('開始遊戲 · Play');
-  expect(html).toContain('訪客開的房間不列入');
+  expect(html).toContain('訪客開的房間不會保存');
 });
 
 test.each([
@@ -83,11 +83,22 @@ test('page 2 links to newer and older; past the end shows the empty state with N
   let html = await render({ page: '2' });
   expect(html).toContain('href="/me/matches"');
   expect(html).toContain('href="/me/matches?page=3"');
+  expect(html).not.toContain('aria-disabled');
   jest.mocked(listMemberMatches).mockResolvedValue({ entries: [], page: 9, hasNext: false });
   html = await render({ page: '9' });
   expect(html).toContain('match-history-empty');
   expect(html).toContain('較新');
   expect(html).not.toContain('開始遊戲');
+});
+
+test('page 1 greys out Newer, and a single page has no paging', async () => {
+  jest.mocked(listMemberMatches).mockResolvedValue({ entries: [entry()], page: 1, hasNext: true });
+  let html = await render();
+  expect(html).toContain('<span class="btn-sticker ghost sm" aria-disabled="true">較新 · Newer</span>');
+  expect(html).toContain('href="/me/matches?page=2"');
+  jest.mocked(listMemberMatches).mockResolvedValue({ entries: [entry()], page: 1, hasNext: false });
+  html = await render();
+  expect(html).not.toContain('較新');
 });
 
 test('the member ID in the URL is ignored', async () => {

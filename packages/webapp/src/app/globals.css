@@ -1885,6 +1885,123 @@ body:has([data-testid='header-menu'][aria-expanded='true']) [data-testid='dev-to
 
 .lobby-member-menu a {
   padding: 4px 8px;
+  white-space: nowrap;
+}
+
+/* My matches (#574): a row of columns on desktop, three lines on phones. */
+.match-history h1 {
+  margin: 0;
+  font-size: 22px;
+}
+
+.match-history h1 .en-cap,
+.match-history-note .en-cap {
+  display: block;
+}
+
+.match-history-note {
+  margin: 12px 0 16px;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-soft);
+}
+
+.match-history-list {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.match-history-row {
+  display: grid;
+  grid-template-columns: 190px 160px minmax(0, 1fr) 130px 140px;
+  align-items: center;
+  gap: 8px 16px;
+  padding: 14px 16px;
+  background: white;
+  border: 1.5px solid var(--ink);
+  border-radius: 14px;
+  box-shadow: 0 3px 0 var(--ink);
+  font-size: 13px;
+}
+
+.match-history-date {
+  font-weight: 700;
+}
+
+.match-history-status > span {
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1.5px solid currentColor;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.match-history-row[data-status="ongoing"] .match-history-status > span {
+  background: var(--teal-soft);
+  /* --teal-deep is 3.7:1 on --teal-soft */
+  color: #0f6573;
+}
+
+.match-history-row[data-status="unfinished"] .match-history-status > span {
+  background: var(--paper-2);
+  color: var(--ink-soft);
+}
+
+.match-history-players {
+  color: var(--ink-soft);
+  overflow-wrap: anywhere;
+}
+
+.match-history-players strong {
+  color: var(--ink);
+}
+
+.match-history-rank {
+  grid-column: 4;
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.match-history-row .btn-sticker {
+  grid-column: 5;
+  justify-self: end;
+  white-space: nowrap;
+}
+
+.match-history-pages {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 20px;
+}
+
+.btn-sticker[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+@media (max-width: 899px) {
+  .match-history-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .match-history-status {
+    justify-self: end;
+  }
+  .match-history-players {
+    grid-column: 1 / -1;
+  }
+  .match-history-rank {
+    grid-column: 1;
+  }
+  .match-history-row .btn-sticker {
+    grid-column: 2;
+  }
 }
 
 .lobby-join-actions {

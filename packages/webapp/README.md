@@ -495,9 +495,10 @@ and timestamp. The database keeps the provider's contact email in
 
 The member menu's 「對戰紀錄」 lists the member's saved matches from `match_seats`. Migration
 `0006_keep_finished_match_seats` changes the `sync_match_seats` trigger so a finished match
-keeps the links of members who leave afterwards; leaving mid-game still deletes the link, and
-the last player leaving an unfinished match deletes theirs in the same statement that sets
-`abandoned_at`. Links deleted or left behind before this release are not repaired; those
+keeps the links of members who leave afterwards; leaving mid-game still deletes the link.
+Both the last player leaving an unfinished match and the first write of a finished match delete
+the links of everyone who left before the end, in the same transaction, so a leave that could
+not be saved at the time is still applied. Links deleted or left behind before this release are not repaired; those
 matches show as 「未完成」.
 
 Rollout order:
