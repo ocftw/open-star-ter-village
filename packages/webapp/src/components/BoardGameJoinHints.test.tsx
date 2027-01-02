@@ -9,6 +9,8 @@ import game, { ProjectCard } from '@/game';
 import { setup } from '@/game/core/setup';
 import { ProjectBoardMutator, ProjectBoardSelector } from '@/game/store/slice/projectBoard';
 import { ProjectSlotMutator } from '@/game/store/slice/projectSlot/projectSlot';
+import { RuleMutator } from '@/game/store/slice/rule';
+import { SLASH_WILD_JOB_NAME, getSlashWildJobCardId } from '@/game/core/slashWildJob';
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ push: jest.fn() }),
@@ -51,11 +53,37 @@ const joinGame: typeof game = {
 joinGame.turn = { ...game.turn, onBegin: () => {} };
 joinGame.phases = { round: { ...game.phases!.round, turn: joinGame.turn } };
 
+// 斜槓青年 turn: player 0 also holds the live wild card, and two more projects have blocked rows.
+const WILD_ID = getSlashWildJobCardId('0', 1);
+const wildGame: typeof game = {
+  ...joinGame,
+  setup: (context) => {
+    const G = joinGame.setup!(context);
+    G.table.round = 1;
+    RuleMutator.enableSlashWildJobCard(G.rules);
+    RuleMutator.setEventIgnoreFirstWorkerRequirement(G.rules, ['0', '1'], true);
+    G.table.jobSlots.unshift({ id: WILD_ID, name: SLASH_WILD_JOB_NAME });
+    const add = (p: ProjectCard) => {
+      ProjectBoardMutator.add(G.table.projectBoard, p);
+      const slot = ProjectBoardSelector.getSlotByCard(G.table.projectBoard, p);
+      ProjectSlotMutator.assignOwner(slot, '1', 1);
+      return slot;
+    };
+    const mixed = add(mk('pd', '丁專案', { 工程師: 2, 視覺設計: 4, 法務合規: 3 }));
+    ProjectSlotMutator.assignWorker(mixed, '工程師', '1', 2); // full
+    ProjectSlotMutator.assignWorker(mixed, '視覺設計', '0', 1); // already theirs
+    const blocked = add(mk('pe', '戊專案', { 工程師: 2, 視覺設計: 4 }));
+    ProjectSlotMutator.assignWorker(blocked, '工程師', '1', 2);
+    ProjectSlotMutator.assignWorker(blocked, '視覺設計', '0', 1);
+    return G;
+  },
+};
+
 let n = 0;
-const mount = (playerID: string | undefined) =>
+const mount = (playerID: string | undefined, gameConfig = joinGame) =>
   render(
     <StoreProvider>
-      <Boardgame isLocal matchID={`join-hints-${n++}`} playerID={playerID} numPlayers={2} gameConfig={joinGame} />
+      <Boardgame isLocal matchID={`join-hints-${n++}`} playerID={playerID} numPlayers={2} gameConfig={gameConfig} />
     </StoreProvider>,
   );
 const slotOf = (name: string) => {
@@ -69,8 +97,11 @@ const isFaded = (name: string) => slotOf(name).hasAttribute('data-join-unavailab
 const glows = (name: string) => slotOf(name).classList.contains('project-card--generalHint');
 const ringed = (name: string) => slotOf(name).classList.contains('project-card--focused');
 const control = (name: string) => within(slotOf(name)).queryByRole('button', { name: /選擇專案|查看專案/ });
-const startJoin = async (playerID = '0') => {
-  mount(playerID);
+const pickerRows = (name: string) =>
+  within(slotOf(name)).queryAllByTestId(/^profession-target-/)
+    .map((e) => e.getAttribute('data-testid')!.replace('profession-target-', ''));
+const startJoin = async (playerID = '0', gameConfig = joinGame) => {
+  mount(playerID, gameConfig);
   await screen.findByTestId('context-action');
   fireEvent.click(screen.getByTestId('action-recruit'));
 };
@@ -165,5 +196,39 @@ describe('join hints in the real board (#508)', () => {
     mount(undefined);
     await screen.findAllByTestId(/^project-slot-/);
     expectNoHints();
+  });
+
+  describe('with the 斜槓青年 card', () => {
+    const pickWild = async () => {
+      await startJoin('0', wildGame);
+      fireEvent.click(screen.getByTestId(`job-card-${WILD_ID}`));
+    };
+
+    it('lights every selectable row of every joinable project', async () => {
+      await pickWild();
+      expect(litRows('甲專案')).toEqual(['工程師', '視覺設計']);
+      expect(litRows('乙專案')).toEqual(['工程師']);
+      expect(litRows('丙專案')).toEqual(['視覺設計']);
+      expect(isFaded('甲專案') || isFaded('乙專案') || isFaded('丙專案')).toBe(false);
+    });
+
+    it('leaves full rows and rows with their own worker dark', async () => {
+      await pickWild();
+      expect(litRows('丁專案')).toEqual(['法務合規']);
+      expect(litRows('戊專案')).toEqual([]);
+      expect(isFaded('戊專案')).toBe(true);
+    });
+
+    it('hands the selected project to the profession picker without a second dashed layer', async () => {
+      await pickWild();
+      expect(pickerRows('甲專案')).toEqual([]);
+      fireEvent.click(control('甲專案')!);
+      expect(pickerRows('甲專案')).toEqual(['工程師', '視覺設計']);
+      expect(litRows('甲專案')).toEqual([]);
+      expect(litRows('乙專案')).toEqual(['工程師']);
+      fireEvent.click(screen.getByTestId('profession-target-工程師'));
+      expect(screen.getByTestId('profession-target-工程師').getAttribute('aria-pressed')).toBe('true');
+      expect(litRows('甲專案')).toEqual([]);
+    });
   });
 });

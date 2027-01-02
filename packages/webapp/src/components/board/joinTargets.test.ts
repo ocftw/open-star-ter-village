@@ -7,6 +7,7 @@ import { ActionSlotMutator } from '@/game/store/slice/actionSlot';
 import { RuleMutator } from '@/game/store/slice/rule';
 import { ProjectCard } from '@/game/card';
 import { resolveJobAssignment, validateRecruit } from '@/game/core/stage/action/validate';
+import { SLASH_WILD_JOB_NAME, getSlashWildJobCardId } from '@/game/core/slashWildJob';
 import { canPass } from './actionPanel';
 import { getJoinTargets } from './joinTargets';
 
@@ -124,6 +125,41 @@ describe('getJoinTargets', () => {
       const { G, slot } = legacy();
       expect(getJoinTargets(G, '0', 'j3')[slot.id]).toEqual(['工程師', '視覺設計']);
       expect(getJoinTargets(G, '0', 'j3')).toEqual(oracle(G, 'j3'));
+    });
+  });
+
+  describe('斜槓青年 wild card', () => {
+    const wild = (owner = '0') => {
+      const G = makeG();
+      RuleMutator.enableSlashWildJobCard(G.rules);
+      RuleMutator.setEventIgnoreFirstWorkerRequirement(G.rules, ['0', '1'], true);
+      const id = getSlashWildJobCardId(owner, G.table.round);
+      JobSlotsMutator.addJobCards(G.table.jobSlots, [{ id, name: SLASH_WILD_JOB_NAME }]);
+      return { G, slot: withProject(G), id };
+    };
+    it('can fill every open row', () => {
+      const { G, slot, id } = wild();
+      expect(getJoinTargets(G, '0', id)[slot.id]).toEqual(['工程師', '視覺設計']);
+      expect(getJoinTargets(G, '0', id)).toEqual(oracle(G, id));
+    });
+    it('excludes a full row', () => {
+      const { G, slot, id } = wild();
+      ProjectSlotMutator.assignWorker(slot, '視覺設計', '1', 2);
+      expect(getJoinTargets(G, '0', id)[slot.id]).toEqual(['工程師']);
+    });
+    it('excludes a row where the player already has a worker', () => {
+      const { G, slot, id } = wild();
+      ProjectSlotMutator.assignWorker(slot, '工程師', '0', 1);
+      expect(getJoinTargets(G, '0', id)[slot.id]).toEqual(['視覺設計']);
+    });
+    it('offers nothing for a card dealt to another player', () => {
+      const { G, slot, id } = wild('1');
+      expect(getJoinTargets(G, '0', id)[slot.id]).toEqual([]);
+    });
+    it('does not let an ordinary card fill other rows', () => {
+      const { G, slot } = wild();
+      expect(getJoinTargets(G, '0', 'j1')[slot.id]).toEqual(['工程師']);
+      expect(getJoinTargets(G, '0', 'j3')[slot.id]).toEqual([]);
     });
   });
 });
