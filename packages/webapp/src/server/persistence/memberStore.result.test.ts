@@ -256,7 +256,7 @@ describe('leaving a finished match (END-A3, END-A6)', () => {
       expect(users()).toEqual(['member-1']);
     });
 
-    it('leaves links without a credential hash alone', async () => {
+    it('keeps the link without a credential hash of a player who is still seated', async () => {
       const { store, seats, users } = await linked();
       seats.rows.set('m1', [link(0, 'member-1'), link(1, 'member-2', null)]);
       await end(store);

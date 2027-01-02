@@ -956,8 +956,13 @@ describeDb('PostgreSQL persistence (real database)', () => {
       await store.flushAndClose();
     });
 
-    it('moves the link of a promoted player when the old host\'s leave was not saved before the final state', async () => {
+    it.each([
+      ['', ''],
+      [', with links older than the credential hash', "update match_seats set credential_hash = null where match_id = 'hist-promote'"],
+    ])('moves the link of a promoted player when the old host\'s leave was not saved before the final state%s', async (_name, age) => {
+      await q("delete from matches where match_id = 'hist-promote'");
       const { store } = await seated('hist-promote');
+      if (age) await q(age);
       await revoke();
       const current = (await store.fetch('hist-promote', { metadata: true })).metadata!;
       current.players[0] = { ...current.players[1], id: 0, data: { promotedFromSeat: '1' } };
