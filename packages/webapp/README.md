@@ -491,6 +491,24 @@ and timestamp. The database keeps the provider's contact email in
 - `PRIVACY_NOTICE_URL` is an optional public HTTP(S) URL for the onboarding
   privacy notice. If it is unset, onboarding shows “Privacy notice pending”.
 
+### Match history (`/me/matches`)
+
+The member menu's 「對戰紀錄」 lists the member's saved matches from `match_seats`. Migration
+`0006_keep_finished_match_seats` changes the `sync_match_seats` trigger so a finished match
+keeps the links of members who leave afterwards; leaving mid-game still deletes the link, and
+the last player leaving an unfinished match deletes theirs in the same statement that sets
+`abandoned_at`. Links deleted or left behind before this release are not repaired; those
+matches show as 「未完成」.
+
+Rollout order:
+
+1. The "no join after the game ended" check must already be deployed on every game server
+   before this migration runs, or a new player can hit a link left on a finished match.
+2. Do not roll back to a build from before that check while the 0006 trigger is installed.
+   First add a new migration that restores the 0005 `sync_match_seats` body.
+3. Redeploying this feature afterwards needs yet another new migration that installs the 0006
+   body again: the recorded `0006` id never runs twice.
+
 ### Member seat links
 
 A verified member joining a stored match gets a `match_seats` row. The join

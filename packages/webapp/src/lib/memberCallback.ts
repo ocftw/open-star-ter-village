@@ -5,7 +5,7 @@ export function memberCallback(value: unknown): string {
       /[\\\x00-\x20]/.test(value)) return '/lobby';
 
   // Home and Rules are kept only as these exact strings: no query, hash or dot segments.
-  if (value === '/' || value === '/rules') return value;
+  if (value === '/' || value === '/rules' || value === '/me/matches') return value;
   const url = new URL(value, 'https://member.invalid');
   if (url.hash) return '/lobby';
   if (/^\/game\/[a-zA-Z0-9_-]{1,64}$/.test(url.pathname)) return url.pathname;

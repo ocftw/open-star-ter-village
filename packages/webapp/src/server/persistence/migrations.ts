@@ -215,6 +215,38 @@ update matches m set metadata = jsonb_set(m.metadata, '{osvRematch,joins}', (
 where jsonb_typeof(m.metadata->'osvRematch'->'joins') = 'array';
 `,
   },
+  {
+    // Match history: a finished match keeps the seat links of members who leave
+    // after the end, so it stays in their record. Leaving mid-game still deletes
+    // the link (the app deletes it in the write itself when the leave and the
+    // final state land together, see MemberStore). Only deploy this once every
+    // game server has the "no join after the end" check, and roll back with a
+    // migration that restores the 0005 function (README "Match history").
+    id: '0006_keep_finished_match_seats',
+    sql: `
+create or replace function sync_match_seats() returns trigger language plpgsql as $$
+begin
+  delete from match_seats s where s.match_id = new.match_id
+    and not new.is_gameover
+    and osv_seat_credential_key(new.metadata->'players'->s.player_id->>'credentials')
+      is distinct from osv_seat_credential_key(old.metadata->'players'->s.player_id->>'credentials')
+    and not (
+      coalesce(new.metadata->'players'->'0'->'data'->>'promotedFromSeat' = s.player_id, false)
+      and osv_seat_credential_key(new.metadata->'players'->'0'->>'credentials')
+        is not distinct from osv_seat_credential_key(old.metadata->'players'->s.player_id->>'credentials')
+    );
+  update match_seats set player_id = '0'
+    where match_id = new.match_id
+      and player_id = new.metadata->'players'->'0'->'data'->>'promotedFromSeat'
+      and osv_seat_credential_key(old.metadata->'players'->player_id->>'credentials')
+        = osv_seat_credential_key(new.metadata->'players'->'0'->>'credentials')
+      and osv_seat_credential_key(new.metadata->'players'->player_id->>'credentials') is distinct from
+        osv_seat_credential_key(old.metadata->'players'->player_id->>'credentials');
+  return null;
+end;
+$$;
+`,
+  },
 ];
 
 /** Run inside a transaction so concurrent web and game server starts share the same lock. */

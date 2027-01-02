@@ -189,7 +189,7 @@ describeDb('PostgreSQL persistence (real database)', () => {
     await second.flushAndClose();
     expect(await q('select id from osv_schema_migrations order by id')).toEqual([
       { id: '0001_matches' }, { id: '0002_member_accounts' }, { id: '0003_match_seats' },
-      { id: '0004_match_seat_credential_hash' }, { id: '0005_match_log_and_hashed_credentials' },
+      { id: '0004_match_seat_credential_hash' }, { id: '0005_match_log_and_hashed_credentials' }, { id: '0006_keep_finished_match_seats' },
     ]);
 
     const columns = await q<{ column_name: string; data_type: string; is_nullable: string }>(
@@ -218,6 +218,34 @@ describeDb('PostgreSQL persistence (real database)', () => {
     expect(indexes.matches_active_idx).toMatch(/\(game_name\) WHERE \(is_gameover = false\)/);
     expect(indexes.matches_host_idx).toMatch(/\(host_user_id, created_at\)/);
     expect(await q(`select 1 from information_schema.tables where table_name = 'match_leases'`)).toEqual([]);
+  });
+
+  it('keeps seat links of a finished match and drops them for a mid-game leave (HIST-A3)', async () => {
+    const store = storeFor();
+    await store.connect();
+    await store.flushAndClose();
+    const players = (creds: Array<string | null>) => JSON.stringify({
+      players: Object.fromEntries(creds.map((c, i) => [String(i), { id: i, name: `P${i}`, ...(c ? { credentials: c } : {}) }])),
+    });
+    const seed = async (id: string, gameover: boolean) => {
+      await q(`insert into matches (match_id, game_name, game_version, host_user_id, state, initial_state, metadata, state_id, is_gameover)
+        values ($1, 'counter', $2, 'member-1', '{}', '{}', $3::jsonb, 0, $4)`, [id, GAME_VERSION, players(['a', 'b']), gameover]);
+      await q("insert into match_seats (match_id, player_id, user_id) values ($1, '0', 'member-1'), ($1, '1', 'member-2')", [id]);
+    };
+    const links = async (id: string) => (await q<{ player_id: string }>('select player_id from match_seats where match_id = $1 order by 1', [id])).map((r) => r.player_id);
+
+    await seed('hist-mid', false);
+    await q('update matches set metadata = $2::jsonb where match_id = $1', ['hist-mid', players([null, 'b'])]);
+    expect(await links('hist-mid')).toEqual(['1']);
+
+    await seed('hist-end', true);
+    await q('update matches set metadata = $2::jsonb where match_id = $1', ['hist-end', players([null, 'b'])]);
+    await q('update matches set metadata = $2::jsonb where match_id = $1', ['hist-end', players([null, null])]);
+    expect(await links('hist-end')).toEqual(['0', '1']);
+
+    await seed('hist-wipe', false);
+    await q("update matches set abandoned_at = now() where match_id = 'hist-wipe'");
+    expect(await links('hist-wipe')).toEqual(['0', '1']); // pre-rollout style mark: untouched
   });
 
   it('preserves legacy orphan snapshots and checks new host IDs and cascading seat links', async () => {

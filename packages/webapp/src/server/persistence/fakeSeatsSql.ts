@@ -14,6 +14,10 @@ export class FakeSeatsSql implements SeatsSql {
       .find((row) => row.player_id === playerID && row.user_id === userID)?.join_request_hash ?? null;
   }
 
+  async unlink(_tx: Tx, matchID: string, playerIDs: string[]): Promise<void> {
+    this.rows.set(matchID, (this.rows.get(matchID) ?? []).filter((row) => !playerIDs.includes(row.player_id)));
+  }
+
   async link(
     _tx: Tx, matchID: string, playerID: string, userID: string,
     { joinRequest, credentialHash, keepJoinRequest, carriedJoinRequest }: {

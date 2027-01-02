@@ -172,7 +172,15 @@ export class SequelizeMatchesSql implements MatchesSql {
   }
 
   async markAbandoned(matchID: string): Promise<void> {
-    await this.run('update matches set abandoned_at = now() where match_id = $1 and abandoned_at is null', [matchID]);
+    // The last player's link goes in the same statement as the mark, so a retry cannot leave one without the other.
+    await this.run(
+      `with gone as (
+         delete from match_seats where match_id = $1
+           and exists (select 1 from matches where match_id = $1 and is_gameover = false)
+       )
+       update matches set abandoned_at = now() where match_id = $1 and abandoned_at is null`,
+      [matchID],
+    );
   }
 
   markStaleAbandoned(resumeWindowHours: number): Promise<number> {
