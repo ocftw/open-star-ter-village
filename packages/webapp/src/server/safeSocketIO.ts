@@ -72,10 +72,14 @@ export class SafeSocketIO extends SocketIO {
 
   /**
    * boardgame.io's `sync` opens a new match when it finds none. Matches are only
-   * made by the create route and play again: a missing one stays missing.
+   * made by the create route and play again: a missing one stays missing, and
+   * the socket is told so (`matchNotFound`; stock clients ignore the event).
    */
-  protected async matchExists(db: { fetch(matchID: string, opts: { metadata: true }): unknown }, matchID: string): Promise<boolean> {
+  protected async matchExists(
+    db: { fetch(matchID: string, opts: { metadata: true }): unknown }, matchID: string, socket: Pick<Socket, 'emit'>,
+  ): Promise<boolean> {
     const { metadata } = (await db.fetch(matchID, { metadata: true })) as { metadata?: unknown };
+    if (metadata === undefined) socket.emit('matchNotFound', matchID);
     return metadata !== undefined;
   }
 
@@ -116,7 +120,7 @@ export class SafeSocketIO extends SocketIO {
         });
         socket.on('sync', async (...args: Parameters<Master['onSync']>) => {
           const [matchID, playerID, credentials] = args;
-          if (!(await this.matchExists(app.context.db, matchID))) return;
+          if (!(await this.matchExists(app.context.db, matchID, socket))) return;
           socket.join(matchID);
           internals.removeClient(socket.id);
           const m = master(matchID, socket);

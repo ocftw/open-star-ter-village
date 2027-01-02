@@ -388,7 +388,7 @@ export class PersistentSocketIO extends SafeSocketIO {
         });
         socket.on('sync', async (matchID: string, playerID: string, credentials?: string, numPlayers?: number) => {
           try {
-            if (!(await this.matchExists(db, matchID))) return;
+            if (!(await this.matchExists(db, matchID, socket))) return;
           } catch (error) {
             if (error instanceof MatchUnavailableError) return;
             throw error;
