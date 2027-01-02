@@ -231,6 +231,15 @@ describe('BoardProjectSlot card content', () => {
     expect(getByLabelText('Eva 貢獻 3').textContent).toBe('E3');
   });
 
+  it('shows each job name once beside a decorative avatar, with the full name in the title', () => {
+    const { getAllByTestId, container } = renderVisualSlot();
+    const names = getAllByTestId('job-name');
+    expect(names.length).toBe(3);
+    names.forEach((n) => expect(n.getAttribute('title')).toBe(n.textContent));
+    expect(container.querySelectorAll('.job-char img[alt=""]').length).toBe(3);
+    expect(container.querySelectorAll('.job-char[title]').length).toBe(0);
+  });
+
   it('only marks the current player’s own project', () => {
     const { queryByText } = renderVisualSlot({ playerID: '1' });
     expect(queryByText('YOUR PROJECT')).toBeNull();
@@ -268,7 +277,7 @@ describe.each([1280, 390])('BoardProjectSlot visual states at %ipx', (width) => 
       const hintedRows = card.querySelectorAll('.project-card__progress-row--hinted');
       // Row hints depend only on hintJobNames, not on the visual state.
       expect(hintedRows).toHaveLength(1);
-      expect(within(hintedRows[0] as HTMLElement).getByAltText('視覺設計')).toBeTruthy();
+      expect(within(hintedRows[0] as HTMLElement).getByText('視覺設計')).toBeTruthy();
       expect(hintedRows[0].getAttribute('data-job-hint')).toBe('true');
     },
   );

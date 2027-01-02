@@ -240,7 +240,24 @@ export default function BoardProjectSlot({
               }}
             >
               {jobMeta ? (
-                <CharacterAvatar role={jobMeta.role} size="sm" title={jobName} />
+                <>
+                  <CharacterAvatar role={jobMeta.role} size="sm" title={jobName} decorative />
+                  <span
+                    data-testid="job-name"
+                    title={jobName}
+                    style={{
+                      fontSize: 11,
+                      fontWeight: 700,
+                      maxWidth: '4em',
+                      minWidth: 0,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap',
+                    }}
+                  >
+                    {jobName}
+                  </span>
+                </>
               ) : (
                 <span style={{ fontSize: 11 }}>{jobName}</span>
               )}
