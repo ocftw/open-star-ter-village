@@ -295,7 +295,7 @@ test('member intents, account edits, seat linking and guest fallback', async ({ 
     await expect(page.getByLabel(/player name/i)).toHaveValue('預備村長');
 
     await page.locator('.lobby-nickname').click();
-    await expect(page.getByRole('link', { name: /my matches/i })).toHaveCount(0);
+    await expect(page.getByRole('link', { name: /my matches/i })).toHaveAttribute('href', '/me/matches');
     await page.getByRole('link', { name: /account/i }).click();
     const edit = page.getByRole('textbox', { name: /nickname/i });
     await expect(edit).toHaveValue(nickname);
